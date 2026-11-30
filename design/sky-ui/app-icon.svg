@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">FlClash</title>
+  <defs>
+    <linearGradient id="sky" x1=".12" y1="0" x2=".84" y2="1">
+      <stop stop-color="#4CC9FF"/>
+      <stop offset=".52" stop-color="#0070F3"/>
+      <stop offset="1" stop-color="#0044CC"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".35" y2="1">
+      <stop stop-color="#E3FAFF"/>
+      <stop offset=".46" stop-color="#76D8FF" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#003CAA"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".74" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".62" stop-color="#ECFAFF"/>
+      <stop offset="1" stop-color="#9BE4FF"/>
+    </linearGradient>
+    <linearGradient id="arc" x1=".88" y1=".15" x2=".14" y2=".94">
+      <stop stop-color="#85E2FF" stop-opacity=".12"/>
+      <stop offset=".59" stop-color="#B9F4FF" stop-opacity=".83"/>
+      <stop offset="1" stop-color="#8BDFFF" stop-opacity=".24"/>
+    </linearGradient>
+    <path id="tile" d="M256 5C372 5 425 5 466 46S507 140 507 256 507 425 466 466 372 507 256 507 87 507 46 466 5 372 5 256 5 87 46 46 140 5 256 5Z"/>
+    <clipPath id="edge"><use href="#tile"/></clipPath>
+  </defs>
+  <use href="#tile" fill="url(#sky)"/>
+  <g clip-path="url(#edge)">
+    <path d="M-12 175C103 165 190 93 242 -6H-12Z" fill="#D9F8FF" opacity=".13"/>
+    <path d="M452 174C493 199 452 268 382 320 308 377 185 437 103 429 196 430 310 359 378 307 446 255 476 202 452 174Z" fill="url(#arc)"/>
+  </g>
+  <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="4"/>
+  <path d="M164 159 413 101 357 177 242 204 220 245 341 218 292 282 209 304 110 420 149 276 133 280Z" fill="#0045BC" opacity=".48" transform="translate(0 6)"/>
+  <path d="M164 159 413 101 357 177 242 204 220 245 341 218 292 282 209 304 110 420 149 276 133 280Z" fill="url(#ice)"/>
+  <path d="M164 159 413 101 176 178 133 280Z" fill="#FFFFFF"/>
+  <path d="M176 178 413 101 357 177 242 204Z" fill="#DDF6FF"/>
+  <path d="M176 178 242 204 220 245 149 276Z" fill="#A3DEFF"/>
+  <path d="M149 276 341 218 292 282 209 304Z" fill="#F5FCFF"/>
+  <path d="M149 276 209 304 110 420Z" fill="#BCEAFF"/>
+  <path d="M110 420 169 290 209 304Z" fill="#E5F8FF"/>
+</svg>
