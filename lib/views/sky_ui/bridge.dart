@@ -33,6 +33,13 @@ class SkyUiBridge {
   int? _lastRuntime;
 
   static final _logUrl = RegExp(r'https?://[^\s",)\]]+');
+  static const _hiddenGroupName = '前置协议';
+
+  Group? _visibleGroup(List<Group> groups, String? selected) {
+    final visible = groups.where((group) => group.name != _hiddenGroupName);
+    return visible.where((group) => group.name == selected).firstOrNull ??
+        visible.firstOrNull;
+  }
 
   static const _actions = [
     'refresh',
@@ -92,11 +99,10 @@ class SkyUiBridge {
     final groups = ref.read(groupsProvider);
     final currentGroups = ref.read(currentGroupsStateProvider).value;
     final groupName = ref.read(currentProfileProvider)?.currentGroupName;
-    final activeGroup =
-        currentGroups.getGroup(groupName ?? '') ?? currentGroups.firstOrNull;
+    final activeGroup = _visibleGroup(currentGroups, groupName);
     final selected = ref.read(selectedMapProvider);
     final connections = ref.read(requestsProvider).list;
-    final davUrl = _publicAddress(ref.read(davSettingProvider)?.uri ?? '');
+    final exit = ref.read(outboundIpProbeProvider).entryOf(routedOutbound);
     return {
       'actions': _actions,
       'version': globalState.packageInfo.version,
@@ -121,11 +127,8 @@ class SkyUiBridge {
       'totalUp': total.up,
       'totalDown': total.down,
       'memMb': coreStatus == CoreStatus.connected ? _memoryMb : null,
-      'exitIp': ref
-          .read(outboundIpProbeProvider)
-          .entryOf(routedOutbound)
-          .value
-          ?.ip,
+      'exitIp': runTime == null ? null : exit.value?.ip,
+      'exitPhase': exit.phase.name,
       'groupName': activeGroup?.name,
       'favorites':
           _favorites[(profileId, activeGroup?.name)]?.toList() ??
@@ -134,6 +137,7 @@ class SkyUiBridge {
         for (final group in currentGroups)
           {
             'name': group.name,
+            'visibleInProxies': group.name != _hiddenGroupName,
             'type': group.type.name,
             'now': groups
                 .getGroup(group.name)
@@ -195,7 +199,6 @@ class SkyUiBridge {
           },
       ],
       'tunnel': _tunnelSnapshot(network.networkTunnel, profileId, coreStatus),
-      'webdav': {'url': davUrl, 'snapshots': <Object>[]},
     };
   }
 
@@ -478,7 +481,10 @@ class SkyUiBridge {
             resources.updateGeoResource(resource),
         ]);
       case 'openBackup':
-        await pushNestedPage<void>(context, const BackupAndRestore());
+        await pushNestedPage<void>(
+          context,
+          const BackupAndRestore(localOnly: true),
+        );
       case 'openAbout':
         await pushNestedPage<void>(context, const AboutView());
       case 'checkUpdate':
@@ -528,8 +534,7 @@ class SkyUiBridge {
   Future<void> _refreshFavorites() async {
     final profile = ref.read(currentProfileProvider);
     final groups = ref.read(currentGroupsStateProvider).value;
-    final group =
-        groups.getGroup(profile?.currentGroupName ?? '') ?? groups.firstOrNull;
+    final group = _visibleGroup(groups, profile?.currentGroupName);
     if (profile == null || group == null) return;
     final key = (profile.id, group.name);
     if (!_favorites.containsKey(key)) {

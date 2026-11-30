@@ -18,7 +18,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class BackupAndRestore extends ConsumerStatefulWidget {
-  const BackupAndRestore({super.key});
+  const BackupAndRestore({super.key, this.localOnly = false});
+
+  final bool localOnly;
 
   @override
   ConsumerState<BackupAndRestore> createState() => _BackupAndRestoreState();
@@ -31,6 +33,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   @override
   void initState() {
     super.initState();
+    if (widget.localOnly) return;
     ref.listenManual(davSettingProvider, (_, _) {
       _updateDAVClient();
     }, fireImmediately: true);
@@ -148,7 +151,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
-    final dav = ref.watch(davSettingProvider);
+    final dav = widget.localOnly ? null : ref.watch(davSettingProvider);
     final isLoading = ref.watch(loadingProvider(LoadingTag.backup_restore));
     return Scaffold(
       isLoading: isLoading,
@@ -159,74 +162,75 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
           bottom: 16 + context.bottomInset,
         ),
         children: [
-          generateSection(
-            title: appLocalizations.remote,
-            items: [
-              if (dav == null)
-                ListItem(
-                  leading: const GlyphIcon(AppGlyphs.account),
-                  title: Text(appLocalizations.noInfo),
-                  subtitle: Text(appLocalizations.pleaseBindWebDAV),
-                  trailing: TonalButton(
-                    label: appLocalizations.bind,
-                    onPressed: () {
-                      _showAddWebDAV(dav);
-                    },
-                  ),
-                )
-              else ...[
-                ListItem(
-                  leading: const GlyphIcon(AppGlyphs.account),
-                  title: TooltipText(
-                    text: Text(
-                      dav.user,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+          if (!widget.localOnly)
+            generateSection(
+              title: appLocalizations.remote,
+              items: [
+                if (dav == null)
+                  ListItem(
+                    leading: const GlyphIcon(AppGlyphs.account),
+                    title: Text(appLocalizations.noInfo),
+                    subtitle: Text(appLocalizations.pleaseBindWebDAV),
+                    trailing: TonalButton(
+                      label: appLocalizations.bind,
+                      onPressed: () {
+                        _showAddWebDAV(dav);
+                      },
+                    ),
+                  )
+                else ...[
+                  ListItem(
+                    leading: const GlyphIcon(AppGlyphs.account),
+                    title: TooltipText(
+                      text: Text(
+                        dav.user,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Text(appLocalizations.connectivity),
+                          _DavConnectionIndicator(connection: _davConnection),
+                        ],
+                      ),
+                    ),
+                    trailing: TonalButton(
+                      label: appLocalizations.edit,
+                      onPressed: () {
+                        _showAddWebDAV(dav);
+                      },
                     ),
                   ),
-                  subtitle: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Text(appLocalizations.connectivity),
-                        _DavConnectionIndicator(connection: _davConnection),
-                      ],
-                    ),
-                  ),
-                  trailing: TonalButton(
-                    label: appLocalizations.edit,
-                    onPressed: () {
-                      _showAddWebDAV(dav);
+                  ListItem.input(
+                    title: Text(appLocalizations.file),
+                    subtitle: Text(dav.fileName),
+                    dialogTitle: appLocalizations.file,
+                    value: dav.fileName,
+                    resetValue: defaultDavFileName,
+                    maxLength: TextInputLimits.fileName,
+                    onChanged: (value) {
+                      _handleChange(value, ref);
                     },
                   ),
-                ),
-                ListItem.input(
-                  title: Text(appLocalizations.file),
-                  subtitle: Text(dav.fileName),
-                  dialogTitle: appLocalizations.file,
-                  value: dav.fileName,
-                  resetValue: defaultDavFileName,
-                  maxLength: TextInputLimits.fileName,
-                  onChanged: (value) {
-                    _handleChange(value, ref);
-                  },
-                ),
-                ListItem(
-                  onTap: () {
-                    _backupOnWebDAV();
-                  },
-                  title: Text(appLocalizations.backup),
-                ),
-                ListItem(
-                  onTap: () {
-                    _restoreOnWebDAV();
-                  },
-                  title: Text(appLocalizations.restore),
-                ),
+                  ListItem(
+                    onTap: () {
+                      _backupOnWebDAV();
+                    },
+                    title: Text(appLocalizations.backup),
+                  ),
+                  ListItem(
+                    onTap: () {
+                      _restoreOnWebDAV();
+                    },
+                    title: Text(appLocalizations.restore),
+                  ),
+                ],
               ],
-            ],
-          ),
+            ),
           generateSection(
             title: appLocalizations.local,
             items: [

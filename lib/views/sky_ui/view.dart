@@ -4,6 +4,9 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/providers/app.dart';
+import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/widgets/widgets.dart' show BannerLevel;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -105,6 +108,7 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
   late final String _token;
   late final SkyUiBridge _bridge;
   late final Future<void> _startup;
+  OutboundIpProbe? _outboundProbe;
   Timer? _timer;
   Rect? _bounds;
   String? _error;
@@ -128,6 +132,11 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
       (_) => random.nextInt(256),
     ).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
     _bridge = SkyUiBridge(ref, context);
+    if (!ref.read(safeModeProvider)) {
+      final probe = ref.read(outboundIpProbeProvider.notifier);
+      probe.watch(routedOutbound);
+      _outboundProbe = probe;
+    }
     _channel.setMethodCallHandler(_onMessage);
     dialogs.presentBanner = _presentBanner;
     _startup = _start();
@@ -323,6 +332,7 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
   @override
   void dispose() {
     _timer?.cancel();
+    _outboundProbe?.unwatch(routedOutbound);
     dialogs.presentBanner = null;
     _channel.setMethodCallHandler(null);
     unawaited(_close());
