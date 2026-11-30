@@ -486,80 +486,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.getSize(sidebar).width, 48);
-    expect(find.text('Settings'), findsNWidgets(2));
+    expect(find.text('Tools'), findsNWidgets(2));
     expect(container.read(appSettingProvider).sidebarExpanded, isTrue);
     expect(tester.takeException(), isNull);
   });
-
-  testWidgets(
-    'Windows keeps all seven destinations across its 820 breakpoint',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final items = [
-        for (final item in navigation.getItems(hasProxies: true))
-          if (item.modes.contains(NavigationItemMode.mobile))
-            item.copyWith(builder: (_) => Text('page:${item.label.name}')),
-        if (!navigation.getItems().any(
-          (item) => item.label == PageLabel.networkTunnel,
-        ))
-          NavigationItem(
-            glyph: AppGlyphs.networkTunnel,
-            label: PageLabel.networkTunnel,
-            builder: (_) => const Text('page:networkTunnel'),
-          ),
-      ];
-      final container = ProviderContainer(
-        overrides: [
-          navigationItemsStateProvider.overrideWithValue(
-            NavigationItemsState(value: items),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-      globalState.container = container;
-
-      void resize(double width) {
-        final size = Size(width, 720);
-        tester.view.physicalSize = size;
-        container.read(viewSizeProvider.notifier).value = size;
-      }
-
-      resize(820);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: const TestApp(includeNavigatorKey: false, child: HomePage()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(container.read(navigationStateProvider).viewMode, ViewMode.mobile);
-      expect(
-        container.read(navigationStateProvider).navigationItems,
-        hasLength(7),
-      );
-      await tester.tap(find.text('Routing'));
-      await tester.pumpAndSettle();
-      expect(find.text('page:rules'), findsOneWidget);
-
-      resize(821);
-      await tester.pumpAndSettle();
-      expect(
-        container.read(navigationStateProvider).viewMode,
-        isNot(ViewMode.mobile),
-      );
-      expect(
-        container.read(navigationStateProvider).navigationItems,
-        hasLength(7),
-      );
-      expect(find.text('page:rules'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
 
   testWidgets(
     'list content stays valid while resizing through the breakpoint',
@@ -1533,7 +1463,7 @@ void main() {
       );
       ScrollPosition position() =>
           tester.state<ScrollableState>(scrollable).position;
-      await tester.tap(_glyph(AppGlyphs.settings));
+      await tester.tap(_glyph(AppGlyphs.tools));
       await tester.pump();
       for (var frame = 0; frame < 40; frame++) {
         await tester.pump(const Duration(milliseconds: 16));
@@ -1546,13 +1476,13 @@ void main() {
       expect(position().pixels, 0);
       expect(position().maxScrollExtent, greaterThan(0));
 
-      await tester.drag(scrollable, const Offset(0, -80));
+      await tester.drag(find.byType(PrismListView), const Offset(0, -80));
       await tester.pumpAndSettle();
       final savedOffset = position().pixels;
       expect(savedOffset, greaterThan(0));
       await tester.tap(_glyph(AppGlyphs.dashboard));
       await tester.pumpAndSettle();
-      await tester.tap(_glyph(AppGlyphs.settings));
+      await tester.tap(_glyph(AppGlyphs.tools));
       await tester.pumpAndSettle();
 
       expect(position().pixels, savedOffset);

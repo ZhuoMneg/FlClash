@@ -283,7 +283,10 @@ void main() {
       final traffic = rectOf(tester, TrafficOverviewCard);
       final mode = rectOf(tester, OutboundModeBar);
       final tunnel = rectOf(tester, NetworkTunnelTile);
-      const gap = 16.0;
+      final gap = cardSpacingOf(
+        tester.element(find.byType(CurrentOutboundCard)),
+        container.read(viewModeProvider),
+      );
       expect(tunnel.top, mode.bottom + gap);
       expect(tunnel.width, current.width);
       expect(traffic.top, current.bottom + gap);

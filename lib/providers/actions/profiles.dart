@@ -203,9 +203,9 @@ class ProfilesAction extends _$ProfilesAction {
     }
   }
 
-  Future<void> addProfileFormFile() async {
+  Future<bool> addProfileFormFile() async {
     final platformFile = await globalState.safeRun(picker.pickerFile);
-    if (platformFile == null) return;
+    if (platformFile == null) return false;
     final bytes = await platformFile.readBytes();
     globalState.navigatorKey.currentState?.popUntil((route) => route.isFirst);
     ref.read(currentPageLabelProvider.notifier).toProfiles();
@@ -220,9 +220,9 @@ class ProfilesAction extends _$ProfilesAction {
       ),
       title: currentAppLocalizations.addProfile,
     );
-    if (profile != null) {
-      putProfile(profile);
-    }
+    if (profile == null) return false;
+    putProfile(profile);
+    return true;
   }
 
   int addCustomProfile(String label) {
@@ -367,7 +367,7 @@ class ProfilesAction extends _$ProfilesAction {
     ref.read(currentPageLabelProvider.notifier).value = PageLabel.profiles;
   }
 
-  Future<void> addProfileFromLink(
+  Future<bool> addProfileFromLink(
     String link, {
     String? label,
     String ageSecretKey = '',
@@ -386,9 +386,9 @@ class ProfilesAction extends _$ProfilesAction {
             ),
       title: currentAppLocalizations.addProfile,
     );
-    if (profile != null) {
-      putProfile(profile);
-    }
+    if (profile == null) return false;
+    putProfile(profile);
+    return true;
   }
 
   /// Ids are taken up front so the list keeps the order of [links]; the share

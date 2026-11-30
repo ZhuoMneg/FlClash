@@ -1,8 +1,6 @@
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/proxies/list.dart';
@@ -119,7 +117,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
   }
 
   IconButtonData? _buildPrimaryAction() {
-    if (!_isTab || !widget.picker) {
+    if (!_isTab) {
       return null;
     }
     final isDelayTesting = ref.watch(currentGroupDelayTestingProvider);
@@ -161,10 +159,6 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     final isLoading = ref.watch(loadingProvider(LoadingTag.proxies));
     final picker = widget.picker;
     final primaryAction = _buildPrimaryAction();
-    final body = switch (style.type) {
-      ProxiesType.tab => _tabView,
-      ProxiesType.list => const ProxiesListView(),
-    };
     return Scaffold(
       isLoading: isLoading,
       resizeToAvoidBottomInset: false,
@@ -182,162 +176,61 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       ],
       menuItems: picker ? const [] : _buildMenuItems(context, style),
       title: context.appLocalizations.proxies,
+      titleWidget: _isTab && !picker && !ViewScope.isMobileOf(context)
+          ? const _ProxyWorkspaceTitle()
+          : null,
       searchState: AppBarSearchState(onSearch: _onSearch),
-      body: picker
-          ? body
-          : AppBarClearance(
-              child: Column(
-                children: [
-                  const _CurrentOutbound(),
-                  Expanded(child: body),
-                ],
-              ),
-            ),
+      body: switch (style.type) {
+        ProxiesType.tab => _tabView,
+        ProxiesType.list => const ProxiesListView(),
+      },
     );
   }
 }
 
-class _CurrentOutbound extends ConsumerStatefulWidget {
-  const _CurrentOutbound();
+class _ProxyWorkspaceTitle extends ConsumerWidget {
+  const _ProxyWorkspaceTitle();
 
   @override
-  ConsumerState<_CurrentOutbound> createState() => _CurrentOutboundState();
-}
-
-class _CurrentOutboundState extends ConsumerState<_CurrentOutbound> {
-  late final OutboundIpProbe probe;
-  bool _watching = false;
-
-  @override
-  void initState() {
-    super.initState();
-    probe = ref.read(outboundIpProbeProvider.notifier);
-    ref.listenManual(isStartProvider, (_, running) {
-      if (running == _watching) return;
-      _watching = running;
-      if (running) {
-        probe.watch(routedOutbound);
-      } else {
-        probe.unwatch(routedOutbound);
-      }
-    }, fireImmediately: true);
-  }
-
-  @override
-  void dispose() {
-    if (_watching) probe.unwatch(routedOutbound);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = context.appLocalizations;
-    final colors = context.colorScheme;
-    final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
-    final running = ref.watch(isStartProvider);
-    final suspended = running && ref.watch(suspendProvider);
-    final entry = ref.watch(
-      outboundIpProbeProvider.select((s) => s.entryOf(routedOutbound)),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final group = ref.watch(
+      proxiesTabControllerStateProvider.select(
+        (v) => v.groupNames.contains(v.currentGroupName)
+            ? v.currentGroupName
+            : null,
+      ),
     );
-    final active = running && !suspended;
-    final ip = active ? entry.value : null;
-    final exit = entry.stamp?.hits.firstOrNull?.exit;
-    final hide = ref.watch(appSettingProvider.select((s) => s.hideIp));
-    final name = !running
-        ? l.coreStopped
-        : suspended
-        ? l.suspended
-        : mode == Mode.direct
-        ? l.direct
-        : exit?.isNotEmpty == true
-        ? exit!
-        : l.unknown;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: ShapeDecoration(
-          shape: AppShape.lg.copyWith(side: colors.cardEdge),
-          gradient: LinearGradient(
-            colors: [
-              Color.alphaBlend(
-                colors.primary.withValues(alpha: .09),
-                colors.surface,
+    if (group == null) return Text(context.appLocalizations.proxies);
+    final selected = ref.watch(realSelectedProxyStateProvider(group)).proxyName;
+    return Row(
+      spacing: 10,
+      children: [
+        GlyphIcon(
+          AppGlyphs.proxies,
+          color: context.colorScheme.primary,
+          size: 22,
+        ),
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${context.appLocalizations.proxyGroup} · $group',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.caption1.of(context),
               ),
-              colors.surface,
+              EmojiText(
+                selected,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.headline.of(context),
+              ),
             ],
           ),
         ),
-        child: Row(
-          spacing: 12,
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              alignment: Alignment.center,
-              decoration: ShapeDecoration(
-                shape: AppShape.sm,
-                color: colors.primary.withValues(alpha: .10),
-              ),
-              child: ip == null
-                  ? GlyphIcon(
-                      AppGlyphs.proxies,
-                      size: 20,
-                      color: colors.primary,
-                    )
-                  : Text(
-                      ip.countryCode,
-                      style: AppTextStyle.footnote.of(
-                        context,
-                        emphasized: true,
-                      ),
-                    ),
-            ),
-            Expanded(
-              child: Wrap(
-                spacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    '${l.outbound} · ${mode.label}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.caption1
-                        .of(context)
-                        .copyWith(color: colors.onSurfaceVariant),
-                  ),
-                  EmojiText(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.headline.of(context),
-                  ),
-                ],
-              ),
-            ),
-            if (ip != null) ...[
-              Flexible(
-                child: Text(
-                  hide ? '*****' : ip.ip,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.footnote.of(context),
-                ),
-              ),
-              IconButton(
-                tooltip: hide ? l.show : l.hideIp,
-                onPressed: () => ref
-                    .read(appSettingProvider.notifier)
-                    .update((s) => s.copyWith(hideIp: !hide)),
-                icon: GlyphIcon(
-                  hide ? AppGlyphs.eyeOff : AppGlyphs.eye,
-                  size: 18,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+      ],
     );
   }
 }

@@ -559,7 +559,6 @@ enum PageLabel {
   resources,
   dns,
   networkTunnel,
-  rules,
 }
 
 enum RuleAction {

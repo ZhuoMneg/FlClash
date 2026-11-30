@@ -81,11 +81,7 @@ class _TakeoverRow extends ConsumerWidget {
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.tun(enable: value));
     return DashboardSwitchRow(
-      glyph: desktop && systemProxy
-          ? AppGlyphs.proxies
-          : systemProxy
-          ? AppGlyphs.shuffle
-          : AppGlyphs.vpn,
+      glyph: systemProxy ? AppGlyphs.shuffle : AppGlyphs.vpn,
       title: title,
       subtitle: desktop && systemProxy
           ? '127.0.0.1:$port'

@@ -3,8 +3,6 @@ import 'dart:ui' show Size;
 
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/ui/ui.dart';
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/widgets.dart' show BuildContext;
 
 import 'constant.dart';
@@ -33,9 +31,6 @@ bool showsWindowHeader({
   if (!isDesktop) return false;
   return !(isMacOS && (version <= 10 || !isMobileView));
 }
-
-bool get usesWindowsSkyNavigation =>
-    defaultTargetPlatform == TargetPlatform.windows;
 
 ViewMode getViewMode(double viewWidth) {
   if (viewWidth <= maxMobileWidth) return ViewMode.mobile;

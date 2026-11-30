@@ -8,7 +8,6 @@ import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/ui.dart';
-import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/icon.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -163,148 +162,6 @@ class _Sidebar extends ConsumerWidget {
     final sidebarExpanded = ref.watch(
       appSettingProvider.select((state) => state.sidebarExpanded),
     );
-    if (usesWindowsSkyNavigation) {
-      final scheme = context.colorScheme;
-      final accent = scheme.primary;
-      final tint = accent.withValues(alpha: .08);
-      return SizedBox(
-        width: sidebarExpanded ? 212 : 76,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Tooltip(
-                message: context.appLocalizations.sidebar,
-                child: PressSurface(
-                  fill: Colors.transparent,
-                  shape: AppShape.md,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: sidebarExpanded ? 10 : 6,
-                  ),
-                  onPressed: () => ref
-                      .read(appSettingProvider.notifier)
-                      .update(
-                        (state) =>
-                            state.copyWith(sidebarExpanded: !sidebarExpanded),
-                      ),
-                  child: Row(
-                    spacing: 12,
-                    children: [
-                      Image.asset(
-                        'assets/images/icon.png',
-                        width: 36,
-                        height: 36,
-                      ),
-                      if (sidebarExpanded)
-                        Expanded(
-                          child: Text(
-                            appName,
-                            style: AppTextStyle.title3.of(
-                              context,
-                              emphasized: true,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              for (final (index, item) in items.indexed) ...[
-                if (index > 0) const SizedBox(height: 5),
-                Semantics(
-                  selected: index == currentIndex,
-                  label: sidebarExpanded ? null : item.label.label,
-                  child: Tooltip(
-                    message: sidebarExpanded ? '' : item.label.label,
-                    child: PressSurface(
-                      selected: index == currentIndex,
-                      shape: AppShape.full,
-                      fill: index == currentIndex ? tint : Colors.transparent,
-                      side: index == currentIndex
-                          ? scheme.cardEdge
-                          : BorderSide.none,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: sidebarExpanded ? 12 : 8,
-                        vertical: 8,
-                      ),
-                      onPressed: () => onSelected(index),
-                      child: Row(
-                        spacing: 11,
-                        children: [
-                          Container(
-                            width: 32,
-                            height: 32,
-                            alignment: Alignment.center,
-                            decoration: ShapeDecoration(
-                              shape: AppShape.all(13),
-                              color: index == currentIndex
-                                  ? scheme.appChromeSurface
-                                  : tint,
-                            ),
-                            child: GlyphIcon(
-                              item.glyph,
-                              size: 20,
-                              color: index == currentIndex
-                                  ? accent
-                                  : scheme.onSurfaceVariant,
-                            ),
-                          ),
-                          if (sidebarExpanded)
-                            Expanded(
-                              child: Text(
-                                item.label.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTextStyle.subheadline
-                                    .of(context, emphasized: true)
-                                    .copyWith(
-                                      color: index == currentIndex
-                                          ? accent
-                                          : scheme.onSurfaceVariant,
-                                    ),
-                              ),
-                            ),
-                          if (sidebarExpanded &&
-                              item.label == PageLabel.requests)
-                            Consumer(
-                              builder: (context, ref, _) {
-                                final count = ref.watch(
-                                  requestsProvider.select(
-                                    (log) => log.activeCount,
-                                  ),
-                                );
-                                return Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 1,
-                                  ),
-                                  decoration: ShapeDecoration(
-                                    shape: AppShape.full,
-                                    color: tint,
-                                  ),
-                                  child: Text(
-                                    '$count',
-                                    style: AppTextStyle.caption1
-                                        .of(context, emphasized: true)
-                                        .copyWith(color: accent),
-                                  ),
-                                );
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      );
-    }
     final controls = windowControlsOverSidebar(
       isMacOS: system.isMacOS,
       version: ref.watch(versionProvider),
@@ -404,7 +261,8 @@ class AppSidebarContainer extends ConsumerWidget {
     final focusNode = FocusManager.instance.primaryFocus;
     final focusContext = focusNode?.context;
     final preserveNavigationFocus =
-        focusContext?.findAncestorWidgetOfExactType<_Sidebar>() != null;
+        focusContext?.findAncestorWidgetOfExactType<NavigationSidebar>() !=
+        null;
     ref.read(currentPageLabelProvider.notifier).toPage(pageLabel);
     if (!preserveNavigationFocus || focusNode == null) {
       return;
@@ -447,16 +305,10 @@ class AppSidebarContainer extends ConsumerWidget {
           AnimatedVisibility.sidebar(
             visible: hasSidebar,
             child: _SidebarBackdropCutout(
-              padding: usesWindowsSkyNavigation
-                  ? const EdgeInsetsDirectional.only(
-                      start: 16,
-                      top: 14,
-                      bottom: 14,
-                    ).resolve(Directionality.of(context))
-                  : EdgeInsets.symmetric(
-                      horizontal: horizontalMargin,
-                      vertical: 14,
-                    ),
+              padding: EdgeInsets.symmetric(
+                horizontal: horizontalMargin,
+                vertical: 14,
+              ),
               shape: dockShape,
               pageColor: backdropOpacity != null ? page : null,
               child: ConstrainedBox(

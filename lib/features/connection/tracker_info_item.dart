@@ -79,51 +79,6 @@ List<PopupMenuItem> trackerInfoMenuItems(
   ];
 }
 
-class TrackerTableScope extends InheritedWidget {
-  const TrackerTableScope({
-    super.key,
-    required this.enabled,
-    required super.child,
-  });
-
-  final bool enabled;
-
-  static const minWidth = 650.0;
-
-  @override
-  bool updateShouldNotify(TrackerTableScope oldWidget) =>
-      enabled != oldWidget.enabled;
-}
-
-class TrackerTableColumns extends StatelessWidget {
-  final String rule;
-  final String outbound;
-  final Widget traffic;
-
-  const TrackerTableColumns({
-    super.key,
-    required this.rule,
-    required this.outbound,
-    required this.traffic,
-  });
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      for (final value in [rule, outbound])
-        SizedBox(
-          width: 104,
-          child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ),
-      SizedBox(
-        width: 86,
-        child: Align(alignment: AlignmentDirectional.centerEnd, child: traffic),
-      ),
-    ],
-  );
-}
-
 class TrackerInfoItem extends StatelessWidget {
   final TrackerInfo trackerInfo;
   final ValueChanged<TrackerInfo>? onClose;
@@ -159,24 +114,6 @@ class TrackerInfoItem extends StatelessWidget {
     final metadata = trackerInfo.metadata;
     final secondary = colorScheme.onSurfaceVariant;
     final failure = trackerInfo.failure;
-    final table =
-        context
-            .dependOnInheritedWidgetOfExactType<TrackerTableScope>()
-            ?.enabled ==
-        true;
-    final trafficCell = switch ((traffic, latest)) {
-      (final traffic?, final latest?) => ListenableBuilder(
-        listenable: traffic,
-        builder: (context, _) {
-          final trackerInfo = latest();
-          return MemoBuilder(
-            inputs: [trackerInfo],
-            builder: (_) => TrackerTraffic(trackerInfo: trackerInfo),
-          );
-        },
-      ),
-      _ => TrackerTraffic(trackerInfo: trackerInfo),
-    };
     final row = DecorationListItem(
       isSelected: selected,
       leading: TrackerAppWell(trackerInfo: trackerInfo, size: 40),
@@ -207,7 +144,7 @@ class TrackerInfoItem extends StatelessWidget {
                   underTitle: true,
                   labels: [
                     if (trackerInfo.chains.lastOrNull case final node?
-                        when node.isNotEmpty && !table)
+                        when node.isNotEmpty)
                       RecordLabel(label: node),
                     RecordLabel(label: lifetime),
                     ...trackerLabels(context, trackerInfo, failure: false),
@@ -215,18 +152,19 @@ class TrackerInfoItem extends StatelessWidget {
                 ),
               ),
       ),
-      trailing: table
-          ? DefaultTextStyle(
-              style: AppTextStyle.footnote.of(context).toLighter,
-              child: TrackerTableColumns(
-                rule: trackerInfo.rule.isEmpty ? '—' : trackerInfo.rule,
-                outbound: trackerInfo.chains.isEmpty
-                    ? '—'
-                    : trackerInfo.chains.reversed.join(' → '),
-                traffic: trafficCell,
-              ),
-            )
-          : trafficCell,
+      trailing: switch ((traffic, latest)) {
+        (final traffic?, final latest?) => ListenableBuilder(
+          listenable: traffic,
+          builder: (context, _) {
+            final trackerInfo = latest();
+            return MemoBuilder(
+              inputs: [trackerInfo],
+              builder: (_) => TrackerTraffic(trackerInfo: trackerInfo),
+            );
+          },
+        ),
+        _ => TrackerTraffic(trackerInfo: trackerInfo),
+      },
       onPressed: () =>
           openTrackerInfo(context, latest?.call() ?? trackerInfo, detailTitle),
     );

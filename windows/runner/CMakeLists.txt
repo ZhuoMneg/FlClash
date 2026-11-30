@@ -36,5 +36,26 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
+include(FetchContent)
+if(POLICY CMP0135)
+  cmake_policy(SET CMP0135 NEW)
+endif()
+set(SKY_WEBVIEW2_NUGET
+  "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3967.48/microsoft.web.webview2.1.0.3967.48.nupkg"
+  CACHE STRING "WebView2 NuGet package URL or local .zip archive")
+FetchContent_Declare(sky_webview2
+  URL "${SKY_WEBVIEW2_NUGET}"
+  DOWNLOAD_NAME webview2.zip
+  URL_HASH SHA256=C66357AC7F324EC9BCAFE5241706A023B4122D8C22300C31DE4B0EB220DB689E
+)
+FetchContent_MakeAvailable(sky_webview2)
+string(TOLOWER "${CMAKE_VS_PLATFORM_NAME}" sky_webview2_arch)
+target_include_directories(${BINARY_NAME} PRIVATE "${sky_webview2_SOURCE_DIR}/build/native/include")
+target_link_libraries(${BINARY_NAME} PRIVATE
+  "${sky_webview2_SOURCE_DIR}/build/native/${sky_webview2_arch}/WebView2LoaderStatic.lib"
+  shell32.lib
+  version.lib
+)
+
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)

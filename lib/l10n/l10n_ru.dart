@@ -9,19 +9,6 @@ class AppLocalizationsRu extends AppLocalizations {
   AppLocalizationsRu([String locale = 'ru']) : super(locale);
 
   @override
-  String get routingWorkspace => 'Маршрутизация';
-
-  @override
-  String get ruleMatchHistory => 'История совпадений правил';
-
-  @override
-  String get activeProfile => 'Активный профиль';
-
-  @override
-  String get noMeasuredDelays =>
-      'Сначала измерьте задержку. Успешных результатов пока нет.';
-
-  @override
   String get rule => 'Правило';
 
   @override
@@ -1340,18 +1327,6 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get iconStyle => 'Стиль значков';
-
-  @override
-  String get selectLowestDelay => 'Выбрать узел с наименьшей задержкой';
-
-  @override
-  String get proxyFavorites => 'Избранное';
-
-  @override
-  String get addProxyFavorite => 'Добавить в избранное';
-
-  @override
-  String get removeProxyFavorite => 'Удалить из избранного';
 
   @override
   String get iconStyleFilled => 'С подложкой';

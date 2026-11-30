@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show NetworkInterface;
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/network_tunnel.dart';
@@ -20,12 +19,6 @@ class NetworkTunnelView extends ConsumerStatefulWidget {
 }
 
 class _NetworkTunnelViewState extends ConsumerState<NetworkTunnelView> {
-  late final Future<List<String>> _interfaces = NetworkInterface.list().then(
-    (items) => [
-      for (final item in items)
-        if (item.includesIPv4) item.name,
-    ],
-  );
   Timer? _timer;
   Map<String, dynamic> _status = const {};
   int _statusGeneration = 0;
@@ -210,138 +203,52 @@ class _NetworkTunnelViewState extends ConsumerState<NetworkTunnelView> {
         ],
       ),
     );
-    final embedded =
+    final desktop =
+        !ViewScope.isMobileOf(context) &&
         !ScaffoldSurface.of(context).isModal &&
         ModalRoute.of(context)?.impliesAppBarDismissal != true;
-    final profiles = settings.configured
-        ? ref.watch(profilesProvider)
-        : const <Profile>[];
-    final profile = profiles
-        .where((p) => p.id == settings.profileId)
-        .firstOrNull;
-    Widget pickerButton(String value, List<PopupMenuItem> items) => PopupAnchor(
-      targetBuilder: (open) => TonalButton(
-        size: TonalButtonSize.compact,
-        label: value,
-        onPressed: items.isEmpty ? null : open,
-      ),
-      popupBuilder: (_) => PopupMenu(items: items),
-    );
-    Widget toggle(String label, bool value, ValueChanged<bool> update) => Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 6,
-      children: [
-        PressRegion(
-          onTap: active ? () => update(!value) : null,
-          child: Text(
-            label,
-            style: AppTextStyle.footnote.of(context, emphasized: true),
-          ),
-        ),
-        Switch(value: active && value, onChanged: active ? update : null),
-      ],
-    );
     final summary = panel([
       Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 14,
-        runSpacing: 8,
+        spacing: 12,
+        runSpacing: 6,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 10,
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                alignment: Alignment.center,
-                decoration: ShapeDecoration(
-                  shape: AppShape.md,
-                  color: colors.primary.withValues(alpha: .09),
+          if (desktop)
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 4,
+              children: [
+                Text(
+                  'WireGuard ${l.networkTunnel}',
+                  style: AppTextStyle.headline.of(context),
                 ),
-                child: GlyphIcon(
-                  AppGlyphs.networkTunnel,
-                  size: 22,
-                  color: colors.primary,
-                ),
-              ),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          'WireGuard ${l.networkTunnel}',
-                          style: AppTextStyle.headline.of(context),
-                        ),
-                        DecoratedBox(
-                          decoration: ShapeDecoration(
-                            shape: AppShape.full,
-                            color: colors.primary.withValues(alpha: .09),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            child: Text(
-                              state,
-                              style: caption.copyWith(color: colors.primary),
-                            ),
-                          ),
-                        ),
-                      ],
+                DecoratedBox(
+                  decoration: ShapeDecoration(
+                    shape: AppShape.full,
+                    color: colors.primary.withValues(alpha: .10),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
                     ),
-                    Wrap(
-                      spacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(l.profile, style: caption),
-                        pickerButton(
-                          profile?.realLabel ??
-                              settings.profileId?.toString() ??
-                              l.none,
-                          [
-                            for (final p in profiles)
-                              PopupMenuItem(
-                                label: p.realLabel,
-                                checked: p.id == settings.profileId,
-                                onPressed: () =>
-                                    _update((v) => v.copyWith(profileId: p.id)),
-                              ),
-                          ],
-                        ),
-                      ],
+                    child: Text(
+                      state,
+                      style: caption.copyWith(color: colors.primary),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            )
+          else
+            Text(state, style: AppTextStyle.headline.of(context)),
           Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 10,
-            runSpacing: 5,
+            spacing: 6,
             children: [
-              toggle(
-                'WireGuard',
-                settings.enabled,
-                (value) => _update((v) => v.copyWith(enabled: value)),
-              ),
-              toggle(
-                l.tunnelExtension,
-                settings.extension,
-                (value) => _update((v) => v.copyWith(extension: value)),
-              ),
-              TonalButton(
-                size: TonalButtonSize.compact,
-                label: l.tunnelRefresh,
-                onPressed: running ? _refresh : null,
-              ),
+              if (running)
+                TextButton(onPressed: _refresh, child: Text(l.tunnelRefresh)),
               FilledButton(
                 onPressed: _importing ? null : _import,
                 child: Text(l.tunnelImport),
@@ -350,114 +257,58 @@ class _NetworkTunnelViewState extends ConsumerState<NetworkTunnelView> {
           ),
         ],
       ),
-      const Divider(height: 1),
-      if (_message != null) Text(_message!),
-      Text(
-        settings.configured ? l.tunnelRoutingHelp : l.tunnelImportHelp,
-        style: caption,
-      ),
-      if (settings.configured && (settings.extension || settings.enabled))
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: TextButton(
-            onPressed: () =>
-                _update((v) => v.copyWith(enabled: false, extension: false)),
-            child: Text(l.tunnelDisableAll),
-          ),
-        ),
-    ]);
-    Widget tile(String label, String value) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: ShapeDecoration(
-        shape: AppShape.all(12).copyWith(side: colors.cardEdge),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: caption),
-          Text(
-            value,
-            style: AppTextStyle.subheadline.of(context, emphasized: true),
-          ),
-        ],
-      ),
-    );
-    final status = panel([
-      heading(AppGlyphs.connections, l.tunnelStatus),
-      Wrap(
-        spacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(l.interfaceName, style: caption),
-          if (settings.configured)
-            FutureBuilder<List<String>>(
-              future: _interfaces,
-              builder: (context, snapshot) => pickerButton(
-                settings.interfaceName.isEmpty
-                    ? l.auto
-                    : settings.interfaceName,
-                [
-                  for (final nic in {
-                    '',
-                    settings.interfaceName,
-                    ...?snapshot.data,
-                  })
-                    PopupMenuItem(
-                      label: nic.isEmpty ? l.auto : nic,
-                      checked: nic == settings.interfaceName,
-                      onPressed: () =>
-                          _update((v) => v.copyWith(interfaceName: nic)),
-                    ),
-                ],
+      if (settings.configured)
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            SizedBox(
+              width: 170,
+              child: ListItem.toggle(
+                padding: EdgeInsets.zero,
+                title: const Text('WireGuard'),
+                value: settings.enabled,
+                onChanged: (value) =>
+                    _update((v) => v.copyWith(enabled: value)),
               ),
-            )
-          else
-            Text(l.auto, style: caption),
-        ],
-      ),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 6,
-        children: [
-          Expanded(
-            child: tile(l.ipAddress, settings.ip.isEmpty ? '—' : settings.ip),
-          ),
-          Expanded(
-            child: tile(
-              l.tunnelEndpoint,
-              running ? '${_status['home'] ?? '—'}' : '—',
             ),
-          ),
-        ],
-      ),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 6,
-        children: [
-          Expanded(
-            child: tile(
-              l.tunnelLastReply,
-              lastReply > 0
-                  ? DateTime.fromMillisecondsSinceEpoch(
-                      lastReply * 1000,
-                    ).showFull
-                  : '—',
+            SizedBox(
+              width: 216,
+              child: ListItem.toggle(
+                padding: EdgeInsets.zero,
+                title: Text(l.tunnelExtension),
+                value: settings.extension,
+                onChanged: (value) =>
+                    _update((v) => v.copyWith(extension: value)),
+              ),
             ),
-          ),
-          Expanded(
-            child: tile(
-              l.tunnelTraffic,
-              running
-                  ? '${l.upload} ${_status['sent'] ?? 0} B · ${l.download} $received B'
-                  : '—',
+            TextButton(
+              onPressed: () =>
+                  _update((v) => v.copyWith(enabled: false, extension: false)),
+              child: Text(l.tunnelDisableAll),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
+      if (_message != null) Text(_message!),
+      Text(l.tunnelImportHelp, style: caption),
+      if (settings.configured) Text(l.tunnelRoutingHelp, style: caption),
+    ]);
+    final status = panel([
+      heading(AppGlyphs.networkTunnel, l.tunnelStatus),
       if (running) ...[
-        if (_status['physical'] case final String physical
-            when physical.isNotEmpty)
-          fact(l.ipAddress, physical),
+        fact(l.tunnelEndpoint, '${_status['home'] ?? '—'}'),
+        if (_status['physical'] case final String nic when nic.isNotEmpty)
+          fact(l.interfaceName, nic),
+        if (lastReply > 0)
+          fact(
+            l.tunnelLastReply,
+            DateTime.fromMillisecondsSinceEpoch(lastReply * 1000).showFull,
+          ),
+        fact(
+          l.tunnelTraffic,
+          '${l.upload} ${_status['sent'] ?? 0} B · ${l.download} $received B',
+        ),
         fact(
           l.tunnelDirectory,
           error.isNotEmpty
@@ -486,46 +337,33 @@ class _NetworkTunnelViewState extends ConsumerState<NetworkTunnelView> {
       ),
     ]);
     final body = LayoutBuilder(
-      builder: (context, constraints) {
-        final small = MediaQuery.sizeOf(context).width <= 600;
-        return ListView(
-          padding: EdgeInsets.fromLTRB(
-            small ? 16 : 32,
-            small ? 16 : 24,
-            small ? 16 : 32,
-            24 + context.bottomInset,
-          ),
-          children: [
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1104),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 14,
-                  children: [
-                    summary,
-                    if (MediaQuery.sizeOf(context).width > 1060 &&
-                        constraints.maxWidth >= 700)
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 14,
-                        children: [
-                          Expanded(flex: 43, child: status),
-                          Expanded(flex: 57, child: directories),
-                        ],
-                      )
-                    else ...[
-                      status,
-                      directories,
-                    ],
-                  ],
-                ),
-              ),
-            ),
+      builder: (context, constraints) => ListView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          desktop ? 16 : context.sectionsTopPadding,
+          16,
+          16 + context.bottomInset,
+        ),
+        children: [
+          summary,
+          const SizedBox(height: 14),
+          if (constraints.maxWidth >= 700)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 14,
+              children: [
+                Expanded(flex: 43, child: status),
+                Expanded(flex: 57, child: directories),
+              ],
+            )
+          else ...[
+            status,
+            const SizedBox(height: 14),
+            directories,
           ],
-        );
-      },
+        ],
+      ),
     );
-    return embedded ? body : BaseScaffold(title: l.networkTunnel, body: body);
+    return desktop ? body : BaseScaffold(title: l.networkTunnel, body: body);
   }
 }

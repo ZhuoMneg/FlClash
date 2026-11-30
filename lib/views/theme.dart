@@ -382,46 +382,6 @@ class _ColorSwatches extends ConsumerWidget {
   }
 }
 
-class ThemeAccentPresets extends ConsumerWidget {
-  const ThemeAccentPresets({super.key});
-
-  static const _colors = [
-    defaultPrimaryColor,
-    0xFF485DFF,
-    0xFF008259,
-    0xFFB75700,
-    0xFFE11D48,
-    0xFF007E75,
-  ];
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final color = ref.watch(themeSettingProvider.select((s) => s.primaryColor));
-    return ListItem(
-      title: Text(context.appLocalizations.themeColor),
-      subtitle: Wrap(
-        children: [
-          for (final preset in _colors)
-            _ColorSwatch(
-              color: Color(preset),
-              systemColor: Color(preset),
-              isSelected: preset == color,
-              label: '#${preset.toRadixString(16).substring(2).toUpperCase()}',
-              onPressed: () => ref
-                  .read(themeSettingProvider.notifier)
-                  .update(
-                    (state) => state.copyWith(
-                      primaryColor: preset,
-                      primaryColors: {...state.primaryColors, preset}.toList(),
-                    ),
-                  ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ColorSwatch extends StatelessWidget {
   const _ColorSwatch({
     required this.color,

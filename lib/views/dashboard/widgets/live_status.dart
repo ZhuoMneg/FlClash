@@ -107,9 +107,7 @@ void showLiveStatusPreview(BuildContext context) {
 /// counts the rest. A running core alone shrinks it to a check, and with an
 /// in-app core it is gone while nothing is happening.
 class LiveStatusButton extends ConsumerWidget {
-  const LiveStatusButton({super.key, this.separateCore, this.child});
-
-  final Widget? child;
+  const LiveStatusButton({super.key, this.separateCore});
 
   /// Whether the core runs in its own process; the build's core when null.
   final bool? separateCore;
@@ -137,17 +135,6 @@ class LiveStatusButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final statuses = watchLiveStatuses(ref, separateCore: _separateCore);
     final top = statuses.firstOrNull;
-    if (child case final chip?) {
-      if (top == null) return chip;
-      return top is CoreLiveStatus
-          ? PressRegion(onTap: () => _open(context), child: chip)
-          : _LiveStatusPill(
-              key: ValueKey(_pillKindOf(top)),
-              status: top,
-              count: statuses.where((it) => !_isRunningCore(it)).length,
-              onPressed: () => _open(context),
-            );
-    }
     return FadeScaleBox(
       alignment: Alignment.centerRight,
       child: switch (top) {

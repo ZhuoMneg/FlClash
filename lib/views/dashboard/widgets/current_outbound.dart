@@ -20,7 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/shapes/shapes.dart';
 
 import 'card.dart';
-import 'live_status.dart';
+import 'package:prism_ui/prism_ui.dart';
 
 const _builtinOutbounds = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'};
 
@@ -34,13 +34,8 @@ const _decorationTurn = 2 * math.pi / 12;
 
 /// The address the proxied traffic leaves by, next to the start button.
 class CurrentOutboundCard extends ConsumerStatefulWidget {
-  const CurrentOutboundCard({super.key})
-    : _overview = false,
-      showLiveStatus = false;
-  const CurrentOutboundCard.overview({super.key, this.showLiveStatus = false})
-    : _overview = true;
-
-  final bool showLiveStatus;
+  const CurrentOutboundCard({super.key}) : _overview = false;
+  const CurrentOutboundCard.overview({super.key}) : _overview = true;
 
   final bool _overview;
 
@@ -121,7 +116,6 @@ class _CurrentOutboundCardState extends ConsumerState<CurrentOutboundCard> {
       ),
       child: widget._overview
           ? _OverviewHero(
-              showLiveStatus: widget.showLiveStatus,
               running: isStart,
               suspended: suspended,
               enabled: hasProfile,
@@ -981,7 +975,6 @@ class _MorphClipper extends CustomClipper<Path> {
 
 class _OverviewHero extends ConsumerWidget {
   const _OverviewHero({
-    required this.showLiveStatus,
     required this.running,
     required this.suspended,
     required this.enabled,
@@ -991,7 +984,7 @@ class _OverviewHero extends ConsumerWidget {
     required this.tone,
   });
 
-  final bool running, suspended, enabled, showLiveStatus;
+  final bool running, suspended, enabled;
   final String? ip;
   final VoidCallback onRefresh;
   final String label;
@@ -1044,12 +1037,11 @@ class _OverviewHero extends ConsumerWidget {
           ].join(' · ');
     final hideIp = ref.watch(appSettingProvider.select((s) => s.hideIp));
     final action = running ? l.stop : l.start;
-    final chip = DashboardChip(label: label, tone: tone, dot: active);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final narrow = MediaQuery.sizeOf(context).width <= 600;
+        final narrow = constraints.maxWidth < 550;
         final edge = narrow ? 14.0 : 30.0;
-        final slot = narrow ? 132.0 : 152.0;
+        final slot = narrow ? 112.0 : 152.0;
         return Stack(
           children: [
             Positioned.fill(
@@ -1074,10 +1066,11 @@ class _OverviewHero extends ConsumerWidget {
                         DashboardCardHeader(
                           title: l.outbound,
                           leading: [
-                            if (showLiveStatus)
-                              LiveStatusButton(child: chip)
-                            else
-                              chip,
+                            DashboardChip(
+                              label: label,
+                              tone: tone,
+                              dot: active,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 6),
@@ -1182,15 +1175,14 @@ class _OverviewHero extends ConsumerWidget {
                               shape: AppShape.circle,
                               fill: active
                                   ? scheme.primary
-                                  : DashboardColors.of(context).card,
-                              side: active ? BorderSide.none : scheme.cardEdge,
+                                  : DashboardColors.of(context).tone,
                               onPressed: enabled
                                   ? () => ref
                                         .read(commonActionProvider.notifier)
                                         .toggleRunning()
                                   : null,
                               child: SizedBox.square(
-                                dimension: narrow ? 58 : 78,
+                                dimension: 78,
                                 child: Center(
                                   child: GlyphIcon(
                                     _power,

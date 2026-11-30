@@ -108,30 +108,6 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
-  /// No description provided for @routingWorkspace.
-  ///
-  /// In en, this message translates to:
-  /// **'Routing'**
-  String get routingWorkspace;
-
-  /// No description provided for @ruleMatchHistory.
-  ///
-  /// In en, this message translates to:
-  /// **'Recorded rule matches'**
-  String get ruleMatchHistory;
-
-  /// No description provided for @activeProfile.
-  ///
-  /// In en, this message translates to:
-  /// **'Active profile'**
-  String get activeProfile;
-
-  /// No description provided for @noMeasuredDelays.
-  ///
-  /// In en, this message translates to:
-  /// **'Run a delay test first. No successful measurements are available.'**
-  String get noMeasuredDelays;
-
   /// No description provided for @rule.
   ///
   /// In en, this message translates to:
@@ -2603,30 +2579,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Icon style'**
   String get iconStyle;
-
-  /// No description provided for @selectLowestDelay.
-  ///
-  /// In en, this message translates to:
-  /// **'Select lowest latency'**
-  String get selectLowestDelay;
-
-  /// No description provided for @proxyFavorites.
-  ///
-  /// In en, this message translates to:
-  /// **'Favorites'**
-  String get proxyFavorites;
-
-  /// No description provided for @addProxyFavorite.
-  ///
-  /// In en, this message translates to:
-  /// **'Add to favorites'**
-  String get addProxyFavorite;
-
-  /// No description provided for @removeProxyFavorite.
-  ///
-  /// In en, this message translates to:
-  /// **'Remove from favorites'**
-  String get removeProxyFavorite;
 
   /// No description provided for @iconStyleFilled.
   ///

@@ -97,11 +97,11 @@ class OutboundModeBar extends ConsumerWidget {
     final tone = DashboardColors.of(context).tone2;
     return DashboardCard(
       semanticLabel: l.outboundMode,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
-        spacing: 12,
+        spacing: 8,
         children: [
           Text(l.outboundMode, style: DashboardText.rowTitle(context)),
           DecoratedBox(

@@ -8,7 +8,6 @@ import 'package:fl_clash/features/features.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -670,16 +669,7 @@ class _RequestsViewState extends ConsumerState<RequestsView>
     final mobile = ViewScope.isMobileOf(context);
     final list = mobile
         ? body
-        : TrackerSelection(
-            selected: _selected,
-            onSelect: _select,
-            child: LayoutBuilder(
-              builder: (_, constraints) => TrackerTableScope(
-                enabled: constraints.maxWidth >= TrackerTableScope.minWidth,
-                child: body,
-              ),
-            ),
-          );
+        : TrackerSelection(selected: _selected, onSelect: _select, child: body);
     final header = _buildHeader(showsHttp: showsHttp);
     return Scaffold(
       title: PageLabel.requests.label,
@@ -702,7 +692,8 @@ class _RequestsViewState extends ConsumerState<RequestsView>
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
+            SizedBox(
+              width: _listWidth,
               child: Padding(
                 padding: EdgeInsets.only(top: barInset),
                 child: Column(
@@ -723,8 +714,7 @@ class _RequestsViewState extends ConsumerState<RequestsView>
                 ),
               ),
             ),
-            SizedBox(
-              width: RequestsDetailPane.minWidth,
+            Expanded(
               child: RequestsDetailPane(
                 segment: _segment,
                 selected: _selected,
@@ -775,40 +765,6 @@ class _RequestsViewState extends ConsumerState<RequestsView>
             ),
             RequestsSegment.dns => ConditionFilterRow(controller: _dnsFilters),
           },
-          Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: context.listInsets.margin,
-            ),
-            child: const _RequestCounts(),
-          ),
-          if (_segment == RequestsSegment.connections)
-            LayoutBuilder(
-              builder: (context, constraints) {
-                if (ViewScope.isMobileOf(context) ||
-                    constraints.maxWidth < TrackerTableScope.minWidth) {
-                  return const SizedBox.shrink();
-                }
-                final l = context.appLocalizations;
-                return Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: context.listInsets.margin + 16,
-                  ),
-                  child: DefaultTextStyle(
-                    style: AppTextStyle.footnote.of(context).toLighter,
-                    child: Row(
-                      children: [
-                        Expanded(child: Text(l.destination)),
-                        TrackerTableColumns(
-                          rule: l.rule,
-                          outbound: l.outbound,
-                          traffic: Text(l.traffic),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
         ],
       ),
     );
@@ -870,75 +826,10 @@ class _RequestsViewState extends ConsumerState<RequestsView>
   }
 }
 
-class _RequestCounts extends ConsumerWidget {
-  const _RequestCounts();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final (active, closed, failed) = ref.watch(
-      requestsProvider.select(
-        (log) =>
-            (log.activeCount, log.length - log.activeCount, log.failedCount),
-      ),
-    );
-    final dns = ref.watch(
-      dnsQueriesProvider.select((queries) => queries.length),
-    );
-    final l = context.appLocalizations;
-    final stats = [
-      (AppGlyphs.connections, l.connectionsActive, active),
-      (AppGlyphs.clock, l.connectionClosed, closed),
-      (AppGlyphs.dns, l.dnsQueries, dns),
-      (AppGlyphs.block, l.connectionsFailed, failed),
-    ];
-    return Row(
-      spacing: 6,
-      children: [
-        for (final (glyph, label, count) in stats)
-          Expanded(
-            child: Card(
-              inert: true,
-              radius: AppCorner.md,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    spacing: 4,
-                    children: [
-                      GlyphIcon(
-                        glyph,
-                        size: 14,
-                        color: context.colorScheme.primary,
-                      ),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTextStyle.caption1.of(context).toLighter,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    count.compact,
-                    style: AppTextStyle.title3
-                        .of(context, emphasized: true)
-                        .toTabular,
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
 bool _showsHttp(PatchClashConfig state) => rsFeature && httpCapturing(state);
 
 bool _offersCapture(PatchClashConfig state) => rsFeature && state.mitm.enable;
 
+const _listWidth = 392.0;
 const _headerTop = 4.0;
-final _splitMinWidth = TrackerTableScope.minWidth + RequestsDetailPane.minWidth;
+final _splitMinWidth = _listWidth + RequestsDetailPane.minWidth;

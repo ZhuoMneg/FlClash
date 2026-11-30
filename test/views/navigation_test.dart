@@ -1,6 +1,5 @@
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/common/common.dart'
-    show system, usesWindowsSkyNavigation;
+import 'package:fl_clash/common/common.dart' show system;
 import 'package:fl_clash/ui/icons/app_glyphs.dart';
 import 'package:fl_clash/views/navigation.dart';
 import 'package:flutter/widgets.dart';
@@ -39,14 +38,13 @@ void main() {
       if (item.modes.contains(mode)) item.label,
   ];
 
-  test('the desktop sidebar follows the workspace order', () {
+  test('the desktop sidebar keeps connections right after proxies', () {
     for (final capturing in [false, true]) {
       expect(labelsFor(NavigationItemMode.desktop, capturing: capturing), [
         PageLabel.dashboard,
         PageLabel.proxies,
-        PageLabel.profiles,
-        PageLabel.rules,
         PageLabel.requests,
+        PageLabel.profiles,
         if (system.isWindows) PageLabel.networkTunnel,
         PageLabel.tools,
       ]);
@@ -81,37 +79,29 @@ void main() {
     }
   });
 
-  test(
-    'phone capture controls the requests shortcut and Windows keeps all workspaces',
-    () {
-      expect(labelsFor(NavigationItemMode.mobile), [
-        PageLabel.dashboard,
-        PageLabel.proxies,
-        PageLabel.profiles,
-        if (usesWindowsSkyNavigation) ...[PageLabel.rules, PageLabel.requests],
-        if (system.isWindows) PageLabel.networkTunnel,
-        PageLabel.tools,
-      ]);
-      expect(
-        labelsFor(NavigationItemMode.moreFull),
-        usesWindowsSkyNavigation
-            ? isNot(contains(PageLabel.requests))
-            : contains(PageLabel.requests),
-      );
+  test('requests leaves the tools list for the mobile bar only while HTTP '
+      'is captured', () {
+    expect(labelsFor(NavigationItemMode.mobile), [
+      PageLabel.dashboard,
+      PageLabel.proxies,
+      PageLabel.profiles,
+      PageLabel.tools,
+    ]);
+    expect(
+      labelsFor(NavigationItemMode.moreFull),
+      contains(PageLabel.requests),
+    );
 
-      expect(labelsFor(NavigationItemMode.mobile, capturing: true), [
-        PageLabel.dashboard,
-        PageLabel.proxies,
-        PageLabel.profiles,
-        if (usesWindowsSkyNavigation) PageLabel.rules,
-        PageLabel.requests,
-        if (system.isWindows) PageLabel.networkTunnel,
-        PageLabel.tools,
-      ]);
-      expect(
-        labelsFor(NavigationItemMode.moreFull, capturing: true),
-        isNot(contains(PageLabel.requests)),
-      );
-    },
-  );
+    expect(labelsFor(NavigationItemMode.mobile, capturing: true), [
+      PageLabel.dashboard,
+      PageLabel.proxies,
+      PageLabel.requests,
+      PageLabel.profiles,
+      PageLabel.tools,
+    ]);
+    expect(
+      labelsFor(NavigationItemMode.moreFull, capturing: true),
+      isNot(contains(PageLabel.requests)),
+    );
+  });
 }

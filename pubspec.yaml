@@ -88,6 +88,8 @@ flutter:
       platforms: [ macos ]
     - path: assets/images/tray/windows/
       platforms: [ windows ]
+    - path: design/sky-ui/
+      platforms: [ windows ]
   fonts:
     - family: Inter
       fonts:

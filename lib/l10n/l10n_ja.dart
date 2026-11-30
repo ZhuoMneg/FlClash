@@ -9,18 +9,6 @@ class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
 
   @override
-  String get routingWorkspace => 'ルーティング';
-
-  @override
-  String get ruleMatchHistory => 'ルール一致履歴';
-
-  @override
-  String get activeProfile => '有効なプロファイル';
-
-  @override
-  String get noMeasuredDelays => '先に遅延を測定してください。有効な結果がありません。';
-
-  @override
   String get rule => 'ルール';
 
   @override
@@ -1302,18 +1290,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get iconStyle => 'アイコンスタイル';
-
-  @override
-  String get selectLowestDelay => '最も遅延の小さいノードを選択';
-
-  @override
-  String get proxyFavorites => 'お気に入り';
-
-  @override
-  String get addProxyFavorite => 'お気に入りに追加';
-
-  @override
-  String get removeProxyFavorite => 'お気に入りから削除';
 
   @override
   String get iconStyleFilled => '背景あり';

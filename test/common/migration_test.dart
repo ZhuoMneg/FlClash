@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/migration.dart';
@@ -407,12 +406,7 @@ void main() {
 
         final config = await Migration(store: store).run();
 
-        expect(
-          config.themeProps,
-          Platform.isWindows
-              ? defaultThemeProps.copyWith(themeMode: ThemeMode.light)
-              : defaultThemeProps,
-        );
+        expect(config.themeProps, defaultThemeProps);
         expect(store.upgradeVersion, Migration.upgradeVersion);
         expect(
           store.events.where((event) => event == 'saveConfig'),

@@ -11,6 +11,8 @@ import 'package:url_launcher/url_launcher.dart';
 class Dialogs {
   Dialogs._();
 
+  bool Function(String, BannerLevel, VoidCallback?)? presentBanner;
+
   // Focus sits in the route the user acts in, so an alert raised from a form
   // sheet, or a page pushed inside one, opens over it, beside the navigation
   // as the sheet sits.
@@ -231,6 +233,7 @@ class Dialogs {
       return;
     }
     commonPrint.log('banner: $text');
+    if (presentBanner?.call(text, level, onTap) == true) return;
     final context = rootNavigatorKey.currentContext;
     if (context == null) {
       return;

@@ -13,7 +13,6 @@ import 'package:flutter/widgets.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../helpers/test_app.dart';
-import '../helpers/test_profiles.dart';
 
 class _Core extends Mock implements CoreHandlerInterface {}
 
@@ -31,7 +30,6 @@ void main() {
     when(() => core.refreshNetworkTunnel()).thenThrow(StateError('offline'));
     final container = ProviderContainer(
       overrides: [
-        profilesProvider.overrideWith(TestProfiles.new),
         currentProfileIdProvider.overrideWithBuild((_, _) => 1),
         networkSettingProvider.overrideWithBuild(
           (_, _) => NetworkProps(networkTunnel: settings),

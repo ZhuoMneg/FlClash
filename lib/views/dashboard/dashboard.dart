@@ -68,38 +68,6 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
     final editing = _editing;
     final gap = cardSpacingOf(context, ref.watch(viewModeProvider));
     final appLocalizations = context.appLocalizations;
-    // The providers learn a resize a frame late, too late for the cards.
-    final body = LayoutBuilder(
-      builder: (context, constraints) {
-        final room = constraints.biggest / scale;
-        final automatic = DashboardDensity.of(room);
-        final layout =
-            platform == SupportPlatform.Windows && !automatic.isDesktop
-            ? DashboardDensity.compact
-            : automatic;
-        return DashboardDensityScope(
-          density: layout,
-          scale: scale,
-          child: layout.isDesktop
-              ? _DesktopDashboard(
-                  platform: platform,
-                  gap: platform == SupportPlatform.Windows ? 16 : gap,
-                  narrow: platform == SupportPlatform.Windows
-                      ? room.width - (room.width <= 600 ? 32 : 64) <= 600
-                      : room.width < 540,
-                )
-              : _MobileDashboard(
-                  controller: _controller,
-                  platform: platform,
-                  gap: gap,
-                  editing: editing,
-                  cardKeyOf: _cardKeyOf,
-                  onDone: () => _setEditing(false),
-                ),
-        );
-      },
-    );
-    if (platform == SupportPlatform.Windows) return body;
     return Scaffold(
       backgroundColor: DashboardColors.of(context).page,
       title: editing
@@ -123,7 +91,35 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
               onPressed: () => _setEditing(false),
             )
           : null,
-      body: body,
+      // The providers learn a resize a frame late, too late for the cards.
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final room = constraints.biggest / scale;
+          final automatic = DashboardDensity.of(room);
+          final layout =
+              platform == SupportPlatform.Windows && !automatic.isDesktop
+              ? DashboardDensity.compact
+              : automatic;
+          return DashboardDensityScope(
+            density: layout,
+            scale: scale,
+            child: layout.isDesktop
+                ? _DesktopDashboard(
+                    platform: platform,
+                    gap: gap,
+                    narrow: room.width < 540,
+                  )
+                : _MobileDashboard(
+                    controller: _controller,
+                    platform: platform,
+                    gap: gap,
+                    editing: editing,
+                    cardKeyOf: _cardKeyOf,
+                    onDone: () => _setEditing(false),
+                  ),
+          );
+        },
+      ),
     );
   }
 }
@@ -145,28 +141,13 @@ class _DesktopDashboard extends StatelessWidget {
     final density = DashboardDensityScope.of(context);
     final compact = density.isCompact;
     final scale = DashboardDensityScope.scaleOf(context);
-    final windows = platform == SupportPlatform.Windows;
-    final inset = MediaQuery.sizeOf(context).width <= 600 ? 16.0 : 32.0;
-    final base = windows
-        ? EdgeInsets.fromLTRB(
-            inset,
-            inset == 16 ? 16 : 24,
-            inset,
-            32 + context.bottomInset,
-          )
-        : EdgeInsetsDirectional.fromSTEB(
-            16,
-            context.contentTopPadding,
-            24,
-            24 + MediaQuery.paddingOf(context).bottom,
-          );
-    final controlHeight =
-        (windows
-            ? 74.0
-            : compact
-            ? 68.0
-            : 74.0) *
-        scale;
+    final base = EdgeInsetsDirectional.fromSTEB(
+      16,
+      context.contentTopPadding,
+      24,
+      24 + MediaQuery.paddingOf(context).bottom,
+    );
+    final controlHeight = (compact ? 68.0 : 74.0) * scale;
     final controls =
         DashboardWidget.networkTakeover.platforms.contains(platform)
         ? const Column(
@@ -189,12 +170,8 @@ class _DesktopDashboard extends StatelessWidget {
             children: [
               SizedBox(
                 height: 166 * scale,
-                child: _OnScreen(
-                  child: RepaintBoundary(
-                    child: CurrentOutboundCard.overview(
-                      showLiveStatus: windows,
-                    ),
-                  ),
+                child: const _OnScreen(
+                  child: RepaintBoundary(child: CurrentOutboundCard.overview()),
                 ),
               ),
               if (narrow) ...[

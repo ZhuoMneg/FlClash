@@ -202,19 +202,11 @@ class _GroupTabsState extends State<GroupTabs> {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) =>
-          _buildStrip(context, constraints.maxWidth),
-    );
-  }
-
-  Widget _buildStrip(BuildContext context, double width) {
     final extents = _extents = _TabExtents.of(
       context,
       widget.groups,
       _extents,
       widget.spacious,
-      width,
     );
     return SizedBox(
       height: widget.spacious
@@ -285,7 +277,6 @@ class _TabExtents {
     List<Group> groups,
     _TabExtents? previous,
     bool spacious,
-    double width,
   ) {
     final style = AppTextStyle.subheadline.of(context, emphasized: true);
     final minWidth = Card.minimumOf(context).minWidth;
@@ -296,7 +287,6 @@ class _TabExtents {
     final names = [for (final group in groups) group.name];
     final key = (
       spacious,
-      width,
       _NamesKey(names),
       style,
       MediaQuery.boldTextOf(context),
@@ -312,13 +302,7 @@ class _TabExtents {
     return _TabExtents._(key, [
       for (final name in names)
         max(
-          spacious
-              ? max(
-                  118,
-                  (width - 2 * _stripInset - (names.length - 1) * _tabSpacing) /
-                      names.length,
-                )
-              : minWidth,
+          spacious ? 156.0 : minWidth,
           min(
                 EmojiText.widthOf(context, name, style),
                 PopupMenu.labelMaxWidth,
@@ -423,7 +407,7 @@ class _GroupTabState extends State<_GroupTab> {
     final colorScheme = context.colorScheme;
     if (widget.count case final int count) {
       return PressSurface(
-        shape: AppShape.lg,
+        shape: AppShape.md,
         side: selected
             ? BorderSide(color: colorScheme.primary)
             : colorScheme.cardEdge,

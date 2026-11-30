@@ -612,9 +612,7 @@ abstract class Config with _$Config {
   factory Config.realFromJson(Map<String, Object?>? json) {
     if (json == null) {
       return Config(
-        themeProps: system.isWindows
-            ? defaultThemeProps.copyWith(themeMode: ThemeMode.light)
-            : defaultThemeProps,
+        themeProps: defaultThemeProps,
         hotKeyActions: defaultHotKeyActions,
         appSettingProps: AppSettingProps(
           dashboardWidgets: platformDefaultDashboardWidgets,

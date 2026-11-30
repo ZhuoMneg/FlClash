@@ -23,6 +23,7 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  class SkyWebView;
   using WindowMessageFunction = bool (*)(HWND, UINT, WPARAM, LPARAM, LRESULT*);
 
   // The project to run.
@@ -30,6 +31,7 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  std::unique_ptr<SkyWebView> sky_webview_;
 
   // rust_api's window module, which sees what a plugin's top-level window
   // procedure delegate saw.
