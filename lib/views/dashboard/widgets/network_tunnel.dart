@@ -71,7 +71,10 @@ class _NetworkTunnelTileState extends ConsumerState<NetworkTunnelTile>
       .toPage(PageLabel.networkTunnel);
 
   void _change(bool enabled) {
-    if (!ref.read(networkSettingProvider).networkTunnel.configured) {
+    if (!ref
+        .read(networkSettingProvider)
+        .networkTunnel
+        .appliesTo(ref.read(currentProfileIdProvider))) {
       _openSettings();
       return;
     }
@@ -100,10 +103,10 @@ class _NetworkTunnelTileState extends ConsumerState<NetworkTunnelTile>
         ((_status['received'] as num?) ?? 0) > 0;
     final state = !settings.configured
         ? l.tunnelUnconfigured
-        : !settings.enabled
-        ? l.tunnelDisabled
         : !active
         ? l.tunnelProfileMismatch
+        : !settings.enabled
+        ? (settings.extension ? l.tunnelDependencyOff : l.tunnelDisabled)
         : !connected
         ? l.tunnelCoreStopped
         : (_status['error'] as String? ?? '').isNotEmpty
@@ -132,7 +135,7 @@ class _NetworkTunnelTileState extends ConsumerState<NetworkTunnelTile>
           tone: receiving ? DashboardChipTone.ok : DashboardChipTone.idle,
         ),
         subtitle: '$peer · ${l.tunnelLastReply} $reply',
-        value: settings.configured && settings.enabled,
+        value: active && settings.enabled,
         onChanged: _change,
         iconSize: compact ? 36 : 40,
         padding: compact

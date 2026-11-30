@@ -1,10 +1,12 @@
 import 'package:fl_clash/common/app_ports.dart';
-import 'package:fl_clash/common/common.dart' show system;
+import 'package:fl_clash/common/common.dart'
+    show system, usesWindowsSkyNavigation;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/ui/icons/app_glyphs.dart';
 import 'package:fl_clash/views/views.dart';
 import 'package:fl_clash/views/network_tunnel.dart';
+import 'package:fl_clash/views/config/rules.dart';
 
 class Navigation implements NavigationPort {
   static Navigation? _instance;
@@ -25,22 +27,30 @@ class Navigation implements NavigationPort {
         glyph: AppGlyphs.proxies,
         label: PageLabel.proxies,
         builder: (_) => const ProxiesView(),
-        modes: hasProxies
+        modes: usesWindowsSkyNavigation || hasProxies
             ? [NavigationItemMode.mobile, NavigationItemMode.desktop]
             : [],
-      ),
-      NavigationItem(
-        glyph: AppGlyphs.requests,
-        label: PageLabel.requests,
-        builder: (_) => const RequestsView(),
-        modes: capturing
-            ? [NavigationItemMode.desktop, NavigationItemMode.mobile]
-            : [NavigationItemMode.desktop, NavigationItemMode.moreFull],
       ),
       NavigationItem(
         glyph: AppGlyphs.profiles,
         label: PageLabel.profiles,
         builder: (_) => const ProfilesView(),
+      ),
+      NavigationItem(
+        glyph: AppGlyphs.split,
+        label: PageLabel.rules,
+        builder: (_) => const RoutingWorkspaceView(),
+        modes: usesWindowsSkyNavigation
+            ? [NavigationItemMode.desktop, NavigationItemMode.mobile]
+            : [NavigationItemMode.desktop, NavigationItemMode.moreFull],
+      ),
+      NavigationItem(
+        glyph: AppGlyphs.connections,
+        label: PageLabel.requests,
+        builder: (_) => const RequestsView(),
+        modes: usesWindowsSkyNavigation || capturing
+            ? [NavigationItemMode.desktop, NavigationItemMode.mobile]
+            : [NavigationItemMode.desktop, NavigationItemMode.moreFull],
       ),
       NavigationItem(
         glyph: AppGlyphs.resources,
@@ -59,10 +69,10 @@ class Navigation implements NavigationPort {
           glyph: AppGlyphs.networkTunnel,
           label: PageLabel.networkTunnel,
           builder: (_) => const NetworkTunnelView(),
-          modes: [NavigationItemMode.desktop],
+          modes: [NavigationItemMode.desktop, NavigationItemMode.mobile],
         ),
       NavigationItem(
-        glyph: AppGlyphs.tools,
+        glyph: AppGlyphs.settings,
         label: PageLabel.tools,
         builder: (_) => const ToolsView(),
         modes: [NavigationItemMode.desktop, NavigationItemMode.mobile],

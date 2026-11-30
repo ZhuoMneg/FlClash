@@ -5,6 +5,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -176,7 +177,7 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
         QueryTag.proxies,
       ).select((query) => SearchQuery(query).isNotEmpty),
     );
-    final spacious = widget.workspace && !ViewScope.isMobileOf(context);
+    final spacious = widget.workspace;
     _pruneScrollControllers(groups);
     final controller = _tabController;
     return NullStatusSwitcher(
@@ -215,6 +216,9 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
                                 ProxiesLayout.loose =>
                                   ((available + 12) / 290).floor().clamp(2, 4),
                               }
+                            : spacious &&
+                                  proxiesLayout == ProxiesLayout.standard
+                            ? max(1, ((available + 12) / 252).floor())
                             : getProxiesColumns(available, proxiesLayout);
                         _columns = columns;
                         return TabBarView(
@@ -270,7 +274,7 @@ class ProxyGroupView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final proxies = group.all;
-    return Scrollbar(
+    final grid = Scrollbar(
       controller: controller,
       thumbVisibility: true,
       child: ArrivalCacheExtentBuilder(
@@ -311,6 +315,119 @@ class ProxyGroupView extends ConsumerWidget {
             );
           },
         ),
+      ),
+    );
+    return spacious
+        ? Column(
+            children: [
+              _GroupHeading(group: group),
+              Expanded(child: grid),
+            ],
+          )
+        : grid;
+  }
+}
+
+class _GroupHeading extends ConsumerWidget {
+  const _GroupHeading({required this.group});
+  final Group group;
+
+  void _selectLowest(WidgetRef ref, BuildContext context) {
+    String? best;
+    int? minimum;
+    for (final proxy in group.all) {
+      final delay = ref.read(
+        delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
+      );
+      if (delay != null && delay > 0 && (minimum == null || delay < minimum)) {
+        minimum = delay;
+        best = proxy.name;
+      }
+    }
+    if (best == null) {
+      dialogs.showBanner(context.appLocalizations.noMeasuredDelays);
+      return;
+    }
+    selectGroupProxy(
+      ref,
+      groupName: group.name,
+      groupType: group.type,
+      proxyName: best,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = context.appLocalizations;
+    final testing = ref.watch(
+      delayTestingGroupsProvider.select((s) => s.contains(group.name)),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final title = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              EmojiText(
+                group.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.title3.of(context, emphasized: true),
+              ),
+              Text(
+                group.type.name,
+                style: AppTextStyle.footnote
+                    .of(context)
+                    .copyWith(color: context.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          );
+          final actions = Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              OutlinedButton(
+                onPressed: testing
+                    ? null
+                    : () => ref
+                          .read(proxiesActionProvider.notifier)
+                          .delayTestPageGroup(group.name),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 5,
+                  children: [
+                    if (testing)
+                      const ActivityIndicator(size: 16)
+                    else
+                      const GlyphIcon(AppGlyphs.bolt, size: 16),
+                    Text(l.delayTest),
+                  ],
+                ),
+              ),
+              if (group.type == GroupType.Selector)
+                FilledButton(
+                  onPressed: testing ? null : () => _selectLowest(ref, context),
+                  child: Text(l.selectLowestDelay),
+                ),
+            ],
+          );
+          return constraints.maxWidth <
+                  MediaQuery.textScalerOf(context).scale(540)
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 6,
+                  children: [title, actions],
+                )
+              : Row(
+                  spacing: 12,
+                  children: [
+                    Expanded(child: title),
+                    actions,
+                  ],
+                );
+        },
       ),
     );
   }

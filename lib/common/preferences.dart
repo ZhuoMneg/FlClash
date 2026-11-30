@@ -46,6 +46,26 @@ class Preferences {
     await preferences?.setInt('version', version);
   }
 
+  Future<Set<String>> proxyFavorites(int profileId, String group) async {
+    final store = await _store.value;
+    return {...?store?.getStringList('proxyFavorites/$profileId/$group')};
+  }
+
+  Future<void> toggleProxyFavorite(
+    int profileId,
+    String group,
+    String name,
+  ) async {
+    final store = await _store.value;
+    if (store == null) throw StateError('Preferences unavailable');
+    final key = 'proxyFavorites/$profileId/$group';
+    final names = {...?store.getStringList(key)};
+    if (!names.remove(name)) names.add(name);
+    if (!await store.setStringList(key, names.toList())) {
+      throw StateError('Failed to save favorites');
+    }
+  }
+
   Future<int> getUpgradeVersion() async {
     final preferences = await _store.value;
     return preferences?.getInt('upgradeVersion') ?? 0;

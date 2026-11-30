@@ -9,6 +9,18 @@ class AppLocalizationsKo extends AppLocalizations {
   AppLocalizationsKo([String locale = 'ko']) : super(locale);
 
   @override
+  String get routingWorkspace => '라우팅';
+
+  @override
+  String get ruleMatchHistory => '규칙 일치 기록';
+
+  @override
+  String get activeProfile => '활성 프로필';
+
+  @override
+  String get noMeasuredDelays => '먼저 지연 시간을 측정하세요. 유효한 측정 결과가 없습니다.';
+
+  @override
   String get rule => '규칙';
 
   @override
@@ -1289,6 +1301,18 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get iconStyle => '아이콘 스타일';
+
+  @override
+  String get selectLowestDelay => '지연 시간이 가장 낮은 노드 선택';
+
+  @override
+  String get proxyFavorites => '즐겨찾기';
+
+  @override
+  String get addProxyFavorite => '즐겨찾기에 추가';
+
+  @override
+  String get removeProxyFavorite => '즐겨찾기에서 제거';
 
   @override
   String get iconStyleFilled => '채움';

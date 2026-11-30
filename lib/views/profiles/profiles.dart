@@ -69,13 +69,6 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
     return profiles.isNotEmpty
         ? [
             IconButtonData(
-              glyph: AppGlyphs.sync,
-              onPressed: () {
-                _updateProfiles(profiles);
-              },
-              tooltip: context.appLocalizations.update,
-            ),
-            IconButtonData(
               glyph: AppGlyphs.sort,
               onPressed: () {
                 showNestedSheet(
@@ -100,21 +93,64 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
         final state = ref.watch(profilesStateProvider);
         final spacing = cardSpacingOf(context, ref.watch(viewModeProvider));
         final picker = widget.picker;
+        final current = state.profiles.getProfile(state.currentProfileId);
         return Scaffold(
           isLoading: isLoading,
           title: appLocalizations.profiles,
           iconActions: picker ? const [] : _buildActions(state.profiles),
-          actions: state.profiles.isEmpty || picker
+          header: state.profiles.isEmpty || picker
               ? null
-              : [
-                  AddProfileMenu(
-                    builder: (open) => IconButton(
-                      tooltip: appLocalizations.addProfile,
-                      onPressed: open,
-                      icon: const GlyphIcon(AppGlyphs.addCircle),
+              : Padding(
+                  padding: context.listInsets.page(bottom: 8),
+                  child: Card(
+                    inert: true,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (current != null)
+                          Text(
+                            '${appLocalizations.activeProfile} · ${current.realLabel}',
+                            style: AppTextStyle.headline
+                                .of(context)
+                                .copyWith(color: context.colorScheme.success),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            TonalButton(
+                              size: TonalButtonSize.compact,
+                              glyph: AppGlyphs.sync,
+                              label: appLocalizations.update,
+                              onPressed:
+                                  state.profiles.any(
+                                    (p) => p.type == ProfileType.url,
+                                  )
+                                  ? () => _updateProfiles(state.profiles)
+                                  : null,
+                            ),
+                            AddProfileMenu(
+                              builder: (open) => TonalButton(
+                                size: TonalButtonSize.compact,
+                                glyph: AppGlyphs.addCircle,
+                                label: appLocalizations.addProfile,
+                                onPressed: open,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                ],
+                ),
           body: NullStatusSwitcher(
             isEmpty: state.profiles.isEmpty,
             nullStatus: NullStatus(
@@ -183,6 +219,8 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
   }
 
   double get _horizontalPadding => context.listInsets.margin;
+  double get _height =>
+      _profileItemHeight + (widget.revealsSelected ? 58.ap(context) : 0);
 
   EdgeInsets get _padding => EdgeInsets.only(
     left: _horizontalPadding,
@@ -209,7 +247,7 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
     if (index == -1) {
       return null;
     }
-    final height = _profileItemHeight;
+    final height = _height;
     final row = index ~/ _columnsFor(width);
     final atTop = row * (height + widget.spacing);
     final atBottom = atTop + _padding.vertical + height - viewport;
@@ -228,7 +266,7 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
     final rows = (widget.profiles.length / _columnsFor(size.width)).ceil();
     final extent =
         _padding.vertical +
-        rows * _profileItemHeight +
+        rows * _height +
         math.max(0, rows - 1) * widget.spacing;
     return _revealOffset(
           width: size.width,
@@ -269,7 +307,7 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
             crossAxisCount: _columnsFor(width),
             mainAxisSpacing: widget.spacing,
             crossAxisSpacing: widget.spacing,
-            mainAxisExtent: _profileItemHeight,
+            mainAxisExtent: _height,
           ),
           itemCount: profiles.length,
           itemBuilder: (context, index) {
@@ -277,6 +315,7 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
             return ProfileItem(
               key: ValueKey(profile.id),
               profile: profile,
+              compact: !widget.revealsSelected,
               groupValue: widget.currentProfileId,
               onChanged: (profileId) {
                 ref.read(currentProfileIdProvider.notifier).value = profileId;
@@ -300,12 +339,14 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
 
 class ProfileItem extends ConsumerWidget {
   final Profile profile;
+  final bool compact;
   final int? groupValue;
   final void Function(int? value) onChanged;
 
   const ProfileItem({
     super.key,
     required this.profile,
+    this.compact = false,
     required this.groupValue,
     required this.onChanged,
   });
@@ -533,42 +574,117 @@ class ProfileItem extends ConsumerWidget {
     final isUpdating = ref.watch(isUpdatingProvider(profile.updatingKey));
     final subscriptionInfo = _subscriptionInfo;
     final isSelected = profile.id == groupValue;
+    final card = Card(
+      enterActionsOnRight: true,
+      shape: AppShape.xl,
+      isSelected: isSelected,
+      onPressed: () {
+        onChanged(profile.id);
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          ListItem(
+            key: Key(profile.id.toString()),
+            minTileHeight: _profileItemHeight,
+            leading: compact
+                ? null
+                : GlyphIcon(
+                    profile.type == ProfileType.url
+                        ? AppGlyphs.link
+                        : AppGlyphs.profiles,
+                    color: context.colorScheme.primary,
+                  ),
+            trailing: FittedBox(
+              alignment: AlignmentDirectional.centerEnd,
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  if (profile.type == ProfileType.custom)
+                    _GroupsCountChip(profileId: profile.id)
+                  else
+                    _buildTrailing(context, isUpdating: isUpdating),
+                  if (isSelected) const SelectionBadge(size: 24),
+                ],
+              ),
+            ),
+            title: ChipTitle(
+              title: profile.realLabel,
+              expire: subscriptionInfo?.expireDate,
+              style: AppTextStyle.headline.of(context),
+            ),
+            subtitle: Text(
+              _subtitle(context),
+              style: AppTextStyle.footnote.of(context).toLighter,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (!compact)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 7,
+                children: [
+                  if (subscriptionInfo?.usage case final usage?)
+                    LinearProgressIndicator(value: usage, minHeight: 4),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    spacing: 8,
+                    children: [
+                      if (profile.type == ProfileType.url)
+                        Expanded(
+                          child: Text(
+                            Uri.tryParse(profile.url)?.host ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyle.footnote.of(context).toLighter,
+                          ),
+                        ),
+                      if (profile.type == ProfileType.url)
+                        Flexible(
+                          child: TonalButton(
+                            size: TonalButtonSize.compact,
+                            glyph: AppGlyphs.sync,
+                            label: context.appLocalizations.update,
+                            onPressed: isUpdating
+                                ? null
+                                : () => updateProfile(ref),
+                          ),
+                        ),
+                      Flexible(
+                        child: TonalButton(
+                          size: TonalButtonSize.compact,
+                          glyph: AppGlyphs.code,
+                          label: 'YAML',
+                          onPressed: () => _handlePreview(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
     return ContextMenuRegion(
       menuItems: isUpdating ? null : _menuItems(context, ref),
-      child: Card(
-        enterActionsOnRight: true,
-        radius: AppCorner.xl,
-        isSelected: isSelected,
-        onPressed: () {
-          onChanged(profile.id);
-        },
-        child: ListItem(
-          key: Key(profile.id.toString()),
-          minTileHeight: _profileItemHeight,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 8,
-            children: [
-              if (profile.type == ProfileType.custom)
-                _GroupsCountChip(profileId: profile.id)
-              else
-                _buildTrailing(context, isUpdating: isUpdating),
-              if (isSelected) const SelectionBadge(size: 24),
-            ],
-          ),
-          title: ChipTitle(
-            title: profile.realLabel,
-            expire: subscriptionInfo?.expireDate,
-            style: AppTextStyle.headline.of(context),
-          ),
-          subtitle: Text(
-            _subtitle(context),
-            style: AppTextStyle.footnote.of(context).toLighter,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ),
+      child: isSelected && !compact
+          ? DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: ShapeDecoration(
+                shape: AppShape.xl.copyWith(
+                  side: BorderSide(color: context.colorScheme.primary),
+                ),
+              ),
+              child: card,
+            )
+          : card,
     );
   }
 }

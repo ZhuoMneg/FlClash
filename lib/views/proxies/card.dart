@@ -8,6 +8,11 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+final _favorites = FutureProvider.autoDispose
+    .family<Set<String>, (int, String)>(
+      (_, group) => preferences.proxyFavorites(group.$1, group.$2),
+    );
+
 void selectGroupProxy(
   WidgetRef ref, {
   required String groupName,
@@ -210,15 +215,34 @@ class ProxyCard extends ConsumerWidget {
                 spacing: 4,
                 children: [
                   if (spacious)
-                    GlyphIcon(
-                      GroupTypeExtension.getGroupType(proxy.type) == null
-                          ? AppGlyphs.proxies
-                          : AppGlyphs.layers,
-                      size: 21,
-                      color: context.colorScheme.primary,
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        _NodeBadge(
+                          proxy: proxy,
+                          compact: type == ProxyCardType.compact,
+                        ),
+                        if (inUse || pinned)
+                          PositionedDirectional(
+                            end: -3,
+                            bottom: -2,
+                            child: GlyphIcon(
+                              pinned ? Glyphs.pin : AppGlyphs.checkCircle,
+                              size: 16,
+                              fill: 1,
+                              color: context.colorScheme.primary,
+                            ),
+                          ),
+                      ],
                     ),
                   Expanded(child: proxyNameText),
-                  if (pinned)
+                  if (spacious)
+                    _FavoriteButton(
+                      group: groupName,
+                      name: proxy.name,
+                      compact: type == ProxyCardType.compact,
+                    )
+                  else if (pinned)
                     SelectionBadge(glyph: Glyphs.pin, tonal: !inUse)
                   else if (inUse)
                     const SelectionBadge(),
@@ -252,6 +276,84 @@ class ProxyCard extends ConsumerWidget {
               : card,
         );
       },
+    );
+  }
+}
+
+class _NodeBadge extends StatelessWidget {
+  const _NodeBadge({required this.proxy, required this.compact});
+  static final _countryFlag = RegExp(
+    r'[\u{1f1e6}-\u{1f1ff}]{2}',
+    unicode: true,
+  );
+  final Proxy proxy;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final code = _countryFlag.firstMatch(proxy.name)?.group(0);
+    return Container(
+      width: compact ? 20 : 32,
+      height: compact ? 20 : 32,
+      alignment: Alignment.center,
+      decoration: ShapeDecoration(
+        shape: AppShape.sm,
+        color: context.colorScheme.primary.withValues(alpha: .10),
+      ),
+      child: code != null
+          ? Text(
+              String.fromCharCodes(code.runes.map((r) => r - 0x1f1e6 + 65)),
+              style: AppTextStyle.caption1.of(context, emphasized: true),
+            )
+          : GlyphIcon(
+              GroupTypeExtension.getGroupType(proxy.type) == null
+                  ? AppGlyphs.proxies
+                  : AppGlyphs.layers,
+              size: compact ? 15 : 19,
+              color: context.colorScheme.primary,
+            ),
+    );
+  }
+}
+
+class _FavoriteButton extends ConsumerWidget {
+  const _FavoriteButton({
+    required this.group,
+    required this.name,
+    required this.compact,
+  });
+  final String group;
+  final String name;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final profile = ref.watch(currentProfileIdProvider);
+    if (profile == null) return const SizedBox.shrink();
+    final provider = _favorites((profile, group));
+    final favorite = ref.watch(provider.select((s) => s.value?.contains(name)));
+    return SizedBox.square(
+      dimension: compact ? 20 : 32,
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        tooltip: favorite == true
+            ? context.appLocalizations.removeProxyFavorite
+            : context.appLocalizations.addProxyFavorite,
+        onPressed: favorite == null
+            ? null
+            : () => globalState.safeRun(() async {
+                await preferences.toggleProxyFavorite(profile, group, name);
+                if (context.mounted) ref.invalidate(provider);
+              }),
+        icon: GlyphIcon(
+          AppGlyphs.star,
+          size: compact ? 16 : 19,
+          fill: favorite == true ? 1 : 0,
+          color: favorite == true
+              ? context.colorScheme.primary
+              : context.colorScheme.onSurfaceVariant,
+        ),
+      ),
     );
   }
 }

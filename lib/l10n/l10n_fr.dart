@@ -9,6 +9,19 @@ class AppLocalizationsFr extends AppLocalizations {
   AppLocalizationsFr([String locale = 'fr']) : super(locale);
 
   @override
+  String get routingWorkspace => 'Routage';
+
+  @override
+  String get ruleMatchHistory => 'Correspondances de règles enregistrées';
+
+  @override
+  String get activeProfile => 'Profil actif';
+
+  @override
+  String get noMeasuredDelays =>
+      'Testez d’abord la latence. Aucune mesure valide n’est disponible.';
+
+  @override
   String get rule => 'Règle';
 
   @override
@@ -1341,6 +1354,18 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get iconStyle => 'Style des icônes';
+
+  @override
+  String get selectLowestDelay => 'Sélectionner la latence la plus faible';
+
+  @override
+  String get proxyFavorites => 'Favoris';
+
+  @override
+  String get addProxyFavorite => 'Ajouter aux favoris';
+
+  @override
+  String get removeProxyFavorite => 'Retirer des favoris';
 
   @override
   String get iconStyleFilled => 'Pleines';

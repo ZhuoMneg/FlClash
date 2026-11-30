@@ -8,7 +8,6 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:prism_ui/prism_ui.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
@@ -69,6 +68,7 @@ class _HomeShell extends ConsumerWidget {
     final floating = ref.watch(
       appSettingProvider.select((state) => state.floatingNavigationBar),
     );
+    final phoneDock = floating && !usesWindowsSkyNavigation;
     return Surface(
       color: SurfaceLevel.page.colorOf(context.colorScheme),
       child: Column(
@@ -80,7 +80,7 @@ class _HomeShell extends ConsumerWidget {
                   child: FocusTraversalGroup(
                     policy: PageTraversalPolicy(),
                     child: BottomInsetScope(
-                      inset: isMobile && floating
+                      inset: isMobile && phoneDock
                           ? NavigationDock.insetOf(context)
                           : 0,
                       child: _BodyPadding(isMobile: isMobile, child: child),
@@ -92,7 +92,7 @@ class _HomeShell extends ConsumerWidget {
                   end: 0,
                   bottom: 0,
                   child: AnimatedVisibility.bottomNavigation(
-                    visible: isMobile && floating,
+                    visible: isMobile && phoneDock,
                     child: BarItemPresence.held(
                       child: _NavigationPadding(
                         child: NavigationDock(
@@ -116,27 +116,102 @@ class _HomeShell extends ConsumerWidget {
             ),
           ),
           AnimatedVisibility.bottomNavigation(
-            visible: isMobile && !floating,
+            visible: isMobile && !phoneDock,
             child: _NavigationPadding(
-              child: NavigationBar(
-                destinations: [
-                  for (final (index, item) in navigationItems.indexed)
-                    NavigationDestination(
-                      icon: AnimatedGlyph(
-                        glyph: item.glyph,
-                        filled: index == state.currentIndex,
-                      ),
-                      label: item.label.label,
+              child: usesWindowsSkyNavigation && floating
+                  ? _WindowsNavigationBar(
+                      items: navigationItems,
+                      selectedIndex: state.currentIndex,
+                      onSelected: (index) =>
+                          _handleToPage(navigationItems[index].label, ref),
+                    )
+                  : NavigationBar(
+                      destinations: [
+                        for (final (index, item) in navigationItems.indexed)
+                          NavigationDestination(
+                            icon: AnimatedGlyph(
+                              glyph: item.glyph,
+                              filled: index == state.currentIndex,
+                            ),
+                            label: item.label.label,
+                          ),
+                      ],
+                      selectedIndex: state.currentIndex,
+                      onDestinationSelected: (index) {
+                        _handleToPage(navigationItems[index].label, ref);
+                      },
                     ),
-                ],
-                selectedIndex: state.currentIndex,
-                onDestinationSelected: (index) {
-                  _handleToPage(navigationItems[index].label, ref);
-                },
-              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _WindowsNavigationBar extends StatelessWidget {
+  const _WindowsNavigationBar({
+    required this.items,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  final List<NavigationItem> items;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      child: Container(
+        height: 66,
+        padding: const EdgeInsets.all(5),
+        decoration: ShapeDecoration(
+          color: colors.appChromeSurface,
+          shape: AppShape.all(24).copyWith(side: colors.cardEdge),
+        ),
+        child: Row(
+          spacing: 2,
+          children: [
+            for (final (index, item) in items.indexed)
+              Expanded(
+                child: PressSurface(
+                  fill: colors.appChromeSurface,
+                  shape: AppShape.full,
+                  side: index == selectedIndex
+                      ? colors.cardEdge
+                      : BorderSide.none,
+                  selected: index == selectedIndex,
+                  onPressed: () => onSelected(index),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    spacing: 3,
+                    children: [
+                      GlyphIcon(
+                        item.glyph,
+                        size: 18,
+                        color: index == selectedIndex ? colors.primary : null,
+                      ),
+                      Text(
+                        item.label.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.caption2
+                            .of(context, emphasized: true)
+                            .copyWith(
+                              color: index == selectedIndex
+                                  ? colors.primary
+                                  : colors.onSurface,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

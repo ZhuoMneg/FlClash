@@ -26,11 +26,18 @@ NavigationItemsState navigationItemsState(Ref ref) {
   );
 }
 
+ViewMode _navigationViewMode(Ref ref) {
+  final width = ref.watch(viewWidthProvider);
+  return usesWindowsSkyNavigation && width <= 820
+      ? ViewMode.mobile
+      : getViewMode(width);
+}
+
 @riverpod
 NavigationItemsState currentNavigationItemsState(Ref ref) {
-  final viewWidth = ref.watch(viewWidthProvider);
+  final viewMode = _navigationViewMode(ref);
   final navigationItemsState = ref.watch(navigationItemsStateProvider);
-  final navigationItemMode = switch (viewWidth <= maxMobileWidth) {
+  final navigationItemMode = switch (viewMode == ViewMode.mobile) {
     true => NavigationItemMode.mobile,
     false => NavigationItemMode.desktop,
   };
@@ -64,7 +71,7 @@ PageLabel shownPageLabel(Ref ref) {
 NavigationState navigationState(Ref ref) {
   final pageLabel = ref.watch(shownPageLabelProvider);
   final navigationItems = ref.watch(currentNavigationItemsStateProvider).value;
-  final viewMode = ref.watch(viewModeProvider);
+  final viewMode = _navigationViewMode(ref);
   final locale = ref.watch(appSettingProvider).locale;
   final index = navigationItems.lastIndexWhere(
     (element) => element.label == pageLabel,

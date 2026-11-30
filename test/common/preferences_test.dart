@@ -52,6 +52,22 @@ void main() {
     });
   });
 
+  test(
+    'node favorites survive reload and stay within the selected group and profile',
+    () async {
+      await Future.wait([
+        preferences.toggleProxyFavorite(1, 'a/b', 'node'),
+        preferences.toggleProxyFavorite(1, 'a/b', 'other'),
+      ]);
+      await store.reload();
+      expect(await preferences.proxyFavorites(1, 'a/b'), {'node', 'other'});
+      expect(await preferences.proxyFavorites(2, 'a/b'), isEmpty);
+      expect(await preferences.proxyFavorites(1, 'a'), isEmpty);
+      await preferences.toggleProxyFavorite(1, 'a/b', 'node');
+      expect(await preferences.proxyFavorites(1, 'a/b'), {'other'});
+    },
+  );
+
   group('config', () {
     test('getConfig returns null when nothing is stored', () async {
       expect(await preferences.getConfig(), isNull);

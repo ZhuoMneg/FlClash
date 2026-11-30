@@ -9,6 +9,18 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get routingWorkspace => '分流';
+
+  @override
+  String get ruleMatchHistory => '历史规则命中';
+
+  @override
+  String get activeProfile => '当前生效';
+
+  @override
+  String get noMeasuredDelays => '请先测速，当前没有可用的延迟结果。';
+
+  @override
   String get rule => '规则';
 
   @override
@@ -1282,6 +1294,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get iconStyle => '图标样式';
+
+  @override
+  String get selectLowestDelay => '选择最低延迟';
+
+  @override
+  String get proxyFavorites => '收藏';
+
+  @override
+  String get addProxyFavorite => '添加到收藏';
+
+  @override
+  String get removeProxyFavorite => '取消收藏';
 
   @override
   String get iconStyleFilled => '色块';

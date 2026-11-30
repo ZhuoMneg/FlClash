@@ -403,8 +403,9 @@ void main() {
     await teardownView(tester);
   });
 
-  testWidgets('every width lists its requests as rows under the minute they '
-      'opened in, without a column header', (tester) async {
+  testWidgets('connections keep their time groups and add columns on desktop', (
+    tester,
+  ) async {
     seedRequests([_tracker(id: 'a', host: 'alpha.test')]);
 
     for (final size in [_listSize, _sheetSize, _tableSize]) {
@@ -412,8 +413,12 @@ void main() {
 
       expect(find.byType(TrackerInfoItem), findsOneWidget, reason: '$size');
       expect(find.byType(RecordMinuteHeader), findsOneWidget, reason: '$size');
-      expect(find.text('Target'), findsNothing, reason: '$size');
-      expect(find.text('Requests'), findsWidgets, reason: '$size');
+      expect(
+        find.text('Destination'),
+        size == _listSize ? findsNothing : findsWidgets,
+        reason: '$size',
+      );
+      expect(find.text('Connections'), findsWidgets, reason: '$size');
       await teardownView(tester);
     }
   });

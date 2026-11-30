@@ -54,6 +54,7 @@ void main() {
     WidgetTester tester,
     List<Rule> initial, {
     bool pushed = false,
+    bool workspace = false,
   }) async {
     tester.view.physicalSize = const Size(1200, 2400);
     tester.view.devicePixelRatio = 1;
@@ -62,7 +63,10 @@ void main() {
 
     rules = _RecordingGlobalRules(initial);
     container = ProviderContainer(
-      overrides: [globalRulesProvider.overrideWith(() => rules)],
+      overrides: [
+        globalRulesProvider.overrideWith(() => rules),
+        if (workspace) currentProfileProvider.overrideWithValue(null),
+      ],
     );
     addTearDown(container.dispose);
     globalState.container = container;
@@ -87,6 +91,8 @@ void main() {
                     ),
                   ),
                 )
+              : workspace
+              ? const RoutingWorkspaceView()
               : const AddedRulesView(),
         ),
       ),
@@ -104,6 +110,48 @@ void main() {
     expect(find.byType(NullStatus), findsOneWidget);
     expect(find.byTooltip(currentAppLocalizations.add), findsOneWidget);
   });
+
+  testWidgets(
+    'routing workspace searches rules and shows the last recorded exit for a host',
+    (tester) async {
+      await pumpRules(tester, [
+        _rule(1, 'alpha.example'),
+        _rule(2, 'beta.example'),
+      ], workspace: true);
+      final l = currentAppLocalizations;
+      await tester.enterText(find.byType(TextField).first, 'beta');
+      await tester.pumpAndSettle();
+      expect(find.text('alpha.example', findRichText: true), findsNothing);
+      expect(find.text('beta.example', findRichText: true), findsOneWidget);
+      final records = container.listen(requestsProvider, (_, _) {});
+      addTearDown(records.close);
+      container
+          .read(requestsProvider.notifier)
+          .addRequest(
+            TrackerInfo(
+              id: '1',
+              start: DateTime(2026),
+              metadata: const Metadata(host: 'beta.example'),
+              chains: const ['edge', 'policy'],
+              rule: 'Domain',
+              rulePayload: 'beta.example',
+            ),
+          );
+      final historyInput = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.hintText == '${l.domain} / IP',
+      );
+      await tester.enterText(historyInput, 'BETA.EXAMPLE');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Domain(beta.example)'), findsOneWidget);
+      expect(
+        find.textContaining('policy › edge', findRichText: true),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('lists every rule when the store is populated', (tester) async {
     await pumpRules(tester, [_rule(1, 'a.com'), _rule(2, 'b.com')]);
