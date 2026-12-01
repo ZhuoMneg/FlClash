@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -289,6 +290,15 @@ void main() {
     final hero = find.byWidgetPredicate(
       (widget) => widget.runtimeType.toString() == '_AboutHero',
     );
+    if (Platform.isWindows) {
+      expect(
+        find.text('ZhuoMneg/FlClash · main · Windows artifacts'),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.autoCheckUpdate), findsNothing);
+      expect(find.text(l10n.updateChannel), findsNothing);
+      return;
+    }
     final update = tester.getRect(find.widgetWithText(ListHeader, l10n.update));
     expect(update.top, greaterThan(tester.getRect(hero).bottom));
     expect(
@@ -352,7 +362,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(child: AboutView()),
+        child: const TestApp(includeNavigatorKey: true, child: AboutView()),
       ),
     );
     await tester.pump();
@@ -360,6 +370,12 @@ void main() {
 
     await tester.tap(find.text('Check for updates'));
     await tester.pump();
+    if (Platform.isWindows) {
+      await tester.pumpAndSettle();
+      expect(adapter.requests, 0);
+      expect(find.text(currentAppLocalizations.externalLink), findsOneWidget);
+      return;
+    }
     expect(tester.widget<LoadingBar>(find.byType(LoadingBar)).active, isTrue);
 
     await tester.tap(find.text('Check for updates'));
