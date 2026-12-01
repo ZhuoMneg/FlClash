@@ -15,11 +15,8 @@ Windows 桌面定制版，包含 WireGuard 隧道管理、备份恢复和浮动�
 </div>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="snapshots/preview-dark.png">
-    <img alt="FlClash 在 MacBook 与手机上的仪表盘" src="snapshots/preview.png" width="92%">
-  </picture>
-  <br><sub>上游 FlClash 跨平台界面参考</sub>
+  <img src="snapshots/windows-tunnel.png" alt="定制版 WireGuard 与扩展脚本的独立开关" width="86%">
+  <br><sub>Windows 隧道页 · Flutter 组件使用离线示例配置渲染</sub>
 </p>
 
 ## 功能

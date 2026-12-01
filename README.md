@@ -15,11 +15,8 @@ Windows desktop edition with custom WireGuard tunnels, local backup and restore,
 </div>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="snapshots/preview-dark.png">
-    <img alt="FlClash dashboard on a MacBook and a phone" src="snapshots/preview.png" width="92%">
-  </picture>
-  <br><sub>Upstream FlClash cross-platform preview</sub>
+  <img src="snapshots/windows-tunnel.png" alt="Custom Windows controls for WireGuard and the extension script" width="86%">
+  <br><sub>Windows tunnel page · Flutter widget rendered with an offline fixture</sub>
 </p>
 
 ## Features
