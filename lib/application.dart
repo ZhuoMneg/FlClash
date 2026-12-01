@@ -61,6 +61,7 @@ class Application extends ConsumerStatefulWidget {
 class ApplicationState extends ConsumerState<Application> {
   Timer? _autoUpdateProfilesTaskTimer;
   bool _preHasVpn = false;
+  bool _useSky = true;
   // Windows can only watch SIGINT and SIGHUP.
   final _terminateSignals = system.isDesktop && !system.isWindows
       ? ProcessSignal.sigterm.watch()
@@ -203,7 +204,9 @@ class ApplicationState extends ConsumerState<Application> {
                 child: prismApp,
               );
       },
-      child: system.isWindows ? const SkyUiView() : const HomePage(),
+      child: system.isWindows && _useSky
+          ? SkyUiView(onOpenHome: () => setState(() => _useSky = false))
+          : const HomePage(),
     );
   }
 

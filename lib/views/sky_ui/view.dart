@@ -9,6 +9,7 @@ import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/widgets/widgets.dart' show BannerLevel;
 import 'package:flutter/services.dart';
+import 'package:prism_ui/prism_ui.dart' show TextButton;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path;
@@ -20,7 +21,6 @@ const _contentPolicy =
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "font-src 'self'; img-src 'self' data:; connect-src 'none'; "
     "frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
-
 
 Future<void> _writePage(Directory directory, String token) async {
   final index = await rootBundle.loadString('$_assetRoot/index.html');
@@ -85,7 +85,9 @@ String composeSkyUiScript(String source, String adapter, String token) {
 }
 
 class SkyUiView extends ConsumerStatefulWidget {
-  const SkyUiView({super.key});
+  const SkyUiView({super.key, required this.onOpenHome});
+
+  final VoidCallback onOpenHome;
 
   @override
   ConsumerState<SkyUiView> createState() => _SkyUiViewState();
@@ -107,7 +109,7 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
   final _canvas = GlobalKey();
   late final String _token;
   late final SkyUiBridge _bridge;
-  late final Future<void> _startup;
+  late Future<void> _startup;
   OutboundIpProbe? _outboundProbe;
   Timer? _timer;
   Rect? _bounds;
@@ -251,12 +253,14 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
     if (!_ready || !_visible) return false;
     final id = ++_bannerId;
     _bannerTap = onTap;
-    unawaited(_send({
-      'kind': 'banner',
-      'text': text,
-      'level': level.name,
-      'id': onTap == null ? null : id,
-    }));
+    unawaited(
+      _send({
+        'kind': 'banner',
+        'text': text,
+        'level': level.name,
+        'id': onTap == null ? null : id,
+      }),
+    );
     return true;
   }
 
@@ -324,6 +328,17 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
     await _channel.invokeMethod<void>('visible', visible);
   }
 
+  Future<void> _retry() async {
+    if (_error == null) return;
+    setState(() => _error = null);
+    _timer?.cancel();
+    _ready = false;
+    _opened = false;
+    _bounds = null;
+    await _close();
+    if (mounted) _startup = _start();
+  }
+
   Future<void> _close() async {
     await _startup;
     await _channel.invokeMethod<void>('close');
@@ -349,7 +364,22 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
           key: _canvas,
           child: _error == null
               ? const ColoredBox(color: Color(0xFFFFFFFF))
-              : Center(child: Text(_error!)),
+              : Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_error!),
+                      TextButton(
+                        onPressed: _retry,
+                        child: Text(context.appLocalizations.retry),
+                      ),
+                      TextButton(
+                        onPressed: widget.onOpenHome,
+                        child: const Text('FlClash Home'),
+                      ),
+                    ],
+                  ),
+                ),
         );
       },
     );

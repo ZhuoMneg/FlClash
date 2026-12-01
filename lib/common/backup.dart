@@ -148,19 +148,8 @@ Future<MigrationData> readBackupArchive({
   required String archivePath,
   required String stagingDirPath,
 }) async {
-  await _extract(archivePath, stagingDirPath);
-  final configFile = File(join(stagingDirPath, configJsonName));
-  if (!await configFile.exists()) {
-    throw const BackupException(BackupFailure.invalid);
-  }
-  final configMap = _decodeConfig(await configFile.readAsString());
+  final configMap = await _extract(archivePath, stagingDirPath);
   final version = configMap['version'] ?? 0;
-  if (version is! int) {
-    throw const BackupException(BackupFailure.invalid);
-  }
-  if (version > Migration.currentVersion) {
-    throw const BackupException(BackupFailure.newerVersion);
-  }
   if (version == 0) {
     return migrateLegacyConfig(
       configMap: configMap,
@@ -227,7 +216,34 @@ Future<MigrationData> readBackupArchive({
   }
 }
 
-Future<void> _extract(String archivePath, String stagingDirPath) async {
+class _BackupOutput extends OutputFileStream {
+  _BackupOutput(String path, this.limit)
+    : super.withFileHandle(FileHandle(path, mode: FileAccess.write));
+
+  final int limit;
+
+  void _reserve(int count) {
+    if (count > limit - length)
+      throw const BackupException(BackupFailure.invalid);
+  }
+
+  @override
+  void writeByte(int value) {
+    _reserve(1);
+    super.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    _reserve(length ?? bytes.length);
+    super.writeBytes(bytes, length: length);
+  }
+}
+
+Future<Map<String, Object?>> _extract(
+  String archivePath,
+  String stagingDirPath,
+) async {
   await Directory(stagingDirPath).create(recursive: true);
   final input = InputFileStream(archivePath);
   try {
@@ -237,22 +253,47 @@ Future<void> _extract(String archivePath, String stagingDirPath) async {
     } on Exception {
       throw const BackupException(BackupFailure.invalid);
     }
-    for (final file in archive.files) {
-      if (!file.isFile) {
-        continue;
-      }
+    const maxBytes = 1024 * 1024 * 1024;
+    const maxConfigBytes = 16 * 1024 * 1024;
+    if (archive.files.length > 10000)
+      throw const BackupException(BackupFailure.invalid);
+    final files = <String, ArchiveFile>{};
+    var declared = 0;
+    for (final file in archive.files.where((entry) => entry.isFile)) {
       final outPath = _stagedEntryPath(stagingDirPath, file.name);
-      if (outPath == null) {
-        continue;
+      if (outPath == null) continue;
+      declared += file.size;
+      if (file.size < 0 || declared > maxBytes || files.containsKey(outPath)) {
+        throw const BackupException(BackupFailure.invalid);
       }
-      await Directory(dirname(outPath)).create(recursive: true);
-      final output = OutputFileStream(outPath);
+      files[outPath] = file;
+    }
+    Future<int> extract(String path, ArchiveFile file, int limit) async {
+      if (file.size > limit) throw const BackupException(BackupFailure.invalid);
+      await Directory(dirname(path)).create(recursive: true);
+      final output = _BackupOutput(path, limit);
       try {
         file.writeContent(output);
+        return output.length;
       } finally {
         await output.close();
       }
     }
+
+    final configPath = join(stagingDirPath, configJsonName);
+    final config = files.remove(configPath);
+    if (config == null) throw const BackupException(BackupFailure.invalid);
+    var remaining =
+        maxBytes - await extract(configPath, config, maxConfigBytes);
+    final map = _decodeConfig(await File(configPath).readAsString());
+    final version = map['version'] ?? 0;
+    if (version is! int) throw const BackupException(BackupFailure.invalid);
+    if (version > Migration.currentVersion)
+      throw const BackupException(BackupFailure.newerVersion);
+    for (final entry in files.entries) {
+      remaining -= await extract(entry.key, entry.value, remaining);
+    }
+    return map;
   } finally {
     await input.close();
   }

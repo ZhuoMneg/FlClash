@@ -460,7 +460,7 @@ class SkyUiBridge {
           (value) => value.copyWith(extension: args['enabled'] as bool),
         );
       case 'tunnelBind':
-        final id = _profile(args).id;
+        final id = args['id'] == null ? null : _profile(args).id;
         _updateTunnel((value) => value.copyWith(profileId: id));
       case 'tunnelNic':
         final name = args['name'] as String;
@@ -488,18 +488,7 @@ class SkyUiBridge {
       case 'openAbout':
         await pushNestedPage<void>(context, const AboutView());
       case 'checkUpdate':
-        final settings = ref.read(appSettingProvider);
-        final result = await globalState.loadingRun(
-          () async =>
-              (release: await request.checkForUpdate(settings.updateChannel)),
-          title: context.appLocalizations.checkUpdate,
-          tag: LoadingTag.checkUpdate,
-        );
-        if (result != null && context.mounted) {
-          await ref
-              .read(commonActionProvider.notifier)
-              .checkUpdateResultHandle(data: result.release, isUser: true);
-        }
+        await dialogs.openUrl(customWindowsBuilds);
       default:
         throw ArgumentError.value(action, 'action');
     }

@@ -738,6 +738,20 @@ void main() {
       },
     );
 
+    test('an incompatible backup leaves payload files unexpanded', () async {
+      final archivePath = await zipOf({
+        'unexpected.bin': [1, 2, 3],
+        configJsonName: utf8.encode(
+          json.encode({'version': Migration.currentVersion + 1}),
+        ),
+      });
+      await expectLater(
+        restore(archivePath),
+        failsWith(BackupFailure.newerVersion),
+      );
+      expect(File(join(staging.path, 'unexpected.bin')).existsSync(), isFalse);
+    });
+
     test('an archive without a config document is rejected', () async {
       final archivePath = await zipOf({'unrelated.txt': utf8.encode('x')});
 

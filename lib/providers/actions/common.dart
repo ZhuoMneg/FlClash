@@ -92,7 +92,7 @@ class CommonAction extends _$CommonAction {
 
   Future<bool> autoCheckUpdate() async {
     final setting = ref.read(appSettingProvider);
-    if (!setting.autoCheckUpdate) return false;
+    if (system.isWindows || !setting.autoCheckUpdate) return false;
     final Map<String, dynamic>? res;
     try {
       res = await request.checkForUpdate(setting.updateChannel);
@@ -194,6 +194,7 @@ class CommonAction extends _$CommonAction {
 
   /// Downloads the latest release for this build even when it is not newer.
   Future<void> testUpdateDownload() async {
+    if (system.isWindows) return;
     final asset = selfUpdateAsset;
     if (asset == null || ref.read(updateDownloadStateProvider) != null) {
       return;
