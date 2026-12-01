@@ -2,18 +2,15 @@
 
 <img src="assets/images/icon.png" alt="FlClash" width="88">
 
-# FlClash
+# FlClash · Windows 定制版
 
-基于 ClashMeta 的多平台代理客户端，简单易用，开源无广告。
+Windows 桌面定制版，包含 WireGuard 隧道管理、备份恢复和浮动侧栏。
 
 [English](README.md) · **简体中文**
 
-[![Release](https://img.shields.io/github/v/release/chen08209/FlClash?style=flat-square&label=release)](https://github.com/chen08209/FlClash/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/chen08209/FlClash/total?style=flat-square&logo=github)](https://github.com/chen08209/FlClash/releases)
-[![License](https://img.shields.io/github/license/chen08209/FlClash?style=flat-square)](LICENSE)
-[![Telegram](https://img.shields.io/badge/Telegram-channel-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/FlClash)
+[Windows 构建与下载](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Amain) · [定制内容](MODIFICATIONS.md) · [GPL-3.0](LICENSE)
 
-[官网](https://chen08209.github.io/FlClash/zh) · [下载](#下载) · [更新日志](CHANGELOG.md) · [从源码构建](#从源码构建)
+`ZhuoMneg/FlClash` · `main` · Windows x64
 
 </div>
 
@@ -22,6 +19,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="snapshots/preview-dark.png">
     <img alt="FlClash 在 MacBook 与手机上的仪表盘" src="snapshots/preview.png" width="92%">
   </picture>
+  <br><sub>上游 FlClash 跨平台界面参考</sub>
 </p>
 
 ## 功能
@@ -36,6 +34,10 @@
 - **开源无广告**，以 GPL-3.0 协议发布。
 
 ## 下载
+
+打开[本分支的 Windows 构建](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Amain)，选择成功的运行，从 Artifacts 下载含安装版 EXE 和便携 ZIP 的压缩包。请核对运行页面的分支与提交。
+
+### 上游项目与其他平台
 
 从 [GitHub Releases](https://github.com/chen08209/FlClash/releases/latest) 获取最新版本，或打开
 [官网](https://chen08209.github.io/FlClash/zh#download)，它会自动为你的设备选好安装包。

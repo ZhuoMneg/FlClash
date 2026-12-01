@@ -2,18 +2,15 @@
 
 <img src="assets/images/icon.png" alt="FlClash" width="88">
 
-# FlClash
+# FlClash · Windows Custom Edition
 
-A multi-platform proxy client based on ClashMeta. Simple to use, open source and ad-free.
+Windows desktop edition with custom WireGuard tunnels, local backup and restore, and a floating sidebar.
 
 **English** · [简体中文](README_zh_CN.md)
 
-[![Release](https://img.shields.io/github/v/release/chen08209/FlClash?style=flat-square&label=release)](https://github.com/chen08209/FlClash/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/chen08209/FlClash/total?style=flat-square&logo=github)](https://github.com/chen08209/FlClash/releases)
-[![License](https://img.shields.io/github/license/chen08209/FlClash?style=flat-square)](LICENSE)
-[![Telegram](https://img.shields.io/badge/Telegram-channel-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/FlClash)
+[Windows builds and downloads](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Amain) · [Fork changes](MODIFICATIONS.md) · [GPL-3.0](LICENSE)
 
-[Website](https://chen08209.github.io/FlClash) · [Download](#download) · [Changelog](CHANGELOG.md) · [Build from source](#build-from-source)
+`ZhuoMneg/FlClash` · `main` · Windows x64
 
 </div>
 
@@ -22,6 +19,7 @@ A multi-platform proxy client based on ClashMeta. Simple to use, open source and
     <source media="(prefers-color-scheme: dark)" srcset="snapshots/preview-dark.png">
     <img alt="FlClash dashboard on a MacBook and a phone" src="snapshots/preview.png" width="92%">
   </picture>
+  <br><sub>Upstream FlClash cross-platform preview</sub>
 </p>
 
 ## Features
@@ -39,6 +37,10 @@ A multi-platform proxy client based on ClashMeta. Simple to use, open source and
 - **Open source and ad-free**, licensed under GPL-3.0.
 
 ## Download
+
+Open the [Windows builds for this branch](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Amain), choose a successful run and download the artifact containing the installer and portable ZIP. Check the branch and commit on the run page.
+
+### Upstream packages and other platforms
 
 Get the latest build from [GitHub Releases](https://github.com/chen08209/FlClash/releases/latest), or open the
 [website](https://chen08209.github.io/FlClash#download), which picks the right file for your device.
