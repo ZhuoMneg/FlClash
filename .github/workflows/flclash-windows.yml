@@ -58,6 +58,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
       - name: Enable long paths
         run: git config --global core.longpaths true
       - uses: actions/setup-go@v5
@@ -84,6 +85,23 @@ jobs:
           $version = (Select-String '^version: ([^+]+)' pubspec.yaml).Matches.Groups[1].Value
           dart tool/package.dart windows --env stable --tag "v$version" --targets exe,zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Collect changes through the build commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+          range=HEAD
+          if [[ -n "$base" ]]; then range="$base..HEAD"; fi
+          {
+            printf '# Changes\n\n'
+            printf 'Commit `%s`' "$(git rev-parse HEAD)"
+            if [[ -n "$base" ]]; then printf ' since `%s`' "$base"; fi
+            printf '\n\n'
+            git log --no-decorate --format='- %s (%h)' "$range"
+          } > CHANGE-NOTES.md
+      - name: Include custom build notes
+        shell: bash
+        run: mv CHANGE-NOTES.md dist/
       - uses: actions/upload-artifact@v4
         with:
           name: FlClash-windows-amd64

@@ -2,26 +2,21 @@
 
 <img src="assets/images/icon.png" alt="FlClash" width="88">
 
-# FlClash
+# FlClash · Sky UI
 
-A multi-platform proxy client based on ClashMeta. Simple to use, open source and ad-free.
+Sky UI for the Windows desktop edition. Switch between Sky and the original home view while keeping the same WireGuard tunnel settings.
 
 **English** · [简体中文](README_zh_CN.md)
 
-[![Release](https://img.shields.io/github/v/release/chen08209/FlClash?style=flat-square&label=release)](https://github.com/chen08209/FlClash/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/chen08209/FlClash/total?style=flat-square&logo=github)](https://github.com/chen08209/FlClash/releases)
-[![License](https://img.shields.io/github/license/chen08209/FlClash?style=flat-square)](LICENSE)
-[![Telegram](https://img.shields.io/badge/Telegram-channel-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/FlClash)
+[Windows builds and downloads](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-redesign) · [Fork changes](MODIFICATIONS.md) · [GPL-3.0](LICENSE)
 
-[Website](https://chen08209.github.io/FlClash) · [Download](#download) · [Changelog](CHANGELOG.md) · [Build from source](#build-from-source)
+`ZhuoMneg/FlClash` · `feat/sky-ui-redesign` · Windows x64
 
 </div>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="snapshots/preview-dark.png">
-    <img alt="FlClash dashboard on a MacBook and a phone" src="snapshots/preview.png" width="92%">
-  </picture>
+  <img alt="Sky UI offline demo showing outbound, transfer rates and tunnel status" src="snapshots/sky-demo.png" width="92%">
+  <br><sub>Sky UI with offline demo data</sub>
 </p>
 
 ## Features
@@ -39,6 +34,10 @@ A multi-platform proxy client based on ClashMeta. Simple to use, open source and
 - **Open source and ad-free**, licensed under GPL-3.0.
 
 ## Download
+
+Open the [Windows builds for this branch](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-redesign), choose a successful run and download the artifact containing the installer and portable ZIP. Check the branch and commit on the run page.
+
+### Upstream packages and other platforms
 
 Get the latest build from [GitHub Releases](https://github.com/chen08209/FlClash/releases/latest), or open the
 [website](https://chen08209.github.io/FlClash#download), which picks the right file for your device.
