@@ -12,6 +12,7 @@ import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/ui.dart';
+import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
 import 'package:fl_clash/views/sky_ui/view.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -61,7 +62,6 @@ class Application extends ConsumerStatefulWidget {
 class ApplicationState extends ConsumerState<Application> {
   Timer? _autoUpdateProfilesTaskTimer;
   bool _preHasVpn = false;
-  bool _useSky = true;
   // Windows can only watch SIGINT and SIGHUP.
   final _terminateSignals = system.isDesktop && !system.isWindows
       ? ProcessSignal.sigterm.watch()
@@ -204,9 +204,7 @@ class ApplicationState extends ConsumerState<Application> {
                 child: prismApp,
               );
       },
-      child: system.isWindows && _useSky
-          ? SkyUiView(onOpenHome: () => setState(() => _useSky = false))
-          : const HomePage(),
+      child: system.isWindows ? const _SkyRenderHost() : const HomePage(),
     );
   }
 
@@ -216,4 +214,31 @@ class ApplicationState extends ConsumerState<Application> {
     _autoUpdateProfilesTaskTimer?.cancel();
     super.dispose();
   }
+}
+
+enum _SkyRenderMode { nativeFlutter, webView, classicHome }
+
+class _SkyRenderHost extends StatefulWidget {
+  const _SkyRenderHost();
+
+  @override
+  State<_SkyRenderHost> createState() => _SkyRenderHostState();
+}
+
+class _SkyRenderHostState extends State<_SkyRenderHost> {
+  var _mode = _SkyRenderMode.nativeFlutter;
+
+  void _openClassicHome() {
+    setState(() => _mode = _SkyRenderMode.classicHome);
+  }
+
+  @override
+  Widget build(BuildContext context) => switch (_mode) {
+    _SkyRenderMode.nativeFlutter => SkyNativeView(
+      onOpenWebView: () => setState(() => _mode = _SkyRenderMode.webView),
+      onOpenHome: _openClassicHome,
+    ),
+    _SkyRenderMode.webView => SkyUiView(onOpenHome: _openClassicHome),
+    _SkyRenderMode.classicHome => const HomePage(),
+  };
 }

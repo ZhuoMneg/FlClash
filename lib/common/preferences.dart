@@ -9,7 +9,69 @@ import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class SkyUiAppearance {
+  const SkyUiAppearance({
+    this.theme = 'light',
+    this.accent = 'blue',
+    this.dockBlur = false,
+    this.compact = false,
+  });
+
+  factory SkyUiAppearance.fromJson(Map<String, Object?> json) {
+    return SkyUiAppearance(
+      theme: switch (json['theme']) {
+        final String theme
+            when const {'light', 'dark', 'black'}.contains(theme) =>
+          theme,
+        _ => 'light',
+      },
+      accent: switch (json['accent']) {
+        final String accent
+            when const {
+              'blue',
+              'indigo',
+              'emerald',
+              'amber',
+              'rose',
+              'teal',
+            }.contains(accent) =>
+          accent,
+        _ => 'blue',
+      },
+      dockBlur: json['dockBlur'] == true,
+      compact: json['compact'] == true,
+    );
+  }
+
+  final String theme;
+  final String accent;
+  final bool dockBlur;
+  final bool compact;
+
+  SkyUiAppearance copyWith({
+    String? theme,
+    String? accent,
+    bool? dockBlur,
+    bool? compact,
+  }) {
+    return SkyUiAppearance(
+      theme: theme ?? this.theme,
+      accent: accent ?? this.accent,
+      dockBlur: dockBlur ?? this.dockBlur,
+      compact: compact ?? this.compact,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'theme': theme,
+    'accent': accent,
+    'dockBlur': dockBlur,
+    'compact': compact,
+  };
+}
+
 class Preferences {
+  static const _skyUiAppearanceKey = 'skyUiAppearance';
   static Preferences? _instance;
   var _store = ResolveOnce(_open);
 
@@ -34,6 +96,34 @@ class Preferences {
   factory Preferences() {
     _instance ??= Preferences._internal();
     return _instance!;
+  }
+
+  Future<SkyUiAppearance> getSkyUiAppearance() async {
+    final store = await _store.value;
+    final raw = store?.get(_skyUiAppearanceKey);
+    if (raw is String) {
+      try {
+        final data = jsonDecode(raw);
+        if (data is Map<String, Object?>) {
+          return SkyUiAppearance.fromJson(data);
+        }
+      } on FormatException {
+        return const SkyUiAppearance();
+      }
+    }
+    return const SkyUiAppearance();
+  }
+
+  Future<void> saveSkyUiAppearance(SkyUiAppearance appearance) async {
+    try {
+      final store = await _store.value;
+      await store?.setString(_skyUiAppearanceKey, jsonEncode(appearance));
+    } catch (error) {
+      commonPrint.log(
+        'saveSkyUiAppearance error $error',
+        logLevel: LogLevel.warning,
+      );
+    }
   }
 
   Future<int> getVersion() async {

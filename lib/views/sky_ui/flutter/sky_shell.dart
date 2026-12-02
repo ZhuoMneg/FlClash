@@ -1,0 +1,383 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+
+import 'tokens/sky_theme.dart';
+import 'widgets/sky_icons.dart';
+
+enum SkyDestination {
+  overview('概览', SkyIcons.home),
+  proxies('代理', SkyIcons.globe),
+  profiles('配置', SkyIcons.file),
+  routing('分流', SkyIcons.split),
+  activity('连接', SkyIcons.pulse),
+  tunnel('隧道', SkyIcons.tunnel),
+  settings('设置', SkyIcons.gear);
+
+  const SkyDestination(this.label, this.icon);
+
+  final String label;
+  final SkyIcons icon;
+}
+
+class SkyShell extends StatelessWidget {
+  const SkyShell({
+    super.key,
+    required this.destination,
+    required this.onDestinationChanged,
+    required this.child,
+  });
+
+  final SkyDestination destination;
+  final ValueChanged<SkyDestination> onDestinationChanged;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = SkyTheme.of(context);
+    return DefaultTextStyle(
+      style: theme.textStyle(color: theme.ink),
+      child: ColoredBox(
+        color: theme.bg,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final narrow = constraints.maxWidth <= 820;
+            final pagePadding = constraints.maxWidth <= 600
+                ? const EdgeInsets.fromLTRB(16, 16, 16, 20)
+                : const EdgeInsets.fromLTRB(32, 24, 32, 32);
+            final content = KeyedSubtree(
+              key: ValueKey(destination),
+              child: SingleChildScrollView(
+                key: const ValueKey('sky-main-scroll'),
+                primary: false,
+                padding: pagePadding,
+                child: child,
+              ),
+            );
+            final dock = _Dock(
+              destination: destination,
+              onDestinationChanged: onDestinationChanged,
+              narrow: narrow,
+              maxHeight: math.max(0, math.min(610, constraints.maxHeight - 40)),
+            );
+            if (narrow) {
+              return Column(
+                children: [
+                  Expanded(child: content),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                    child: dock,
+                  ),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 24, 0, 0),
+                  child: dock,
+                ),
+                Expanded(child: content),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _Dock extends StatelessWidget {
+  const _Dock({
+    required this.destination,
+    required this.onDestinationChanged,
+    required this.narrow,
+    required this.maxHeight,
+  });
+
+  final SkyDestination destination;
+  final ValueChanged<SkyDestination> onDestinationChanged;
+  final bool narrow;
+  final double maxHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = SkyTheme.of(context);
+    final radius = BorderRadius.circular(narrow ? 24 : 32);
+    final items = SkyDestination.values.map((item) {
+      return _NavigationItem(
+        key: ValueKey('sky-nav-${item.name}'),
+        destination: item,
+        selected: destination == item,
+        narrow: narrow,
+        onPressed: () => onDestinationChanged(item),
+      );
+    }).toList();
+    final navigation = SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(height: 5),
+            items[i],
+          ],
+        ],
+      ),
+    );
+    Widget body = narrow
+        ? Row(
+            children: [
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) const SizedBox(width: 2),
+                Expanded(child: items[i]),
+              ],
+            ],
+          )
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                key: const ValueKey('sky-brand'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 2,
+                ),
+                child: Row(
+                  children: [
+                    SvgPicture.asset(
+                      'design/sky-ui/app-icon.svg',
+                      width: 36,
+                      height: 36,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      'FlClash',
+                      style: theme.textStyle(
+                        size: 19,
+                        weight: 750,
+                        letterSpacing: -.035 * 19,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              if (maxHeight < 100) navigation else Flexible(child: navigation),
+            ],
+          );
+    if (!narrow && maxHeight < 100) {
+      body = SingleChildScrollView(child: body);
+    }
+    Widget content = Padding(
+      padding: narrow
+          ? const EdgeInsets.all(5)
+          : const EdgeInsets.fromLTRB(12, 20, 12, 14),
+      child: body,
+    );
+    if (theme.dockBlur) {
+      content = Stack(
+        children: [
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment.topLeft,
+                  radius: 1,
+                  colors: [theme.dockAccentHighlight, const Color(0x00000000)],
+                  stops: const [0, .58],
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: const Alignment(-.438, -.899),
+                  end: const Alignment(.438, .899),
+                  colors: [const Color(0x00000000), theme.dockAccent2Highlight],
+                  stops: const [.7, 1],
+                ),
+              ),
+            ),
+          ),
+          content,
+        ],
+      );
+    }
+    Widget surface = Container(
+      decoration: BoxDecoration(
+        color: theme.dockBlur ? theme.dockBackground : theme.sidebar,
+        borderRadius: radius,
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: theme.line),
+      ),
+      child: Padding(padding: const EdgeInsets.all(1), child: content),
+    );
+    if (theme.dockBlur) {
+      surface = ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: surface,
+        ),
+      );
+    }
+    surface = DecoratedBox(
+      key: ValueKey(narrow ? 'sky-bottom-dock' : 'sky-desktop-dock'),
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: theme.shadowCard,
+      ),
+      child: surface,
+    );
+    if (narrow) return surface;
+    return SizedBox(
+      width: 228,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: surface,
+      ),
+    );
+  }
+}
+
+class _NavigationItem extends StatefulWidget {
+  const _NavigationItem({
+    super.key,
+    required this.destination,
+    required this.selected,
+    required this.narrow,
+    required this.onPressed,
+  });
+
+  final SkyDestination destination;
+  final bool selected;
+  final bool narrow;
+  final VoidCallback onPressed;
+
+  @override
+  State<_NavigationItem> createState() => _NavigationItemState();
+}
+
+class _NavigationItemState extends State<_NavigationItem> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = SkyTheme.of(context);
+    final active = widget.selected;
+    final color = active || _hovered ? theme.accentInk : theme.ink2;
+    final icon = widget.destination == SkyDestination.tunnel && active
+        ? SkyIcons.tunnelFilled
+        : widget.destination.icon;
+    final tile = Container(
+      width: widget.narrow ? 24 : 32,
+      height: widget.narrow ? 24 : 32,
+      decoration: BoxDecoration(
+        color: active ? theme.panel : theme.tint,
+        borderRadius: BorderRadius.circular(13),
+        boxShadow: active ? theme.shadowCard : null,
+      ),
+      alignment: Alignment.center,
+      child: SkyIcon(icon, size: 20, color: active ? theme.accentInk : color),
+    );
+    return Semantics(
+      button: true,
+      selected: active,
+      label: widget.destination.label,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowHoverHighlight: (value) => setState(() => _hovered = value),
+        onShowFocusHighlight: (value) => setState(() => _focused = value),
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onPressed();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            constraints: BoxConstraints(minHeight: widget.narrow ? 48 : 0),
+            padding: widget.narrow
+                ? const EdgeInsets.symmetric(horizontal: 1, vertical: 5)
+                : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: active ? null : (_hovered ? theme.panelHover : null),
+              gradient: active
+                  ? LinearGradient(
+                      begin: const Alignment(-.906, -.423),
+                      end: const Alignment(.906, .423),
+                      colors: [theme.tintStrong, theme.tint],
+                    )
+                  : null,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: _focused
+                  ? Border.all(color: theme.accentInk, width: 2)
+                  : (active && theme.isLight
+                        ? Border.all(color: theme.activeNavLine)
+                        : null),
+            ),
+            child: widget.narrow
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      tile,
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.destination.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textStyle(
+                          size: 15,
+                          weight: active ? 700 : 600,
+                          color: color,
+                          height: 1.2,
+                        ),
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      tile,
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Text(
+                          widget.destination.label,
+                          style: theme.textStyle(
+                            size: 15,
+                            weight: active ? 700 : 600,
+                            color: color,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}

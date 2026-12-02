@@ -104,3 +104,6 @@ flutter:
     - family: Twemoji
       fonts:
         - asset: assets/fonts/Twemoji.Mozilla.ttf
+    - family: SkyInter
+      fonts:
+        - asset: design/sky-ui/Inter-Variable.ttf
