@@ -13,8 +13,15 @@ import 'package:fl_clash/views/about.dart';
 import 'package:fl_clash/views/backup_and_restore.dart';
 import 'package:fl_clash/views/connection/connection_poller.dart';
 import 'package:fl_clash/views/profiles/preview.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:yaml/yaml.dart' show loadYaml;
+
+Future<bool?> _readRunningIpv6(String path) async {
+  final config = loadYaml(await File(path).readAsString());
+  return config is Map ? config['ipv6'] as bool? ?? true : null;
+}
 
 class SkyUiBridge {
   SkyUiBridge(this.ref, this.context);
@@ -33,9 +40,45 @@ class SkyUiBridge {
   List<Map<String, Object?>> _importedRules = const [];
   int? _startedAt;
   int? _lastRuntime;
+  (int?, DateTime, int)? _ipv6File;
+  bool? _runningIpv6;
 
   static final _logUrl = RegExp(r'https?://[^\s",)\]]+');
+  static final _ruleSeparators = RegExp(r'[,\r\n]');
   static const _hiddenGroupName = '前置协议';
+  static const _tunnelOutbound = '__HOME_ROUTER_WG__';
+  static const _builtInTargets = {'DIRECT', 'REJECT'};
+  static const _ruleDraftTypes = {
+    RuleAction.DOMAIN,
+    RuleAction.DOMAIN_SUFFIX,
+    RuleAction.DOMAIN_KEYWORD,
+    RuleAction.IP_CIDR,
+    RuleAction.GEOIP,
+  };
+
+  bool _usesTunnel(int? profileId, NetworkTunnelSettings tunnel) =>
+      !ref.read(safeModeProvider) &&
+      system.isWindows &&
+      tunnel.extension &&
+      tunnel.appliesTo(profileId);
+
+  Set<String> _profileRuleTargets(int? profileId) {
+    if (profileId == null ||
+        ref.read(coreStatusProvider) != CoreStatus.connected ||
+        ref.read(runTimeProvider) == null) {
+      return _builtInTargets;
+    }
+    final tunnel = ref.read(networkSettingProvider).networkTunnel;
+    return {
+      for (final group in ref.read(groupsProvider))
+        if (group.name != _tunnelOutbound &&
+            group.name.isNotEmpty &&
+            !group.name.contains(_ruleSeparators))
+          group.name,
+      if (_usesTunnel(profileId, tunnel) && tunnel.enabled) _tunnelOutbound,
+      ..._builtInTargets,
+    };
+  }
 
   Group? _visibleGroup(List<Group> groups, String? selected) {
     final visible = groups.where((group) => group.name != _hiddenGroupName);
@@ -98,6 +141,18 @@ class SkyUiBridge {
     final traffic = ref.read(trafficsProvider).list.lastOrNull;
     final total = ref.read(totalTrafficProvider);
     final profileId = ref.read(currentProfileIdProvider);
+    final tunnel = network.networkTunnel;
+    final ipv6ForcedByTunnel =
+        _usesTunnel(profileId, tunnel) && tunnel.ipv6.isNotEmpty;
+    final runningIpv6 =
+        coreStatus == CoreStatus.connected &&
+            runTime != null &&
+            _ipv6File?.$1 == profileId
+        ? _runningIpv6
+        : null;
+    final ipv6 = patch.generalOverrideKeys.contains(GeneralOverrideKey.ipv6)
+        ? patch.ipv6
+        : runningIpv6 ?? patch.ipv6;
     final groups = ref.read(groupsProvider);
     final currentGroups = ref.read(currentGroupsStateProvider).value;
     final groupName = ref.read(currentProfileProvider)?.currentGroupName;
@@ -116,12 +171,15 @@ class SkyUiBridge {
       'sysProxy': network.systemProxy,
       'tun': patch.tun.enable,
       'mixedPort': patch.mixedPort,
-      'dnsMode': switch (patch.dns.enhancedMode) {
-        DnsMode.fakeIp => 'fake-ip',
-        DnsMode.redirHost => 'redir-host',
-        final mode => mode.name,
-      },
-      'ipv6': patch.ipv6,
+      'dnsMode': !patch.dnsOverrideKeys.contains(DnsOverrideKey.enhancedMode)
+          ? 'inherit'
+          : switch (patch.dns.enhancedMode) {
+              DnsMode.fakeIp => 'fake-ip',
+              DnsMode.redirHost => 'redir-host',
+              final mode => mode.name,
+            },
+      'ipv6': ipv6ForcedByTunnel || ipv6,
+      'ipv6ForcedByTunnel': ipv6ForcedByTunnel,
       'hideIp': app.hideIp,
       'openLogs': app.openLogs,
       'up': traffic?.up ?? 0,
@@ -170,6 +228,7 @@ class SkyUiBridge {
         for (final profile in ref.read(profilesProvider)) _profileRow(profile),
       ],
       'rules': _rules(profileId),
+      'profileRuleTargets': _profileRuleTargets(profileId).toList(),
       'conns': [
         for (final item in connections.reversed)
           if (item.isActive) _connectionRow(item),
@@ -510,17 +569,43 @@ class SkyUiBridge {
     } else if (page == 'routing' &&
         ref.read(coreStatusProvider) == CoreStatus.connected) {
       await _refreshImportedRules();
-    } else if (page == 'tunnel') {
-      _interfaces ??= [
-        for (final item in await NetworkInterface.list())
-          if (item.includesIPv4) item.name,
-      ];
-      if (context.mounted) await _refreshTunnel();
+    } else if (page == 'overview' || page == 'tunnel') {
+      await _refreshTunnel();
+      if (page == 'tunnel' && context.mounted) {
+        _interfaces ??= [
+          for (final item in await NetworkInterface.list())
+            if (item.includesIPv4) item.name,
+        ];
+      }
     } else if (page == 'settings' &&
         ref.read(coreStatusProvider) == CoreStatus.connected) {
+      await _refreshIpv6();
+      if (!context.mounted) return;
       final memory = await ref.read(coreHandlerProvider).getMemoryStats();
       _memoryMb = memory.rss / (1024 * 1024);
     }
+  }
+
+  Future<void> _refreshIpv6() async {
+    if (ref.read(runTimeProvider) == null ||
+        ref
+            .read(patchClashConfigProvider)
+            .generalOverrideKeys
+            .contains(GeneralOverrideKey.ipv6)) {
+      return;
+    }
+    final profileId = ref.read(currentProfileIdProvider);
+    final path = await appPath.configFilePath;
+    final stat = await File(path).stat();
+    if (stat.type != FileSystemEntityType.file) return;
+    final key = (profileId, stat.modified, stat.size);
+    if (_ipv6File == key) return;
+    final ipv6 = await compute(_readRunningIpv6, path);
+    if (!context.mounted || ref.read(currentProfileIdProvider) != profileId) {
+      return;
+    }
+    _ipv6File = key;
+    _runningIpv6 = ipv6;
   }
 
   Future<void> _refreshFavorites() async {
@@ -622,12 +707,35 @@ class SkyUiBridge {
         }
         patch.update((state) => state.copyWith(mixedPort: port));
       case 'ipv6':
-        patch.update((state) => state.copyWith(ipv6: value as bool));
+        final tunnel = ref.read(networkSettingProvider).networkTunnel;
+        if (_usesTunnel(ref.read(currentProfileIdProvider), tunnel) &&
+            tunnel.ipv6.isNotEmpty) {
+          throw StateError('IPv6 is required by this WireGuard configuration.');
+        }
+        patch.update(
+          (state) => state.copyWith(
+            ipv6: value as bool,
+            generalOverrideKeys: {
+              ...state.generalOverrideKeys,
+              GeneralOverrideKey.ipv6,
+            },
+          ),
+        );
       case 'dnsMode':
+        if (value == 'inherit') {
+          patch.update(
+            (state) => state.copyWith(
+              dnsOverrideKeys: {...state.dnsOverrideKeys}
+                ..remove(DnsOverrideKey.enhancedMode),
+            ),
+          );
+          return;
+        }
         final mode = switch (value) {
           'normal' => DnsMode.normal,
           'fake-ip' => DnsMode.fakeIp,
           'redir-host' => DnsMode.redirHost,
+          'hosts' => DnsMode.hosts,
           _ => throw ArgumentError.value(value, 'value'),
         };
         patch.update(
@@ -679,7 +787,18 @@ class SkyUiBridge {
 
   Future<void> _changeRule(String action, Map<String, dynamic> args) async {
     final scope = args['scope'];
-    final profileId = scope == 'profile' ? _activeProfileId() : null;
+    final selectedProfile = int.tryParse(args['profileId'] as String? ?? '');
+    final profileScoped = scope == 'profile' || action == 'ruleToggle';
+    void checkProfile() {
+      if (profileScoped &&
+          (selectedProfile == null ||
+              ref.read(currentProfileIdProvider) != selectedProfile)) {
+        throw StateError('The active profile changed.');
+      }
+    }
+
+    checkProfile();
+    final profileId = scope == 'profile' ? selectedProfile : null;
     final (Future<List<Rule>> future, RuleListMixin notifier) = switch (scope) {
       'global' => (
         ref.read(globalRulesProvider.future),
@@ -693,23 +812,46 @@ class SkyUiBridge {
     };
     await future;
     if (!context.mounted) return;
+    checkProfile();
     final rules = notifier.value;
     if (action == 'ruleAdd') {
-      final type = RuleAction.values.firstWhere(
+      final type = _ruleDraftTypes.firstWhere(
         (item) => item.value == args['type'],
       );
       final payload = (args['payload'] as String).trim();
       final target = (args['target'] as String).trim();
-      if (target.isEmpty || (type != RuleAction.MATCH && payload.isEmpty)) {
-        throw const FormatException('Enter a rule payload and target.');
+      if (payload.isEmpty || payload.contains(_ruleSeparators)) {
+        throw const FormatException('Enter a valid rule payload.');
+      }
+      if (type == RuleAction.IP_CIDR) {
+        final fields = payload.split('/');
+        final address = InternetAddress.tryParse(fields.first);
+        final bits = fields.length == 2 ? int.tryParse(fields.last) : null;
+        if (address == null ||
+            bits == null ||
+            bits < 0 ||
+            bits > address.rawAddress.length * 8) {
+          throw const FormatException('Enter a valid IP prefix.');
+        }
+      }
+      if (!_builtInTargets.contains(target)) {
+        if (scope != 'profile' ||
+            !_profileRuleTargets(profileId).contains(target) ||
+            !await ref.read(setupActionProvider.notifier).inputsApplied()) {
+          throw StateError('The target is unavailable in the active profile.');
+        }
+        if (!context.mounted) return;
+        checkProfile();
+        if (!_profileRuleTargets(profileId).contains(target)) {
+          throw StateError('The target is unavailable in the active profile.');
+        }
       }
       notifier.put(
         Rule(
           id: snowflake.id,
           profileId: profileId,
           ruleAction: type,
-          content: type == RuleAction.RULE_SET ? null : payload,
-          ruleProvider: type == RuleAction.RULE_SET ? payload : null,
+          content: payload,
           ruleTarget: target,
         ),
       );
@@ -731,9 +873,10 @@ class SkyUiBridge {
           if (scope != 'global') {
             throw StateError('Only global rules can be excluded.');
           }
-          final exclusions = profileDisabledRuleIdsProvider(_activeProfileId());
+          final exclusions = profileDisabledRuleIdsProvider(selectedProfile!);
           final disabled = await ref.read(exclusions.future);
           if (!context.mounted) return;
+          checkProfile();
           final controller = ref.read(exclusions.notifier);
           if (disabled.contains(id)) {
             controller.del(id);

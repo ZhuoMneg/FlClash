@@ -8,11 +8,16 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/migration.dart';
 import 'package:fl_clash/common/mitm_module.dart';
 import 'package:fl_clash/database/database.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 
 enum BackupFailure { invalid, newerVersion }
+
+const _maxBackupEntries = 10000;
+const _maxBackupBytes = 1024 * 1024 * 1024;
+const _maxBackupConfigBytes = 16 * 1024 * 1024;
 
 final class BackupException implements Exception {
   final BackupFailure failure;
@@ -68,6 +73,11 @@ abstract final class BackupEntries {
     );
   }
 
+  static Iterable<String> requiredProfiles(Iterable<Profile> profiles) =>
+      profiles
+          .where((item) => item.type == ProfileType.file)
+          .map((item) => profile(item.id));
+
   /// One that climbed out of the resources directory could carry the CA key.
   static bool _isResourceName(String name) =>
       name.isNotEmpty &&
@@ -86,7 +96,6 @@ typedef BackupArchiveRequest = ({
   Map<String, Object?> configMap,
   String databaseSnapshotPath,
   String homeDirPath,
-  List<String> entries,
 });
 
 typedef RestoreArchiveRequest = ({String archivePath, String stagingDirPath});
@@ -95,13 +104,32 @@ Future<void> backupTask(BackupArchiveRequest request) {
   return compute(_backupTask, request);
 }
 
-Future<void> _backupTask(BackupArchiveRequest request) {
+Future<void> _backupTask(BackupArchiveRequest request) async {
+  final snapshot = _openBackupDatabase(request.databaseSnapshotPath);
+  final (profiles, scripts, providers, modules) = await () async {
+    try {
+      return await (
+        snapshot.profilesDao.query().get(),
+        snapshot.scriptsDao.query().get(),
+        snapshot.clashProvidersDao.query().get(),
+        snapshot.mitmModulesDao.query().get(),
+      ).wait;
+    } finally {
+      await snapshot.close();
+    }
+  }();
   return writeBackupArchive(
     archivePath: request.archivePath,
     configMap: request.configMap,
     databaseSnapshotPath: request.databaseSnapshotPath,
     homeDirPath: request.homeDirPath,
-    entries: request.entries,
+    entries: BackupEntries.of(
+      profileIds: profiles.map((item) => item.id),
+      scriptIds: scripts.map((item) => item.id),
+      providers: providers,
+      mitmModules: modules,
+    ),
+    requiredEntries: BackupEntries.requiredProfiles(profiles).toSet(),
   );
 }
 
@@ -123,23 +151,54 @@ Future<void> writeBackupArchive({
   required String databaseSnapshotPath,
   required String homeDirPath,
   required Iterable<String> entries,
+  Set<String> requiredEntries = const {},
 }) async {
+  final config = ArchiveFile.string(configJsonName, json.encode(configMap));
+  if (config.size > _maxBackupConfigBytes) {
+    throw const BackupException(BackupFailure.invalid);
+  }
   final encoder = ZipFileEncoder()..create(archivePath);
+  var count = 1;
+  var bytes = config.size;
+  Future<void> add(File file, String entry) async {
+    final input = InputFileStream(file.path);
+    try {
+      count++;
+      bytes += input.length;
+      if (count > _maxBackupEntries || bytes > _maxBackupBytes) {
+        throw const BackupException(BackupFailure.invalid);
+      }
+      encoder.addArchiveFile(ArchiveFile.stream(entry, input));
+    } finally {
+      await input.close();
+    }
+  }
+
   try {
-    encoder.addArchiveFile(
-      ArchiveFile.string(configJsonName, json.encode(configMap)),
-    );
-    await encoder.addFile(File(databaseSnapshotPath), backupDatabaseName);
-    for (final entry in entries) {
+    encoder.addArchiveFile(config);
+    await add(File(databaseSnapshotPath), backupDatabaseName);
+    for (final entry in entries.toSet()) {
       final file = File(BackupEntries.resolve(homeDirPath, entry));
       if (await file.exists()) {
-        await encoder.addFile(file, entry);
+        await add(file, entry);
+      } else if (requiredEntries.contains(entry)) {
+        throw const BackupException(BackupFailure.invalid);
       }
     }
   } finally {
     await encoder.close();
   }
 }
+
+Database _openBackupDatabase(String path) => Database(
+  driftDatabase(
+    name: basenameWithoutExtension(path),
+    native: DriftNativeOptions(
+      databaseDirectory: () async => Directory(dirname(path)),
+      tempDirectoryPath: () async => dirname(path),
+    ),
+  ),
+);
 
 /// Writes nothing outside [stagingDirPath]; the files the result names are left
 /// there at their [BackupEntries] paths.
@@ -162,17 +221,7 @@ Future<MigrationData> readBackupArchive({
     return MigrationData(configMap: configMap);
   }
   final schemaVersion = await _readSchemaVersion(databaseFile);
-  final database = Database(
-    driftDatabase(
-      name: basenameWithoutExtension(backupDatabaseName),
-      // Left unset, drift asks path_provider for a temp directory, and this
-      // isolate has no platform channel to answer it.
-      native: DriftNativeOptions(
-        databaseDirectory: () async => Directory(stagingDirPath),
-        tempDirectoryPath: () async => stagingDirPath,
-      ),
-    ),
-  );
+  final database = _openBackupDatabase(databaseFile.path);
   try {
     if (schemaVersion > database.schemaVersion) {
       throw const BackupException(BackupFailure.newerVersion);
@@ -223,8 +272,9 @@ class _BackupOutput extends OutputFileStream {
   final int limit;
 
   void _reserve(int count) {
-    if (count > limit - length)
+    if (count > limit - length) {
       throw const BackupException(BackupFailure.invalid);
+    }
   }
 
   @override
@@ -253,17 +303,18 @@ Future<Map<String, Object?>> _extract(
     } on Exception {
       throw const BackupException(BackupFailure.invalid);
     }
-    const maxBytes = 1024 * 1024 * 1024;
-    const maxConfigBytes = 16 * 1024 * 1024;
-    if (archive.files.length > 10000)
+    if (archive.files.length > _maxBackupEntries) {
       throw const BackupException(BackupFailure.invalid);
+    }
     final files = <String, ArchiveFile>{};
     var declared = 0;
     for (final file in archive.files.where((entry) => entry.isFile)) {
       final outPath = _stagedEntryPath(stagingDirPath, file.name);
       if (outPath == null) continue;
       declared += file.size;
-      if (file.size < 0 || declared > maxBytes || files.containsKey(outPath)) {
+      if (file.size < 0 ||
+          declared > _maxBackupBytes ||
+          files.containsKey(outPath)) {
         throw const BackupException(BackupFailure.invalid);
       }
       files[outPath] = file;
@@ -284,12 +335,14 @@ Future<Map<String, Object?>> _extract(
     final config = files.remove(configPath);
     if (config == null) throw const BackupException(BackupFailure.invalid);
     var remaining =
-        maxBytes - await extract(configPath, config, maxConfigBytes);
+        _maxBackupBytes -
+        await extract(configPath, config, _maxBackupConfigBytes);
     final map = _decodeConfig(await File(configPath).readAsString());
     final version = map['version'] ?? 0;
     if (version is! int) throw const BackupException(BackupFailure.invalid);
-    if (version > Migration.currentVersion)
+    if (version > Migration.currentVersion) {
       throw const BackupException(BackupFailure.newerVersion);
+    }
     for (final entry in files.entries) {
       remaining -= await extract(entry.key, entry.value, remaining);
     }

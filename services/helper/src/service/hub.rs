@@ -122,7 +122,16 @@ struct ManagedCore {
 impl ManagedCore {
     fn adopt(session_id: String, child: Child) -> Result<Self, Error> {
         #[cfg(windows)]
-        let job = CoreJob::bind(&child)?;
+        let job = match CoreJob::bind(&child) {
+            Ok(job) => job,
+            Err(error) => {
+                let mut child = child;
+                if let Err(cleanup) = child.kill().and_then(|()| child.wait()) {
+                    log_message(format!("Helper could not reclaim the unconfined Core: {cleanup}"));
+                }
+                return Err(error);
+            }
+        };
         Ok(Self {
             session_id,
             child,

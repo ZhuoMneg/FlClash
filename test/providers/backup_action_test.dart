@@ -84,6 +84,42 @@ void main() {
       return keptPath;
     }
 
+    test(
+      'refuses to deliver a backup missing a required local profile',
+      () async {
+        await testDatabase.profilesDao.putAll([
+          _profile(1234, 'Missing source').toCompanion(0),
+        ]);
+        final action = actionOf(buildContainer());
+        await expectLater(
+          action.backup((_) async => fail('Incomplete backup was delivered')),
+          throwsA(isA<BackupException>()),
+        );
+        expect(workDirs(), isEmpty);
+      },
+    );
+
+    test('an empty database backup clears rows in override mode', () async {
+      final archive = await backupToKept(actionOf(buildContainer()));
+      await testDatabase.profilesDao.putAll([
+        _profile(1235, 'Remove on override').toCompanion(0),
+      ]);
+      final target = buildContainer();
+      target
+          .read(appSettingProvider.notifier)
+          .update(
+            (state) =>
+                state.copyWith(restoreStrategy: RestoreStrategy.override),
+          );
+      expect(
+        await actionOf(
+          target,
+        ).restore(RestoreOption.onlyProfiles, (_) async => archive),
+        isTrue,
+      );
+      expect(await testDatabase.profilesDao.query().get(), isEmpty);
+    });
+
     test('restores the rows, files and settings a backup carries', () async {
       await testDatabase.profilesDao.putAll([
         _profile(1, 'Backed up').toCompanion(0),

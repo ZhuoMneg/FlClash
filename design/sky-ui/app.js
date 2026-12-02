@@ -799,8 +799,8 @@
     const option = select.options[index];
     if (!option || select.disabled || option.matches(':disabled')) return;
     closeCustomSelect(true);
-    select.value = option.value;
-    if (select.selectedIndex !== index) select.selectedIndex = index;
+    if (select.selectedIndex === index) return;
+    select.selectedIndex = index;
     select.dispatchEvent(new Event('change', { bubbles: true }));
     syncCustomSelects();
   }
@@ -1047,12 +1047,14 @@
       const scope = S.rtScope;
       const views = { profile: '配置规则', global: '全局规则', sets: '规则集' };
       const notes = {
-        profile: `仅适用于「${activeProfile().name}」，在全局规则及规则集之后匹配。`,
-        global: '适用于所有配置，优先匹配。',
-        sets: '适用于所有配置，在全局规则之后、配置规则之前匹配。',
+        profile: `仅适用于「${activeProfile().name}」。配置追加规则先于全局追加规则匹配。`,
+        global: '全局追加规则先于订阅规则匹配，可按配置排除。',
+        sets: '规则集按其 RULE-SET 引用所在位置匹配。',
       };
       const rows = visibleRules();
       const ordered = S.rules.filter((r) => r.scope === scope && (scope !== 'profile' || r.profileId === S.activeProfileId));
+      const positions = new Map(ordered.map((rule, index) => [rule, index + 1]));
+      const movable = ordered.filter((rule) => !rule.locked);
       const status = {
         pending: '<span class="chip warn">待应用</span>',
         applying: '<span class="chip accent">正在模拟应用</span>',
@@ -1086,18 +1088,18 @@
               <table>
                 <thead><tr><th>启用</th><th>顺序</th><th>类型</th><th>匹配内容</th><th>策略</th><th>作用域</th><th>操作</th></tr></thead>
                 <tbody>
-                  ${rows.map((r, idx) => `
+                  ${rows.map((r) => `
                     <tr data-key="${r.id}">
                       <td>${switchButton(`启用规则 ${r.payload || r.type}`, r.enabled, 'toggleRule', r.id)}</td>
-                      <td class="dim">${ordered.indexOf(r) + 1}</td>
+                      <td class="dim">${positions.get(r)}</td>
                       <td><span class="rule-type">${esc(r.type)}</span></td>
                       <td>${r.payload ? esc(r.payload) : '<span class="dim">*</span>'}</td>
                       <td><span class="target ${targetCls(r.target)}">${esc(r.target)}</span></td>
                       <td><span class="chip">${views[r.scope]}</span></td>
                       <td>
                         <div class="toolbar">
-                          <button class="icon-btn sm" data-act="moveRule" data-arg="${r.id}:-1" aria-label="上移 ${esc(r.payload || r.type)}" title="上移" ${idx === 0 ? 'disabled' : ''}>${icon('arrow-up')}</button>
-                          <button class="icon-btn sm" data-act="moveRule" data-arg="${r.id}:1" aria-label="下移 ${esc(r.payload || r.type)}" title="下移" ${idx === rows.length - 1 ? 'disabled' : ''}>${icon('arrow-down')}</button>
+                          <button class="icon-btn sm" data-act="moveRule" data-arg="${r.id}:-1" aria-label="上移 ${esc(r.payload || r.type)}" title="上移" ${r.locked || r === movable[0] ? 'disabled' : ''}>${icon('arrow-up')}</button>
+                          <button class="icon-btn sm" data-act="moveRule" data-arg="${r.id}:1" aria-label="下移 ${esc(r.payload || r.type)}" title="下移" ${r.locked || r === movable.at(-1) ? 'disabled' : ''}>${icon('arrow-down')}</button>
                           ${scope === 'sets' ? '' : `<button class="icon-btn sm" data-act="delRule" data-arg="${r.id}" aria-label="删除 ${esc(r.payload || r.type)}" title="删除">${icon('trash')}</button>`}
                         </div>
                       </td>
@@ -1307,10 +1309,10 @@
               row('系统代理', `<span id="networkProxyAddress">与首页联动控制 127.0.0.1:${S.mixedPort}</span>`, switchButton('系统代理', S.sysProxy, 'toggle', 'sysProxy')),
               row('虚拟网卡 (TUN)', 'FlClashWintun 全栈三层接管', switchButton('虚拟网卡（TUN）', S.tun, 'toggle', 'tun')),
               row('混合端口', '<span id="portHint">HTTP 与 SOCKS5 共用监听端口，范围 1–65535</span>', `<input id="mixedPortInput" class="sel" style="width:96px" type="number" min="1" max="65535" step="1" required value="${S.mixedPort}" data-act="setPort" aria-describedby="portHint" aria-label="混合端口" />`),
-              row('IPv6', '启用 IPv6 解析与出站支持', switchButton('IPv6', S.ipv6, 'toggle', 'ipv6')),
-              row('DNS 模式', '选择 DNS 覆写使用的解析模式', `
+              row('IPv6', S.ipv6ForcedByTunnel ? '当前 WireGuard 隧道配置启用了 IPv6' : '启用 IPv6 解析与出站支持', switchButton('IPv6', S.ipv6, 'toggle', 'ipv6')),
+              row('DNS 模式', '选择 DNS 覆写，或继承配置的设置', `
                 <select class="sel" data-act="setDnsMode" aria-label="DNS 模式">
-                  ${['normal', 'fake-ip', 'redir-host'].map((mode) => `<option value="${mode}" ${S.dnsMode === mode ? 'selected' : ''}>${mode}</option>`).join('')}
+                  ${[['inherit', '继承配置'], ['normal', 'normal'], ['fake-ip', 'fake-ip'], ['redir-host', 'redir-host'], ...(S.dnsMode === 'hosts' ? [['hosts', 'hosts']] : [])].map(([mode, label]) => `<option value="${mode}" ${S.dnsMode === mode ? 'selected' : ''}>${label}</option>`).join('')}
                 </select>`),
             ])}
 
@@ -1600,14 +1602,18 @@
   }
 
   function openRuleDraft(payload = '') {
-    const scope = S.rtScope === 'global' ? '全局规则' : '配置规则';
+    const scope = S.rtScope === 'global' ? 'global' : 'profile';
+    const scopeLabel = scope === 'global' ? '全局规则' : '配置规则';
+    const targets = scope === 'global'
+      ? ['DIRECT', 'REJECT']
+      : S.profileRuleTargets ?? [...S.groups.map(group => group.name), '__HOME_ROUTER_WG__', 'DIRECT', 'REJECT'];
     openModal({
       title: '新增分流规则',
-      sub: `保存至${scope}，随后演示热应用。`,
+      sub: `保存至${scopeLabel}，随后演示热应用。`,
       body: `
         <label class="field">规则类型<select id="newRuleType"><option>DOMAIN-SUFFIX</option><option>DOMAIN</option><option>DOMAIN-KEYWORD</option><option>IP-CIDR</option><option>GEOIP</option></select></label>
         <label class="field">匹配内容<input id="newRulePayload" value="${esc(payload)}" placeholder="example.com" required /></label>
-        <label class="field">目标策略<select id="newRuleTarget">${S.groups.map((g) => `<option>${esc(g.name)}</option>`).join('')}<option>__HOME_ROUTER_WG__</option><option>DIRECT</option><option>REJECT</option></select></label>
+        <label class="field">目标策略<select id="newRuleTarget" data-scope="${scope}" data-profile-id="${esc(S.activeProfileId ?? '')}">${targets.map(target => `<option>${esc(target)}</option>`).join('')}</select></label>
         <p class="form-error" id="formError" role="alert"></p>`,
       foot: `<button class="btn" data-act="closeModal">取消</button><button class="btn primary" data-act="submitAddRule">添加规则</button>`,
     });

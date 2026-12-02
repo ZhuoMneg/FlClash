@@ -18,7 +18,6 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub"
-	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 	authStore "github.com/metacubex/mihomo/listener/auth"
 	LC "github.com/metacubex/mihomo/listener/config"
@@ -109,11 +108,11 @@ func loadConfig(path string) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := executor.ParseWithBytes(buf)
+	raw, err := config.UnmarshalRawConfig(buf)
 	if err != nil {
 		return nil, err
 	}
-	return withPlatformLimits(cfg), nil
+	return loadUnextendedProfile(raw, nil, path)
 }
 
 func withPlatformLimits(cfg *config.Config) *config.Config {
@@ -229,10 +228,11 @@ func updateConfig(params *UpdateParams) error {
 	// Turning IPv6 on moves a direct dial to another exit address while the
 	// route it takes stays the same.
 	if params.IPv6 != nil {
-		if general.IPv6 != *params.IPv6 {
+		ipv6 := *params.IPv6 || networkTunnelRequiresIPv6()
+		if general.IPv6 != ipv6 {
 			routeChange = routeReset
 		}
-		general.IPv6 = *params.IPv6
+		general.IPv6 = ipv6
 		resolver.DisableIPv6 = !general.IPv6
 	}
 	if params.Tun != nil {

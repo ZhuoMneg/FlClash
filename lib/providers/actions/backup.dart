@@ -24,12 +24,12 @@ class BackupAction extends _$BackupAction {
         return false;
       }
       final stagingDirPath = join(workDir, 'staging');
-      final MigrationData data;
       try {
-        data = await restoreTask((
+        final data = await restoreTask((
           archivePath: archivePath,
           stagingDirPath: stagingDirPath,
         ));
+        await applyRestore(data, option, stagingDirPath: stagingDirPath);
       } on BackupException catch (e) {
         throw MessageException(switch (e.failure) {
           BackupFailure.invalid => currentAppLocalizations.invalidBackupFile,
@@ -37,7 +37,6 @@ class BackupAction extends _$BackupAction {
             currentAppLocalizations.backupFromNewerVersion,
         });
       }
-      await applyRestore(data, option, stagingDirPath: stagingDirPath);
       return true;
     });
   }
@@ -64,12 +63,6 @@ class BackupAction extends _$BackupAction {
   Future<String> _createArchive(String workDir) async {
     final databaseSnapshotPath = join(workDir, backupDatabaseName);
     await database.customStatement('VACUUM INTO ?', [databaseSnapshotPath]);
-    final (profileIds, scriptIds, providers, mitmModules) = await (
-      database.profilesDao.query().map((item) => item.id).get(),
-      database.scriptsDao.query().map((item) => item.id).get(),
-      database.clashProvidersDao.query().get(),
-      database.mitmModulesDao.query().get(),
-    ).wait;
     final config = ref.read(configProvider);
     final configMap = config
         .copyWith(
@@ -85,12 +78,6 @@ class BackupAction extends _$BackupAction {
       configMap: configMap,
       databaseSnapshotPath: databaseSnapshotPath,
       homeDirPath: await appPath.homeDirPath,
-      entries: BackupEntries.of(
-        profileIds: profileIds,
-        scriptIds: scriptIds,
-        providers: providers,
-        mitmModules: mitmModules,
-      ),
     ));
     return archivePath;
   }
@@ -108,6 +95,20 @@ class BackupAction extends _$BackupAction {
     final isOverride =
         ref.read(appSettingProvider).restoreStrategy ==
         RestoreStrategy.override;
+    final hasDatabaseSnapshot =
+        stagingDirPath != null &&
+        configMap?['version'] != null &&
+        configMap?['version'] != 0 &&
+        await File(join(stagingDirPath, backupDatabaseName)).exists();
+    if (stagingDirPath != null) {
+      for (final entry in BackupEntries.requiredProfiles(data.profiles)) {
+        if (!await File(
+          BackupEntries.resolve(stagingDirPath, entry),
+        ).exists()) {
+          throw const BackupException(BackupFailure.invalid);
+        }
+      }
+    }
     final previousProviders = await database.clashProvidersDao.query().get();
     final putBack = stagingDirPath == null
         ? null
@@ -124,6 +125,7 @@ class BackupAction extends _$BackupAction {
         proxyDialers: data.proxyDialers,
         mitmModules: data.mitmModules,
         isOverride: isOverride,
+        allowEmptyOverride: hasDatabaseSnapshot,
       );
     } catch (_) {
       await putBack?.call();
@@ -133,6 +135,7 @@ class BackupAction extends _$BackupAction {
     await _clearOutdatedCompiledRuleSets(data.clashProviders);
     if (config == null) {
       await _restoreMitmModules();
+      await _applyRestoredProfile();
       return;
     }
     // A desktop backup carries no package lists; the apps picked here stay.
@@ -157,6 +160,22 @@ class BackupAction extends _$BackupAction {
       dialogs.showMixedPortReset(value, config.patchClashConfig.mixedPort);
     }
     await _restoreMitmModules();
+    await _applyRestoredProfile();
+  }
+
+  Future<void> _applyRestoredProfile() async {
+    ref.invalidate(setupStateProvider);
+    if (!ref.read(initProvider) ||
+        ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return;
+    }
+    ref.invalidate(profilesStreamProvider);
+    await ref.read(profilesStreamProvider.future);
+    if (!await ref
+        .read(setupActionProvider.notifier)
+        .applyProfile(force: true)) {
+      throw MessageException(currentAppLocalizations.error);
+    }
   }
 
   Future<void> _restoreMitmModules() async {

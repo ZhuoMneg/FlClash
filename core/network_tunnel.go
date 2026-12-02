@@ -28,6 +28,7 @@ import (
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
+	rulecommon "github.com/metacubex/mihomo/rules/common"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -170,6 +171,13 @@ var networkTunnelState struct {
 	sync.Mutex
 	desired *NetworkTunnelConfig
 	session *networkTunnelSession
+}
+
+func networkTunnelRequiresIPv6() bool {
+	networkTunnelState.Lock()
+	defer networkTunnelState.Unlock()
+	c := networkTunnelState.desired
+	return c != nil && c.Extension && c.IPv6 != ""
 }
 
 func configureNetworkTunnel(c *NetworkTunnelConfig) error {
@@ -450,7 +458,8 @@ func querySingleTunnelDirectory(ctx context.Context, c NetworkTunnelDirectory, p
 	if err != nil || len(data) > 4096 {
 		return netip.AddrPort{}, errors.New("invalid directory response size")
 	}
-	var endpoint tunnelEndpoint
+	// A missing or null age keeps the sentinel; zero is a fresh handshake.
+	endpoint := tunnelEndpoint{HandshakeAge: -1}
 	if err = json.Unmarshal(data, &endpoint); err != nil {
 		return netip.AddrPort{}, errors.New("invalid directory response")
 	}
@@ -727,6 +736,49 @@ func closeNetworkTunnelCandidate(cfg *config.Config) {
 	}
 }
 
+func blockMissingTunnelRules(raw *config.RawConfig) bool {
+	for _, entries := range [][]map[string]any{raw.Proxy, raw.ProxyGroup} {
+		for _, entry := range entries {
+			if entry["name"] == networkTunnelName {
+				return false
+			}
+		}
+	}
+	changed := false
+	block := func(rules []string) {
+		for i, rule := range rules {
+			if !strings.Contains(rule, networkTunnelName) {
+				continue
+			}
+			kind, payload, target, params := rulecommon.ParseRulePayload(rule, true)
+			if target != networkTunnelName || kind == "SUB-RULE" {
+				continue
+			}
+			fields := []string{kind}
+			if kind != "MATCH" {
+				fields = append(fields, payload)
+			}
+			fields = append(fields, "REJECT")
+			rules[i] = strings.Join(append(fields, params...), ",")
+			changed = true
+		}
+	}
+	block(raw.Rule)
+	for _, rules := range raw.SubRules {
+		block(rules)
+	}
+	return changed
+}
+
+func tunnelPassiveProxy(p map[string]any) bool {
+	kind, _ := p["type"].(string)
+	switch strings.ToLower(kind) {
+	case "direct", "reject", "pass", "dns", "rematch":
+		return true
+	}
+	return false
+}
+
 func extendNetworkTunnel(raw *config.RawConfig, c *NetworkTunnelConfig) error {
 	if !c.configured() || !c.Extension {
 		return nil
@@ -745,14 +797,6 @@ func extendNetworkTunnel(raw *config.RawConfig, c *NetworkTunnelConfig) error {
 			return errors.New("network tunnel: disable the old home extension script first")
 		}
 	}
-	passive := func(p map[string]any) bool {
-		t, _ := p["type"].(string)
-		switch strings.ToLower(t) {
-		case "direct", "reject", "pass", "dns":
-			return true
-		}
-		return false
-	}
 	directNames := map[string]bool{}
 	for _, p := range raw.Proxy {
 		name, _ := p["name"].(string)
@@ -762,7 +806,7 @@ func extendNetworkTunnel(raw *config.RawConfig, c *NetworkTunnelConfig) error {
 		}
 	}
 	for _, p := range raw.Proxy {
-		if passive(p) {
+		if tunnelPassiveProxy(p) {
 			continue
 		}
 		upstream, _ := p["dialer-proxy"].(string)
@@ -834,12 +878,7 @@ func validateTunnelChains(raw *config.RawConfig, cfg *config.Config) error {
 	}
 	for _, p := range raw.Proxy {
 		name, _ := p["name"].(string)
-		if name == networkTunnelName {
-			continue
-		}
-		t, _ := p["type"].(string)
-		switch strings.ToLower(t) {
-		case "direct", "reject", "pass", "dns":
+		if name == networkTunnelName || tunnelPassiveProxy(p) {
 			continue
 		}
 		if err := visit(name); err != nil {

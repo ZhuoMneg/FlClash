@@ -263,6 +263,20 @@ hooks:
         isEmpty,
       );
     });
+
+    test('post-install launch uses the original Windows user', () {
+      final template = File(
+        'windows/packaging/exe/inno_setup.iss',
+      ).readAsStringSync();
+      final launchLines = template
+          .split('[Run]')
+          .last
+          .split('\n')
+          .where((line) => line.startsWith('Filename:'));
+
+      expect(launchLines, isNotEmpty);
+      expect(launchLines, everyElement(contains('Flags: runasoriginaluser ')));
+    });
   });
 
   test('points absolute RUNPATH entries at the library directory', () {

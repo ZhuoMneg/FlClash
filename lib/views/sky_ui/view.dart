@@ -6,6 +6,8 @@ import 'dart:math';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/providers/app.dart';
+import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/widgets/widgets.dart' show BannerLevel;
 import 'package:flutter/services.dart';
@@ -356,6 +358,15 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
 
   @override
   Widget build(BuildContext context) {
+    final profileId = ref.watch(currentProfileIdProvider);
+    if (profileId != null) {
+      ref.listen(profileRulesProvider(profileId), (_, _) {
+        unawaited(_publish());
+      });
+      ref.listen(profileDisabledRuleIdsProvider(profileId), (_, _) {
+        unawaited(_publish());
+      });
+    }
     _routeVisible = ModalRoute.isCurrentOf(context) ?? true;
     return LayoutBuilder(
       builder: (context, constraints) {

@@ -57,8 +57,11 @@ extension SubscriptionInfoExt on SubscriptionInfo {
   double? get usage =>
       total > 0 ? ((upload + download) / total).clamp(0.0, 1.0) : null;
 
-  DateTime? get expireDate =>
-      expire > 0 ? DateTime.fromMillisecondsSinceEpoch(expire * 1000) : null;
+  DateTime? get expireDate {
+    const maxEpochSeconds = 8640000000000;
+    if (expire <= 0 || expire > maxEpochSeconds) return null;
+    return DateTime.fromMillisecondsSinceEpoch(expire * 1000);
+  }
 }
 
 @freezed
@@ -155,8 +158,14 @@ extension ProfileExtension on Profile {
 
   String get updatingKey => 'profile_$id';
 
+  bool hasSameSource(Profile? other) =>
+      other?.type == type &&
+      other?.url == url &&
+      other?.ageSecretKey == ageSecretKey;
+
   Future<Profile?> checkAndUpdateAndCopy({
     required ValidateConfig validate,
+    required bool Function() isCurrent,
   }) async {
     if (type != ProfileType.url) {
       return null;
@@ -165,7 +174,10 @@ extension ProfileExtension on Profile {
     if (await mFile.exists()) {
       return null;
     }
-    return update(validate: validate);
+    return updateWhile(
+      validate: validate,
+      isCurrent: () => isCurrent() && !mFile.existsSync(),
+    );
   }
 
   Future<File> _getFile([bool autoCreate = true]) async {
@@ -182,7 +194,13 @@ extension ProfileExtension on Profile {
     return _getFile();
   }
 
-  Future<Profile> update({required ValidateConfig validate}) async {
+  Future<Profile> update({required ValidateConfig validate}) async =>
+      (await updateWhile(validate: validate, isCurrent: () => true))!;
+
+  Future<Profile?> updateWhile({
+    required ValidateConfig validate,
+    required bool Function() isCurrent,
+  }) async {
     final response = await request.getFileResponseForUrl(url);
     final disposition = response.headers.value('content-disposition');
     final userinfo = response.headers.value('subscription-userinfo');
@@ -192,25 +210,36 @@ extension ProfileExtension on Profile {
         defaultLabel,
       ]),
       subscriptionInfo: SubscriptionInfo.formHString(userinfo),
-    ).saveFile(
+    )._saveFile(
       decompressUnlabeled(response.data ?? Uint8List(0)),
       validate: validate,
+      isCurrent: isCurrent,
     );
   }
 
   Future<Profile> saveFile(
     Uint8List bytes, {
     required ValidateConfig validate,
+  }) async =>
+      (await _saveFile(bytes, validate: validate, isCurrent: () => true))!;
+
+  Future<Profile?> _saveFile(
+    Uint8List bytes, {
+    required ValidateConfig validate,
+    required bool Function() isCurrent,
   }) async {
-    final path = await appPath.tempFilePath;
-    final tempFile = File(path);
-    await tempFile.safeWriteAsBytes(bytes);
-    if (await validate(path, ageSecretKey) case final issue?) {
-      throw MessageException(issue);
+    final target = await _getFile(false);
+    final tempFile = File('${target.path}.$uniqueId.tmp');
+    try {
+      await tempFile.safeWriteAsBytes(bytes);
+      if (!isCurrent()) return null;
+      final issue = await validate(tempFile.path, ageSecretKey);
+      if (!isCurrent()) return null;
+      if (issue != null) throw MessageException(issue);
+      tempFile.renameSync(target.path);
+      return copyWith(lastUpdateDate: DateTime.now());
+    } finally {
+      await tempFile.safeDelete();
     }
-    final mFile = await file;
-    await tempFile.copy(mFile.path);
-    await tempFile.safeDelete();
-    return copyWith(lastUpdateDate: DateTime.now());
   }
 }

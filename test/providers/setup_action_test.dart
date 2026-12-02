@@ -1805,6 +1805,56 @@ void main() {
       verify(() => core.getProfileOutbounds(any())).called(1);
     });
 
+    test(
+      'discards an in-flight build after the selected profile changes',
+      () async {
+        final first = Profile.normal(label: 'first');
+        final second = Profile.normal(label: 'second');
+        final started = Completer<void>();
+        final release = Completer<void>();
+        final core = _MockCoreHandlerInterface();
+        when(() => core.getExternalProviders()).thenAnswer((_) async => []);
+        when(
+          () => core.getProxies(),
+        ).thenAnswer((_) async => const ProxiesData(proxies: {}, all: []));
+        when(() => core.getProfileBase(any())).thenAnswer((invocation) async {
+          final path = invocation.positionalArguments.single as String;
+          if (path.endsWith(first.fileName)) {
+            started.complete();
+            await release.future;
+          }
+          return ProfileBase(config: const {}, digest: basename(path));
+        });
+        final dispatched = <SetupParams>[];
+        when(() => core.setupConfig(any())).thenAnswer((invocation) async {
+          dispatched.add(invocation.positionalArguments.single as SetupParams);
+        });
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([first, second])),
+            currentProfileIdProvider.overrideWithBuild((_, _) => first.id),
+            setupStateProvider.overrideWith(
+              (_, id) => nullProfileSetupState.copyWith(profileId: id),
+            ),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(SetupAction.new),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        scoped.listen(currentProfileIdProvider, (_, _) {});
+        final pending = scoped
+            .read(setupActionProvider.notifier)
+            .applyProfile(force: true);
+        await started.future;
+        scoped.read(currentProfileIdProvider.notifier).value = second.id;
+        expect(scoped.read(currentProfileIdProvider), second.id);
+        release.complete();
+
+        expect(await pending, isTrue);
+        expect(dispatched.single.base!.path, endsWith(second.fileName));
+      },
+    );
+
     test('a profile file leaves its bulk sections in the Core and records '
         'what the Core was handed', () async {
       final profile = Profile.normal(label: 'p');

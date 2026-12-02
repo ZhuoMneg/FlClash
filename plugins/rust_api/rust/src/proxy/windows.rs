@@ -30,7 +30,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, MSG, WM_ENDSESSION, WNDCLASSW,
 };
 
-use super::wininet::{bypass_list, local_pac_port, local_proxy_port};
+use super::wininet::{local_pac_port, manual_bypass_list, owned_manual_proxy_port};
 use super::{Target, PROXY_HOST};
 
 static APPLIED: AtomicBool = AtomicBool::new(false);
@@ -47,7 +47,7 @@ pub fn start(target: &Target) -> bool {
             bypass_domain,
         } => {
             let mut server = wide(&format!("{PROXY_HOST}:{port}"));
-            let mut bypass = wide(&bypass_list(bypass_domain));
+            let mut bypass = wide(&manual_bypass_list(*port, bypass_domain));
             apply_to_connections(&mut [
                 flags_option(PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY),
                 string_option(INTERNET_PER_CONN_PROXY_SERVER, server.as_mut_ptr()),
@@ -77,9 +77,7 @@ fn stop_locked() -> bool {
     stopped
 }
 
-/// Clears a `127.0.0.1:<port>` proxy or PAC URL that nothing listens behind. The
-/// installer and uninstaller call it after killing the app, whose exit path is
-/// what normally turns the system proxy off.
+/// Clears a FlClash-owned proxy only after its listener has released the port.
 fn clear_stale() -> bool {
     let _settings = lock_settings();
     let mut released = HashMap::new();
@@ -194,6 +192,7 @@ fn clear_stale_for_connection(connection: PWSTR, released: &mut HashMap<u16, boo
         flags_option(0),
         string_option(INTERNET_PER_CONN_PROXY_SERVER, null_mut()),
         string_option(INTERNET_PER_CONN_AUTOCONFIG_URL, null_mut()),
+        string_option(INTERNET_PER_CONN_PROXY_BYPASS, null_mut()),
     ];
     let mut list = option_list(connection, &mut options);
     let mut size = size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32;
@@ -211,13 +210,16 @@ fn clear_stale_for_connection(connection: PWSTR, released: &mut HashMap<u16, boo
     let flags = unsafe { options[0].Value.dwValue };
     let server = unsafe { take_global_string(options[1].Value.pszValue) };
     let pac_url = unsafe { take_global_string(options[2].Value.pszValue) };
+    let bypass = unsafe { take_global_string(options[3].Value.pszValue) };
     let mut is_released = |port: u16| {
         *released
             .entry(port)
             .or_insert_with(|| is_port_released(port))
     };
     let mut cleared = flags;
-    if flags & PROXY_TYPE_PROXY != 0 && local_proxy_port(&server).is_some_and(&mut is_released) {
+    if flags & PROXY_TYPE_PROXY != 0
+        && owned_manual_proxy_port(&server, &bypass).is_some_and(&mut is_released)
+    {
         cleared &= !PROXY_TYPE_PROXY;
     }
     if flags & PROXY_TYPE_AUTO_PROXY_URL != 0

@@ -3,6 +3,7 @@ part of '../action.dart';
 @Riverpod(keepAlive: true)
 class ProfilesAction extends _$ProfilesAction {
   CoreController get _core => ref.read(coreHandlerProvider);
+  final _profileUpdates = <int, Object>{};
 
   @override
   void build() {}
@@ -157,20 +158,25 @@ class ProfilesAction extends _$ProfilesAction {
     Profile profile, {
     bool showLoading = false,
   }) async {
+    final ticket = Object();
+    _profileUpdates[profile.id] = ticket;
+    bool isCurrent() =>
+        ref.mounted &&
+        identical(_profileUpdates[profile.id], ticket) &&
+        profile.hasSameSource(
+          ref.read(profilesProvider).getProfile(profile.id),
+        );
     final operation = showLoading
         ? ref.read(updatingKeysProvider.notifier).start(profile.updatingKey)
         : null;
     try {
       ref.read(profilesProvider.notifier).put(profile);
-      final updated = await profile.update(
+      final updated = await profile.updateWhile(
         validate: (path, key) => _core.validateProfile(path, key),
+        isCurrent: isCurrent,
       );
-      // The download can take minutes; edits and deletes made meanwhile win.
-      final latest = ref.read(profilesProvider).getProfile(profile.id);
-      if (latest == null) {
-        await clearEffect(profile.id);
-        return;
-      }
+      if (updated == null || !isCurrent()) return;
+      final latest = ref.read(profilesProvider).getProfile(profile.id)!;
       final newProfile = latest.copyWith(
         label: latest.label.takeFirstValid([updated.label]),
         subscriptionInfo: updated.subscriptionInfo,
@@ -195,6 +201,9 @@ class ProfilesAction extends _$ProfilesAction {
         );
       }
     } finally {
+      if (identical(_profileUpdates[profile.id], ticket)) {
+        _profileUpdates.remove(profile.id);
+      }
       if (operation != null) {
         ref
             .read(updatingKeysProvider.notifier)

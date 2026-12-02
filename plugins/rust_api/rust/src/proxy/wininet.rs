@@ -29,8 +29,27 @@ fn is_bare_ipv6(entry: &str) -> bool {
     address.parse::<Ipv6Addr>().is_ok()
 }
 
-pub fn local_proxy_port(server: &str) -> Option<u16> {
-    parse_port(server.strip_prefix(PROXY_HOST)?.strip_prefix(':')?)
+fn manual_owner(port: u16) -> String {
+    // WinINet saves the bypass list alongside the server, and .invalid cannot resolve.
+    format!("flclash-proxy-{port}.invalid")
+}
+
+pub fn manual_bypass_list(port: u16, bypass_domain: &[String]) -> String {
+    let mut list = bypass_list(bypass_domain);
+    if !list.is_empty() {
+        list.push(';');
+    }
+    list.push_str(&manual_owner(port));
+    list
+}
+
+pub fn owned_manual_proxy_port(server: &str, bypass: &str) -> Option<u16> {
+    let port = parse_port(server.strip_prefix(PROXY_HOST)?.strip_prefix(':')?)?;
+    let owner = manual_owner(port);
+    bypass
+        .split(';')
+        .any(|entry| entry.trim().eq_ignore_ascii_case(&owner))
+        .then_some(port)
 }
 
 pub fn local_pac_port(url: &str) -> Option<u16> {
@@ -85,15 +104,15 @@ mod tests {
     }
 
     #[test]
-    fn reads_only_the_proxy_servers_this_app_writes() {
-        assert_eq!(local_proxy_port("127.0.0.1:7890"), Some(7890));
-        assert_eq!(local_proxy_port("127.0.0.1:65535"), Some(65535));
-        assert_eq!(local_proxy_port("127.0.0.1:0"), None);
-        assert_eq!(local_proxy_port("127.0.0.1:65536"), None);
-        assert_eq!(local_proxy_port("127.0.0.1:"), None);
-        assert_eq!(local_proxy_port("127.0.0.1:+80"), None);
-        assert_eq!(local_proxy_port("http=127.0.0.1:7890"), None);
-        assert_eq!(local_proxy_port("10.0.0.1:7890"), None);
+    fn stale_manual_cleanup_requires_an_owner_for_the_actual_port() {
+        let bypass = manual_bypass_list(7890, &["<local>".to_owned()]);
+        assert_eq!(bypass, "<local>;flclash-proxy-7890.invalid");
+        assert_eq!(owned_manual_proxy_port("127.0.0.1:7890", &bypass), Some(7890));
+        assert_eq!(owned_manual_proxy_port("127.0.0.1:7890", "<local>"), None);
+        assert_eq!(owned_manual_proxy_port("127.0.0.1:65535", &bypass), None);
+        assert_eq!(owned_manual_proxy_port("127.0.0.1:65536", &bypass), None);
+        assert_eq!(owned_manual_proxy_port("http=127.0.0.1:7890", &bypass), None);
+        assert_eq!(owned_manual_proxy_port("10.0.0.1:7890", &bypass), None);
     }
 
     #[test]

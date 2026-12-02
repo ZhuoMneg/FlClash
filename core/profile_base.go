@@ -107,8 +107,24 @@ func loadConfigWithBase(base *SetupBase, configPath string) (*config.Config, err
 	if err := document.Decode(raw); err != nil {
 		return nil, err
 	}
-	if err := writeConfigDocument(configPath, document); err != nil {
-		return nil, err
+	return loadUnextendedProfile(raw, document, configPath)
+}
+
+func loadUnextendedProfile(raw *config.RawConfig, document *yaml.Node, configPath string) (*config.Config, error) {
+	mode := os.FileMode(0o644)
+	if blockMissingTunnelRules(raw) {
+		mode = 0o600
+		if document == nil {
+			document = &yaml.Node{}
+		}
+		if err := document.Encode(raw); err != nil {
+			return nil, err
+		}
+	}
+	if document != nil {
+		if err := writeConfigDocumentWithMode(configPath, document, mode); err != nil {
+			return nil, err
+		}
 	}
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
@@ -251,10 +267,6 @@ func isNull(node *yaml.Node) bool {
 
 // config.yaml is read again without this process: by the Android service
 // starting on its own and by mihomo's own reload through the controller.
-func writeConfigDocument(path string, document *yaml.Node) error {
-	return writeConfigDocumentWithMode(path, document, 0o644)
-}
-
 func writeConfigDocumentWithMode(path string, document *yaml.Node, mode os.FileMode) error {
 	temporary, err := writeDocumentFileWithMode(filepath.Dir(path), ".config-*.yaml", document, mode)
 	if err != nil {

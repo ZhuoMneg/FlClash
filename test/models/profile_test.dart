@@ -5,6 +5,18 @@ import 'package:test/test.dart';
 
 void main() {
   group('SubscriptionInfo', () {
+    test('ignores expiry outside the DateTime range before multiplying', () {
+      expect(const SubscriptionInfo(expire: 8640000000001).expireDate, isNull);
+      expect(
+        const SubscriptionInfo(expire: 0x7FFFFFFFFFFFFFFF).expireDate,
+        isNull,
+      );
+      expect(
+        const SubscriptionInfo(expire: 1).expireDate!.millisecondsSinceEpoch,
+        1000,
+      );
+    });
+
     test('parses subscription-userinfo header values', () {
       final info = SubscriptionInfo.formHString(
         'upload=10; download=20; total=100; expire=200',

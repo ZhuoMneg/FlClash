@@ -1,6 +1,6 @@
 part of '../action.dart';
 
-enum _SetupTaskResult { completed, handoffToCoreRestart, failed }
+enum _SetupTaskResult { completed, handoffToCoreRestart, superseded, failed }
 
 typedef _SetupInputs = (
   SetupState,
@@ -76,24 +76,26 @@ class SetupAction extends _$SetupAction {
           !ref.read(safeModeProvider) &&
           ref.read(appSettingProvider).showTrayTitle);
 
-  SetupParams get _setupParams {
+  SetupParams _setupParams(int? profileId, NetworkProps network) {
     final selectedMap = ref.read(selectedMapProvider);
-    final tunnel = ref.read(networkSettingProvider).networkTunnel;
+    final tunnel = network.networkTunnel;
     return SetupParams(
       selectedMap: selectedMap,
       options: ref.read(coreOptionsProvider),
       networkTunnel:
           !ref.read(safeModeProvider) &&
               system.isWindows &&
-              tunnel.appliesTo(ref.read(currentProfileIdProvider))
+              tunnel.appliesTo(profileId)
           ? tunnel
           : null,
     );
   }
 
   // The selection reaches the Core through changeProxy, not through an apply.
-  SetupParams get _appliedParams =>
-      _setupParams.copyWith(selectedMap: const {});
+  SetupParams get _appliedParams => _setupParams(
+    ref.read(currentProfileIdProvider),
+    ref.read(networkSettingProvider),
+  ).copyWith(selectedMap: const {});
 
   Future<bool> fullSetup() async {
     if (!ref.read(initProvider)) return true;
@@ -526,16 +528,20 @@ class SetupAction extends _$SetupAction {
     bool force = false,
     Future<void> Function()? preloadInvoke,
   }) async {
-    final result = await _setupScheduler.run(() {
-      return _setupConfig(
-        force: force,
-        silence: silence,
-        preloadInvoke: preloadInvoke,
-        onUpdated: () async {
-          await ref.read(proxiesActionProvider.notifier).updateGroups();
-          await ref.read(providersProvider.notifier).syncProviders();
-        },
-      );
+    final result = await _setupScheduler.run(() async {
+      while (ref.mounted) {
+        final result = await _setupConfig(
+          force: force,
+          silence: silence,
+          preloadInvoke: preloadInvoke,
+          onUpdated: () async {
+            await ref.read(proxiesActionProvider.notifier).updateGroups();
+            await ref.read(providersProvider.notifier).syncProviders();
+          },
+        );
+        if (result != _SetupTaskResult.superseded) return result;
+      }
+      return _SetupTaskResult.failed;
     });
     if (result != _SetupTaskResult.handoffToCoreRestart) {
       return result;
@@ -841,39 +847,63 @@ class SetupAction extends _$SetupAction {
     FutureOr Function()? onUpdated,
   }) async {
     var profile = ref.read(currentProfileProvider) ?? recoverMissingProfile();
+    final requestedId = ref.read(currentProfileIdProvider);
+    bool isCurrentProfile() {
+      if (!ref.mounted || requestedId != ref.read(currentProfileIdProvider)) {
+        return false;
+      }
+      final latest = ref.read(currentProfileProvider);
+      return profile == null ? latest == null : profile.hasSameSource(latest);
+    }
+
     // A refresh failure is surfaced by safeRun; setup keeps the old profile.
     final nextProfile = await globalState.safeRun(
       () => profile?.checkAndUpdateAndCopy(
         validate: (path, key) => _core.validateProfile(path, key),
+        isCurrent: isCurrentProfile,
       ),
     );
+    if (!isCurrentProfile()) return _SetupTaskResult.superseded;
     if (nextProfile != null) {
-      profile = nextProfile;
-      ref.read(profilesProvider.notifier).put(nextProfile);
+      final latest = ref.read(currentProfileProvider)!;
+      final refreshed = latest.copyWith(
+        label: latest.label.takeFirstValid([nextProfile.label]),
+        subscriptionInfo: nextProfile.subscriptionInfo,
+        lastUpdateDate: nextProfile.lastUpdateDate,
+      );
+      profile = refreshed;
+      ref.read(profilesProvider.notifier).put(refreshed);
     }
     commonPrint.log('setup ===> ${profile?.realLabel}');
     final patchConfig = ref.read(patchClashConfigProvider);
     final shouldContinueSetup = await requestAdmin(patchConfig.tun.enable);
+    if (!isCurrentProfile()) return _SetupTaskResult.superseded;
     if (!shouldContinueSetup) {
       return _SetupTaskResult.handoffToCoreRestart;
     }
     final pushWatch = Stopwatch()..start();
     final realPatchConfig = _effectivePatchConfig(patchConfig);
     final networkSetting = ref.read(networkSettingProvider);
+    bool isCurrent() =>
+        isCurrentProfile() &&
+        networkSetting.networkTunnel ==
+            ref.read(networkSettingProvider).networkTunnel;
     SetupState? setupState;
     final realProfile = await globalState.safeRun(() async {
       final state = await ref.read(setupStateProvider(profile?.id).future);
       setupState = state;
       return getProfile(setupState: state, patchConfig: realPatchConfig);
     }, title: 'build profile');
+    if (!isCurrent()) return _SetupTaskResult.superseded;
     final profileFailed = realProfile == null;
-    final setupParams = _setupParams.copyWith(base: realProfile?.base);
+    final params = _setupParams(profile?.id, networkSetting);
+    final setupParams = params.copyWith(base: realProfile?.base);
     final inputs = switch (setupState) {
       final state? when !profileFailed => (
         state,
         realPatchConfig,
         networkSetting,
-        _appliedParams,
+        params.copyWith(selectedMap: const {}),
       ),
       _ => null,
     };
@@ -898,6 +928,7 @@ class SetupAction extends _$SetupAction {
     // Recaptured so _start's catch can roll back after safeRun swallows it.
     (Object, StackTrace)? handoffFailure;
     var setupFailed = false;
+    var superseded = false;
     await globalState.loadingRun(
       () async {
         try {
@@ -917,6 +948,10 @@ class SetupAction extends _$SetupAction {
                 logLevel: LogLevel.warning,
               );
             }
+          }
+          if (!isCurrent()) {
+            superseded = true;
+            return;
           }
           try {
             await _core.setupConfig(
@@ -955,6 +990,7 @@ class SetupAction extends _$SetupAction {
     if (handoffFailure != null) {
       Error.throwWithStackTrace(handoffFailure!.$1, handoffFailure!.$2);
     }
+    if (superseded) return _SetupTaskResult.superseded;
     if (setupFailed || profileFailed) {
       return _SetupTaskResult.failed;
     }

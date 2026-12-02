@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"go.yaml.in/yaml/v3"
@@ -28,6 +30,40 @@ import (
 func testTunnelConfig() NetworkTunnelConfig {
 	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	return NetworkTunnelConfig{Enabled: true, Extension: true, Host: "192.0.2.10", Port: 27034, Pin: strings.Repeat("a", 64), Token: strings.Repeat("t", 48), PrivateKey: key, PublicKey: key, IP: "10.203.77.2", IPv6: "fd42:203:77::2", DNS: "10.203.77.1"}
+}
+
+func TestTunnelIPv6SurvivesLiveConfigUpdate(t *testing.T) {
+	withCurrentConfig(t, &config.Config{
+		General:    &config.General{},
+		Controller: &config.Controller{},
+	})
+	previousIPv6 := resolver.DisableIPv6
+	t.Cleanup(func() {
+		_ = configureNetworkTunnel(nil)
+		resolver.DisableIPv6 = previousIPv6
+	})
+	cfg := testTunnelConfig()
+	cfg.Enabled = false
+	if err := configureNetworkTunnel(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	disable := false
+	if err := updateConfig(&UpdateParams{IPv6: &disable}); err != nil {
+		t.Fatal(err)
+	}
+	if !currentConfig.General.IPv6 || resolver.DisableIPv6 {
+		t.Fatal("live settings disabled IPv6 required by the extension")
+	}
+	cfg.Extension = false
+	if err := configureNetworkTunnel(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateConfig(&UpdateParams{IPv6: &disable}); err != nil {
+		t.Fatal(err)
+	}
+	if currentConfig.General.IPv6 || !resolver.DisableIPv6 {
+		t.Fatal("IPv6 setting did not apply with the extension off")
+	}
 }
 
 func TestNetworkTunnelLegacyConfig(t *testing.T) {
@@ -213,6 +249,96 @@ func TestTunnelUsesFilteredDialerGroupMembers(t *testing.T) {
 	}
 }
 
+func TestTunnelAllowsRematchOnlyOutsideDialerChains(t *testing.T) {
+	for _, asDialer := range []bool{false, true} {
+		raw := tunnelChainTestRaw()
+		raw.Proxy = append(raw.Proxy, map[string]any{"name": "again", "type": "rematch", "target-rematch-name": "next"})
+		raw.Proxy[0]["dialer-proxy"] = "upstream-node"
+		if asDialer {
+			raw.Proxy[0]["dialer-proxy"] = "again"
+		}
+		cfg := parseTunnelChainTest(t, raw)
+		err := validateTunnelChains(raw, cfg)
+		if (err != nil) != asDialer {
+			t.Fatalf("rematch as dialer = %v: %v", asDialer, err)
+		}
+	}
+}
+
+func TestTunnelDisabledBlocksOnlyRulesWhoseOutboundIsMissing(t *testing.T) {
+	const inherited = "IP-CIDR,192.0.2.25/32," + networkTunnelName + ",no-resolve"
+	const added = "DOMAIN," + networkTunnelName + "," + networkTunnelName
+	const sub = "MATCH," + networkTunnelName
+	for _, withBase := range []bool{false, true} {
+		for _, declared := range []string{"missing", "proxy", "group"} {
+			t.Run(fmt.Sprintf("base=%t/%s", withBase, declared), func(t *testing.T) {
+				previous := C.Path.HomeDir()
+				C.SetHomeDir(t.TempDir())
+				t.Cleanup(func() { C.SetHomeDir(previous) })
+				raw := config.DefaultRawConfig()
+				raw.Proxy = []map[string]any{{"name": "node", "type": "direct"}}
+				switch declared {
+				case "proxy":
+					raw.Proxy = append(raw.Proxy, map[string]any{"name": networkTunnelName, "type": "direct"})
+				case "group":
+					raw.ProxyGroup = []map[string]any{{"name": networkTunnelName, "type": "select", "proxies": []string{"node"}}}
+				}
+				raw.Rule = []string{inherited, "MATCH,node"}
+				raw.SubRules = map[string][]string{"inner": {sub}}
+				if !withBase {
+					raw.Rule = append([]string{added}, raw.Rule...)
+				}
+				data, err := yaml.Marshal(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				params := &SetupParams{}
+				if withBase {
+					tunnel := testTunnelConfig()
+					tunnel.Extension = false
+					params.NetworkTunnel = &tunnel
+					original := writeBaseProfile(t, string(data))
+					base, err := handleGetProfileBase(PathParams{Path: original})
+					if err != nil {
+						t.Fatal(err)
+					}
+					params.Base = &SetupBase{Path: original, Overlay: overlayOf(t, base, []string{added}, nil)}
+				} else if err := os.WriteFile(runningConfigPath(), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				cfg, err := loadSetupConfig(params)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { closeNetworkTunnelCandidate(cfg) })
+				wantTarget := networkTunnelName
+				if declared == "missing" {
+					wantTarget = "REJECT"
+				}
+				if cfg.Proxies["node"] == nil || len(cfg.Rules) != 3 || cfg.Rules[0].Adapter() != wantTarget ||
+					cfg.Rules[1].Adapter() != wantTarget || cfg.Rules[2].Adapter() != "node" ||
+					cfg.SubRules["inner"][0].Adapter() != wantTarget {
+					t.Fatalf("wrong applied rules: %v", ruleStrings(cfg))
+				}
+				persisted, err := readRawConfig(runningConfigPath())
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantRules := []string{"DOMAIN," + networkTunnelName + "," + wantTarget, "IP-CIDR,192.0.2.25/32," + wantTarget + ",no-resolve", "MATCH,node"}
+				if !reflect.DeepEqual(persisted.Rule, wantRules) || persisted.SubRules["inner"][0] != "MATCH,"+wantTarget {
+					t.Fatalf("wrong persisted rules: %v, %v", persisted.Rule, persisted.SubRules)
+				}
+				if withBase {
+					after, err := os.ReadFile(params.Base.Path)
+					if err != nil || string(after) != string(data) {
+						t.Fatalf("source profile changed: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestTunnelRejectsDirectEmptyGroupFallback(t *testing.T) {
 	for _, options := range []map[string]any{
 		{"proxies": []string{"upstream-node"}, "exclude-filter": "^upstream-node$"},
@@ -378,7 +504,7 @@ func TestTunnelDirectoryPinsAndRejectsStaleOrPrivateEndpoints(t *testing.T) {
 func TestNetworkTunnelDirectoryFailover(t *testing.T) {
 	const primaryAddress = "192.0.2.10:27034"
 	const fallbackAddress = "198.51.100.20:27035"
-	for _, name := range []string{"primary succeeds", "HTTP 503", "wrong pin", "connection failure", "stale", "timeout", "all fail"} {
+	for _, name := range []string{"primary succeeds", "HTTP 503", "wrong pin", "connection failure", "stale", "missing age", "null age", "timeout", "all fail"} {
 		t.Run(name, func(t *testing.T) {
 			c := testTunnelConfig()
 			serveEndpoint := func(w http.ResponseWriter, r *http.Request, token string, age int64) {
@@ -393,10 +519,16 @@ func TestNetworkTunnelDirectoryFailover(t *testing.T) {
 					w.WriteHeader(http.StatusServiceUnavailable)
 				case "stale":
 					serveEndpoint(w, r, c.Token, 201)
+				case "missing age", "null age":
+					response := map[string]any{"ip": "203.0.113.30", "port": 15140, "server_time": time.Now().Unix()}
+					if name == "null age" {
+						response["handshake_age"] = nil
+					}
+					_ = json.NewEncoder(w).Encode(response)
 				case "timeout":
 					<-r.Context().Done()
 				default:
-					serveEndpoint(w, r, c.Token, 1)
+					serveEndpoint(w, r, c.Token, 0)
 				}
 			}))
 			defer primary.Close()

@@ -50,7 +50,7 @@
   ["wg.peer ? '已就绪' : wg.current ? '等待回包' : canDiscover ? '等待目录' : '待启用'", "wg.interfaceFailed ? '网卡绑定失败' : canDiscover ? tunnel.status?.physical || '等待网卡' : '待启用'"],
   ["wg.current ? '已生效' : canDiscover ? '无活动目录' : '待启用'", "wg.directoryFailed ? '目录查询失败' : wg.current ? '已命中' : canDiscover ? '等待目录' : '待启用'"],
   ["最近回包 ${replyTime(wg.lastReply)}</span>", "最近回包 ${replyTime(wg.lastReply)}${wg.directoryFailed && wg.receiving ? ' · 目录查询失败' : ''}</span>"],
-  ["保存至${scope}，随后演示热应用。", "保存至${scope}。"],
+  ["保存至${scopeLabel}，随后演示热应用。", "保存至${scopeLabel}。"],
   ["配置保留在本次原型会话中。也可以填入演示数据。", "选择文件或粘贴私有 JSON 配置。"],
   ["localIp、privateKey、primaryDirectory 与 fallbackDirectories", "WireGuard 私有 JSON"],
   ["目录条目包含 address、pin 与 token。导入后绑定当前活动配置。", "配置包含私钥和目录凭据。"],
@@ -95,6 +95,8 @@
   const waiting = new Map();
   let supported = new Set();
   let hydrated = false;
+  let rulesKey;
+  let ruleIndex = new Map();
 
   const appearanceKey = 'flclash.sky.appearance';
   const appearanceActions = new Set(['setTheme', 'setAccent', 'toggleDockBlur', 'toggleCompact']);
@@ -246,12 +248,15 @@
     if (!supported.has(action) || waiting.has(action)) return false;
     if (action === 'refreshExit') return !S.safeMode && S.running;
     if (action === 'tunnelImport') return S.activeProfileId != null;
-    if (name === 'toggleRule') return S.rules.some(r => r.scope === S.rtScope && String(r.id) === arg && r.canToggle);
+    if (name === 'toggleRule') return ruleIndex.get(S.rtScope)?.get(arg)?.canToggle;
     if (name === 'moveRule' || name === 'delRule') {
       const id = name === 'delRule' ? arg : arg.slice(0, arg.lastIndexOf(':'));
-      return S.rules.some(r => r.scope === S.rtScope && String(r.id) === id && !r.locked);
+      const rule = ruleIndex.get(S.rtScope)?.get(id);
+      return Boolean(rule && !rule.locked);
     }
+    if (name === 'connToRule') return S.activeProfileId != null;
     if (name === 'openAddRule' || name === 'submitAddRule') return S.rtScope === 'global' || S.activeProfileId != null;
+    if (name === 'toggle' && arg === 'ipv6') return !S.ipv6ForcedByTunnel;
     if (name === 'toggleTunnel' || name === 'toggleWgRoutes') return tunnelReady();
     if (name === 'autoBest') return S.groups[S.groupIdx]?.all.some(n => n.delay > 0);
     if (name === 'updateProfile') {
@@ -308,9 +313,10 @@
     if (name === 'ruleDetails') return showRuleDetails(arg);
     const action = route(name, arg);
     if (action === 'local' || modalOpeners.has(name)) {
+      const page = S.page;
       present(name, arg);
       if (appearanceActions.has(name)) saveAppearance();
-      if (name === 'go') post('refresh', {page: S.page});
+      if (name === 'go' || S.page !== page) post('refresh', {page: S.page});
       updateControls();
       return;
     }
@@ -343,13 +349,21 @@
       case 'ruleAdd': {
         const payload = $('#newRulePayload').value.trim();
         if (!payload) return formError('请输入匹配内容。');
-        params = {scope: S.rtScope, type: $('#newRuleType').value, payload, target: $('#newRuleTarget').value};
+        const target = $('#newRuleTarget');
+        const {scope, profileId} = target.dataset;
+        if (!target.value) return formError('请选择目标策略。');
+        if (scope === 'profile' && profileId !== String(S.activeProfileId)) {
+          return formError('活动配置已切换，请重新打开窗口。');
+        }
+        params = {scope, profileId: profileId || null, type: $('#newRuleType').value, payload, target: target.value};
         break;
       }
-      case 'ruleToggle': case 'ruleDelete': params = {scope: S.rtScope, id: arg}; break;
+      case 'ruleToggle': case 'ruleDelete':
+        params = {scope: S.rtScope, profileId: S.activeProfileId, id: arg};
+        break;
       case 'ruleMove': {
         const split = arg.lastIndexOf(':');
-        params = {scope: S.rtScope, id: arg.slice(0,split), direction: Number(arg.slice(split+1))};
+        params = {scope: S.rtScope, profileId: S.activeProfileId, id: arg.slice(0,split), direction: Number(arg.slice(split+1))};
         break;
       }
       case 'tunnelImport': params = {json: $('#wgJsonInput').value}; break;
@@ -409,12 +423,28 @@
 
   Object.assign(S, {
     groups: [], profiles: [], activeProfileId: null, rules: [], conns: [], history: [], dnsList: [], logs: [],
+    profileRuleTargets: ['DIRECT', 'REJECT'],
     favorites: new Set(), ruleTestHost: '', exitIp: null, memMb: null,
     tunnel: {config: null, enabled: false, routes: false, profileId: null, interfaces: [], nic: '', directory: -1},
   });
   window.skyApply = snapshot => {
     const group = S.groups[S.groupIdx]?.name;
+    const previousProfileId = S.activeProfileId;
+    const previousProfileName = activeProfile()?.name;
     const {actions, favorites, ...state} = snapshot;
+    const nextRulesKey = JSON.stringify(state.rules);
+    const rulesChanged = nextRulesKey !== rulesKey;
+    const actionsChanged = actions.length !== supported.size || actions.some(action => !supported.has(action));
+    if (rulesChanged) {
+      rulesKey = nextRulesKey;
+      ruleIndex = new Map();
+      for (const rule of state.rules) {
+        if (!ruleIndex.has(rule.scope)) ruleIndex.set(rule.scope, new Map());
+        ruleIndex.get(rule.scope).set(String(rule.id), rule);
+      }
+    } else {
+      state.rules = S.rules;
+    }
     if (S.actPaused && hydrated && S.page === 'activity') {
       delete state.conns;
       delete state.history;
@@ -430,7 +460,10 @@
       go('overview', false);
     } else {
       renderNav();
-      render();
+      if (S.page !== 'routing' || rulesChanged || actionsChanged ||
+          previousProfileId !== S.activeProfileId || previousProfileName !== activeProfile()?.name) {
+        render();
+      }
     }
     renderLogs();
   };
