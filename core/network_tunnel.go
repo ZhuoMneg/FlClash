@@ -144,23 +144,26 @@ func (e tunnelEndpoint) address() (netip.AddrPort, error) {
 }
 
 type networkTunnelSession struct {
-	cfg           NetworkTunnelConfig
-	ctx           context.Context
-	cancel        context.CancelFunc
-	wg            sync.WaitGroup
-	refresh       chan struct{}
-	local         *net.UDPConn
-	mu            sync.Mutex
-	outer         net.PacketConn
-	physical      string
-	interfaceName string
-	home          netip.AddrPort
-	client        netip.AddrPort
-	sent          atomic.Uint64
-	received      atomic.Uint64
-	lastQuery     time.Time
-	lastReply     atomic.Int64
-	lastError     string
+	cfg             NetworkTunnelConfig
+	ctx             context.Context
+	cancel          context.CancelFunc
+	wg              sync.WaitGroup
+	refresh         chan struct{}
+	local           *net.UDPConn
+	mu              sync.Mutex
+	outer           net.PacketConn
+	physical        string
+	interfaceName   string
+	home            netip.AddrPort
+	client          netip.AddrPort
+	sent            atomic.Uint64
+	received        atomic.Uint64
+	lastQuery       time.Time
+	lastReply       atomic.Int64
+	lastError       string
+	directoryIndex  int
+	directoryActive bool
+	errorCode       string
 }
 
 var networkTunnelState struct {
@@ -229,17 +232,25 @@ func handleNetworkTunnelStatus() map[string]any {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		result["running"] = true
-		result["home"] = s.home.String()
+		if s.home.IsValid() {
+			result["home"] = s.home.String()
+		}
 		result["physical"] = s.physical
 		result["sent"] = s.sent.Load()
 		result["received"] = s.received.Load()
 		if !s.lastQuery.IsZero() {
 			result["lastQuery"] = s.lastQuery.Unix()
+			if s.directoryActive {
+				result["directoryIndex"] = s.directoryIndex
+			}
 		}
 		if lastReply := s.lastReply.Load(); lastReply > 0 {
 			result["lastReply"] = lastReply
 		}
 		result["error"] = s.lastError
+		if s.errorCode != "" {
+			result["errorCode"] = s.errorCode
+		}
 	}
 	return result
 }
@@ -367,6 +378,8 @@ func (s *networkTunnelSession) rebind() error {
 	}
 	old := s.outer
 	s.outer = outer
+	s.lastReply.Store(0)
+	s.directoryActive = false
 	s.physical = ip
 	s.interfaceName = name
 	s.launch("tunnel outer", func() { s.receiveOuter(outer) })
@@ -376,35 +389,29 @@ func (s *networkTunnelSession) rebind() error {
 	return nil
 }
 
-func (s *networkTunnelSession) query() (netip.AddrPort, error) {
-	s.mu.Lock()
-	name := s.interfaceName
-	s.mu.Unlock()
-	if name == "" {
-		return netip.AddrPort{}, errors.New("physical interface is not ready")
-	}
+func (s *networkTunnelSession) query(name string) (netip.AddrPort, int, error) {
 	return queryTunnelDirectory(s.ctx, s.cfg, func(ctx context.Context, network, address string) (net.Conn, error) {
 		return dialer.DialContext(ctx, "tcp4", address, dialer.WithInterface(name))
 	})
 }
 
-func queryTunnelDirectory(ctx context.Context, c NetworkTunnelConfig, physicalDial func(context.Context, string, string) (net.Conn, error)) (netip.AddrPort, error) {
+func queryTunnelDirectory(ctx context.Context, c NetworkTunnelConfig, physicalDial func(context.Context, string, string) (net.Conn, error)) (netip.AddrPort, int, error) {
 	directories := append([]NetworkTunnelDirectory{c.primaryDirectory()}, c.Fallbacks...)
 	var failures []error
 	for i, directory := range directories {
 		if err := ctx.Err(); err != nil {
-			return netip.AddrPort{}, err
+			return netip.AddrPort{}, -1, err
 		}
 		if directory.Token == "" {
 			directory.Token = c.Token
 		}
 		endpoint, err := querySingleTunnelDirectory(ctx, directory, physicalDial)
 		if err == nil {
-			return endpoint, nil
+			return endpoint, i, nil
 		}
 		failures = append(failures, fmt.Errorf("directory %d: %w", i+1, err))
 	}
-	return netip.AddrPort{}, fmt.Errorf("network tunnel directory lookup failed: %w", errors.Join(failures...))
+	return netip.AddrPort{}, -1, fmt.Errorf("network tunnel directory lookup failed: %w", errors.Join(failures...))
 }
 
 func querySingleTunnelDirectory(ctx context.Context, c NetworkTunnelDirectory, physicalDial func(context.Context, string, string) (net.Conn, error)) (netip.AddrPort, error) {
@@ -457,22 +464,53 @@ func querySingleTunnelDirectory(ctx context.Context, c NetworkTunnelDirectory, p
 func (s *networkTunnelSession) run() {
 	failures := 0
 	for s.ctx.Err() == nil {
-		err := s.rebind()
+		bindErr := s.rebind()
+		var queryErr error
 		var endpoint netip.AddrPort
-		if err == nil {
-			endpoint, err = s.query()
+		var directoryIndex int
+		var outer net.PacketConn
+		if bindErr == nil {
+			var name string
+			s.mu.Lock()
+			outer, name = s.outer, s.interfaceName
+			if outer != nil && s.errorCode == "interfaceBindFailed" {
+				s.lastError = ""
+				s.errorCode = ""
+			}
+			s.mu.Unlock()
+			if outer != nil {
+				endpoint, directoryIndex, queryErr = s.query(name)
+			}
 		}
 		s.mu.Lock()
 		changed := false
-		if err == nil && s.ctx.Err() == nil {
+		switch {
+		case s.ctx.Err() != nil:
+		case bindErr != nil:
+			s.lastError = bindErr.Error()
+			s.errorCode = "interfaceBindFailed"
+			s.directoryActive = false
+			s.lastReply.Store(0)
+			failures++
+		case outer == nil || s.outer != outer:
+			// A socket reset queued a refresh. Ignore results from that socket.
+		case queryErr != nil:
+			s.lastError = queryErr.Error()
+			s.errorCode = "directoryLookupFailed"
+			s.directoryActive = false
+			failures++
+		default:
 			changed = s.home != endpoint
+			if changed {
+				s.lastReply.Store(0)
+			}
 			s.home = endpoint
 			s.lastQuery = time.Now()
+			s.directoryIndex = directoryIndex
+			s.directoryActive = true
 			s.lastError = ""
+			s.errorCode = ""
 			failures = 0
-		} else if err != nil {
-			s.lastError = err.Error()
-			failures++
 		}
 		s.mu.Unlock()
 		if changed {
@@ -542,7 +580,11 @@ func (s *networkTunnelSession) receiveOuter(outer net.PacketConn) {
 		}
 		if _, err = s.local.WriteToUDPAddrPort(buffer[:n], client); err == nil {
 			s.received.Add(uint64(n))
-			s.lastReply.Store(time.Now().Unix())
+			s.mu.Lock()
+			if s.outer == outer && s.home == fromAddr && s.errorCode != "interfaceBindFailed" {
+				s.lastReply.Store(time.Now().Unix())
+			}
+			s.mu.Unlock()
 		}
 	}
 }
@@ -555,6 +597,8 @@ func (s *networkTunnelSession) forceRebind() {
 	}
 	old := s.outer
 	s.outer = nil
+	s.lastReply.Store(0)
+	s.directoryActive = false
 	s.physical = ""
 	s.interfaceName = ""
 	select {
@@ -574,7 +618,10 @@ func (s *networkTunnelSession) resetOuter(outer net.PacketConn, err error) {
 		return
 	}
 	s.outer = nil
+	s.lastReply.Store(0)
+	s.directoryActive = false
 	s.lastError = fmt.Sprintf("network tunnel UDP: %v", err)
+	s.errorCode = "interfaceBindFailed"
 	select {
 	case s.refresh <- struct{}{}:
 	default:

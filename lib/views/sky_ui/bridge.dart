@@ -25,6 +25,8 @@ class SkyUiBridge {
   List<String>? _interfaces;
   Map<String, Object?> _tunnelStatus = const {};
   NetworkTunnelSettings? _polledTunnel;
+  Object? _polledTunnelCore;
+  int _tunnelPoll = 0;
   num? _memoryMb;
   final _favorites = <(int, String), Set<String>>{};
   (int, DateTime?)? _ruleFile;
@@ -314,7 +316,8 @@ class SkyUiBridge {
     final status =
         coreStatus == CoreStatus.connected &&
             settings.appliesTo(profileId) &&
-            settings == _polledTunnel
+            settings == _polledTunnel &&
+            identical(_polledTunnelCore, ref.read(coreHandlerProvider))
         ? _tunnelStatus
         : const <String, Object?>{};
     return {
@@ -560,21 +563,35 @@ class SkyUiBridge {
   }
 
   Future<void> _refreshTunnel() async {
+    final poll = ++_tunnelPoll;
     final settings = ref.read(networkSettingProvider).networkTunnel;
+    final profileId = ref.read(currentProfileIdProvider);
     if (ref.read(coreStatusProvider) != CoreStatus.connected ||
-        !settings.appliesTo(ref.read(currentProfileIdProvider))) {
+        !settings.appliesTo(profileId)) {
       _tunnelStatus = const {};
       return;
     }
-    final status = await ref.read(coreHandlerProvider).getNetworkTunnelStatus();
+    final core = ref.read(coreHandlerProvider);
+    final status = await core.getNetworkTunnelStatus();
     if (!context.mounted ||
+        poll != _tunnelPoll ||
+        profileId != ref.read(currentProfileIdProvider) ||
+        ref.read(coreStatusProvider) != CoreStatus.connected ||
+        !identical(core, ref.read(coreHandlerProvider)) ||
         settings != ref.read(networkSettingProvider).networkTunnel) {
       return;
     }
     _polledTunnel = settings;
+    _polledTunnelCore = core;
     _tunnelStatus = {
       for (final key in ['running', 'home', 'physical', 'received', 'sent'])
         if (status.containsKey(key)) key: status[key],
+      if (status['directoryIndex'] case final int index)
+        if (index >= 0 && index <= settings.fallbacks.length)
+          'directoryIndex': index,
+      if (status['errorCode'] == 'directoryLookupFailed' ||
+          status['errorCode'] == 'interfaceBindFailed')
+        'errorCode': status['errorCode'],
       for (final key in ['lastQuery', 'lastReply'])
         if (status[key] case final num timestamp) key: timestamp * 1000,
     };

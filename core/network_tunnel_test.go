@@ -355,22 +355,22 @@ func TestTunnelDirectoryPinsAndRejectsStaleOrPrivateEndpoints(t *testing.T) {
 	digest := sha256.Sum256(server.Certificate().Raw)
 	c := NetworkTunnelConfig{Host: host, Port: number, Pin: hex.EncodeToString(digest[:]), Token: token}
 	dial := (&net.Dialer{}).DialContext
-	result, err := queryTunnelDirectory(context.Background(), c, dial)
+	result, _, err := queryTunnelDirectory(context.Background(), c, dial)
 	if err != nil || result.String() != "203.0.113.30:15140" {
 		t.Fatalf("query: %v %v", result, err)
 	}
 	c.Pin = strings.Repeat("0", 64)
-	if _, err = queryTunnelDirectory(context.Background(), c, dial); err == nil {
+	if _, _, err = queryTunnelDirectory(context.Background(), c, dial); err == nil {
 		t.Fatal("accepted wrong pin")
 	}
 	c.Pin = hex.EncodeToString(digest[:])
 	endpoint.HandshakeAge = 201
-	if _, err = queryTunnelDirectory(context.Background(), c, dial); err == nil {
+	if _, _, err = queryTunnelDirectory(context.Background(), c, dial); err == nil {
 		t.Fatal("accepted stale handshake")
 	}
 	endpoint.HandshakeAge = 1
 	endpoint.IP = "192.168.6.1"
-	if _, err = queryTunnelDirectory(context.Background(), c, dial); err == nil {
+	if _, _, err = queryTunnelDirectory(context.Background(), c, dial); err == nil {
 		t.Fatal("accepted private home endpoint")
 	}
 }
@@ -448,7 +448,7 @@ func TestNetworkTunnelDirectoryFailover(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 			defer cancel()
-			result, err := queryTunnelDirectory(ctx, c, dial)
+			result, index, err := queryTunnelDirectory(ctx, c, dial)
 			if name == "all fail" {
 				if err == nil || !strings.Contains(err.Error(), "directory 1: directory HTTP 503") || !strings.Contains(err.Error(), "directory 2: directory HTTP 502") {
 					t.Fatalf("expected errors from both directories, got %v", err)
@@ -459,6 +459,9 @@ func TestNetworkTunnelDirectoryFailover(t *testing.T) {
 			wantAttempts := int32(2)
 			if name == "primary succeeds" {
 				wantAttempts = 1
+			}
+			if err == nil && index != int(wantAttempts)-1 {
+				t.Fatalf("used directory %d, want %d", index, wantAttempts-1)
 			}
 			if got := attempts.Load(); got != wantAttempts {
 				t.Fatalf("queried %d directories, want %d", got, wantAttempts)
@@ -503,11 +506,11 @@ func TestTunnelUDPBridgeStopsAndRejectsOtherSenders(t *testing.T) {
 	if _, _, err = client.ReadFromUDP(buffer); err != nil {
 		t.Fatal(err)
 	}
+	s.stop()
 	received := s.received.Load()
 	if received != 32 {
 		t.Fatalf("reply count %d", received)
 	}
-	s.stop()
 	replacement, err := net.ListenUDP("udp4", local.LocalAddr().(*net.UDPAddr))
 	if err != nil {
 		t.Fatal("listener leaked", err)
@@ -599,8 +602,25 @@ func TestTunnelNetworkChangedForcesRebind(t *testing.T) {
 		networkTunnelState.Unlock()
 	})
 
+	if _, exists := handleNetworkTunnelStatus()["home"]; exists {
+		t.Fatal("an undiscovered peer must not be reported")
+	}
+	s.lastQuery = time.Now()
+	s.lastReply.Store(s.lastQuery.Unix())
+	s.directoryIndex = 1
+	s.directoryActive = true
+	if got := handleNetworkTunnelStatus()["directoryIndex"]; got != 1 {
+		t.Fatalf("active directory = %v, want 1", got)
+	}
+
 	handleNetworkChanged()
 
+	if _, exists := handleNetworkTunnelStatus()["directoryIndex"]; exists {
+		t.Fatal("the previous directory must not remain active during rebind")
+	}
+	if _, exists := handleNetworkTunnelStatus()["lastReply"]; exists {
+		t.Fatal("the previous interface reply must not be reported during rebind")
+	}
 	if s.outer != nil || !outer.closed || s.physical != "" || s.interfaceName != "" {
 		t.Fatal("network change did not reset tunnel outer socket")
 	}
@@ -622,6 +642,9 @@ func TestTunnelUDPReceiveErrorSchedulesRebind(t *testing.T) {
 	}
 	if !strings.Contains(s.lastError, "adapter read failed") {
 		t.Fatalf("receive error was not reported: %q", s.lastError)
+	}
+	if s.errorCode != "interfaceBindFailed" {
+		t.Fatalf("receive error code = %q, want interfaceBindFailed", s.errorCode)
 	}
 	select {
 	case <-s.refresh:

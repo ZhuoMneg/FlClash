@@ -44,10 +44,12 @@
   ["演示更新 GeoIP", "更新 GeoIP"],
   ["'v0.9.5 · mihomo 1.19.33 · GPL-3.0'", "`v${esc(S.version)} · GPL-3.0`"],
   ["${wg.current ? '' : 'disabled'}", "${canDiscover ? '' : 'disabled'}"],
-  ["['发现目录', wg.current]", "['发现目录', tunnel.status?.lastQuery > 0]"],
+  ["S.tunnel.config && S.tunnel.profileId === S.activeProfileId", "S.tunnel.config && S.tunnel.profileId != null && S.tunnel.profileId === S.activeProfileId"],
+  ["['收到回包', wg.lastReply]", "['收到回包', wg.receiving]"],
   ["已发现对端 ${esc(wg.peer)}", "隧道对端 ${esc(wg.peer)}"],
-  ["wg.peer ? '已就绪' : wg.current ? '等待回包' : canDiscover ? '等待目录' : '待启用'", "tunnel.status?.physical || (canDiscover ? '等待网卡' : '待启用')"],
-  ["wg.current ? '已生效' : canDiscover ? '无活动目录' : '待启用'", "tunnel.status?.lastQuery > 0 ? '已查询' : canDiscover ? '等待目录' : '待启用'"],
+  ["wg.peer ? '已就绪' : wg.current ? '等待回包' : canDiscover ? '等待目录' : '待启用'", "wg.interfaceFailed ? '网卡绑定失败' : canDiscover ? tunnel.status?.physical || '等待网卡' : '待启用'"],
+  ["wg.current ? '已生效' : canDiscover ? '无活动目录' : '待启用'", "wg.directoryFailed ? '目录查询失败' : wg.current ? '已命中' : canDiscover ? '等待目录' : '待启用'"],
+  ["最近回包 ${replyTime(wg.lastReply)}</span>", "最近回包 ${replyTime(wg.lastReply)}${wg.directoryFailed && wg.receiving ? ' · 目录查询失败' : ''}</span>"],
   ["保存至${scope}，随后演示热应用。", "保存至${scope}。"],
   ["配置保留在本次原型会话中。也可以填入演示数据。", "选择文件或粘贴私有 JSON 配置。"],
   ["localIp、privateKey、primaryDirectory 与 fallbackDirectories", "WireGuard 私有 JSON"],
@@ -62,7 +64,6 @@
   ["${g.all.map((n) => {", "${visibleProxyNodes(g).map((n) => {"],
   ["<td>${r.payload ? esc(r.payload) : '<span class=\"dim\">*</span>'}</td>", "<td><button class=\"rule-value\" data-act=\"ruleDetails\" data-arg=\"${esc(r.id)}\" title=\"${esc(r.payload || '*')}\">${esc(r.payload || '*')}</button></td>"],
   ["<button class=\"icon-btn sm\" data-act=\"moveRule\" data-arg=\"${esc(r.id)}:-1\"", "<button class=\"btn sm rule-more\" data-act=\"ruleDetails\" data-arg=\"${esc(r.id)}\">更多</button>\n                          <button class=\"icon-btn sm\" data-act=\"moveRule\" data-arg=\"${esc(r.id)}:-1\""],
-  ["const sec = (id, title, rows) => `", "const sec = (id, title, rows) => id !== S.activeSetNav ? '' : `"],
   ["['appearance', '外观与主题'], ['network', '网络与 DNS 覆写'], ['tools', '工具与诊断'], ['backup', '备份与恢复'], ['about', '关于与版本']", "['appearance', '外观'], ['network', '网络与 DNS'], ['tools', '工具'], ['backup', '备份与日志'], ['about', '关于']"],
   ["sec('backup', '备份与恢复', [", "sec('backup', '备份与日志', ["],
   ["<button class=\"btn\" data-act=\"openLogsDrawer\">${icon('log')}实时日志</button>", ""],
@@ -70,8 +71,7 @@
   ["row('版本化备份快照', `${S.webdav.snapshots.length} 个演示快照。${BACKUP_POLICY}。`, `<button class=\"btn sm primary\" data-act=\"openSnapshotsModal\">${icon('cloud')}管理备份快照</button>`),", "row('实时日志', '查看内核运行日志', `<button class=\"btn sm\" data-act=\"openLogsDrawer\">${icon('log')}查看日志</button>`),"]
 ]
 */
-  // Only presentation actions reach the prototype's handlers. All mutations
-  // of the core and persisted configuration go through the Flutter host.
+  // Only presentation actions reach the prototype's handlers.
   const present = act;
   const local = new Set([
     'go', 'rtScope', 'ruleDetails', 'actTab', 'setJump', 'closeModal', 'closeDrawer',
@@ -98,28 +98,41 @@
   let supported = new Set();
   let hydrated = false;
 
+  const appearanceKey = 'flclash.sky.appearance';
+  const appearanceActions = new Set(['setTheme', 'setAccent', 'toggleDockBlur', 'toggleCompact']);
+
+  function restoreAppearance() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(appearanceKey));
+      if (saved) {
+        if (['light', 'dark', 'black'].includes(saved.theme)) S.theme = saved.theme;
+        if (ACCENTS.some(accent => accent.id === saved.accent)) S.accent = saved.accent;
+        if (typeof saved.dockBlur === 'boolean') S.dockBlur = saved.dockBlur;
+        if (typeof saved.compact === 'boolean') S.compact = saved.compact;
+      }
+    } catch { /* Keep the default appearance if storage is inaccessible or invalid. */ }
+    setTheme(S.theme);
+    document.documentElement.dataset.accent = S.accent;
+    document.documentElement.dataset.compact = S.compact;
+    $('#appShell').dataset.dockBlur = S.dockBlur;
+  }
+
+  function saveAppearance() {
+    const {theme, accent, dockBlur, compact} = S;
+    try {
+      localStorage.setItem(appearanceKey, JSON.stringify({theme, accent, dockBlur, compact}));
+    } catch { /* The selection still applies to the current window. */ }
+  }
+
   function post(action, arg = {}) {
     window.chrome.webview.postMessage(JSON.stringify({token: skyHostToken, action, arg}));
   }
 
   const pageStyles = document.createElement('style');
   pageStyles.textContent = `
-    :root { --sans: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif }
-    body { font-size: 15px; line-height: 1.55 }
-    .btn, .set-nav a, .seg button, .input input, .sel, .core-exit > span { font-size: 14px }
-    .set-row .t b, .node .nm, .px-group b, .takeover-text b { font-size: 15px }
-    .chip, .badge, .core-metric, .group-current, .node .tp, .group-count, .takeover-text span,
-    .set-row .t span, .pf-top .t span, .pf-foot, .rule-type, .stat .k, .stat .s, .wg-bar-text { font-size: 13px }
-    .traffic-rate, .core-uptime, .node .lat, .stat .v, .core-ip { font-family: Inter, "Segoe UI", var(--sans); font-variant-numeric: tabular-nums }
-    .core-ip, .core-uptime { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; text-align: start }
-    .node .lat, .traffic-rate small { font-size: 14px; font-weight: 600 }
-    .btn svg, .icon-btn svg, .link svg, .input svg, .seg svg, .card-h > svg, .stat .k svg { width: 16px; height: 16px; stroke-width: 2 }
-    .nav-item > svg, .takeover-ico svg { stroke-width: 2 }
-    .hero-unified .core-info { gap: 10px }
-    .set-head .set-nav { flex-wrap: wrap; overflow: visible; gap: 4px }
-    .set-nav a { padding: 6px 12px }
+    .core-ip { font: inherit; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: start }
     .rt-layout .table-card { min-width: 0; container: rule-table / inline-size }
-    .rt-layout table { table-layout: fixed; font-size: 14px }
+    .rt-layout table { table-layout: fixed }
     .rt-layout :is(td, th) { padding: 5px 7px; overflow: hidden; text-overflow: ellipsis }
     .rt-layout table td { height: 42px }
     .rt-layout th:nth-child(1) { width: 56px }
@@ -187,12 +200,6 @@
     });
   }
 
-  setInterval(() => {
-    if (S.page !== 'overview' || !hydrated || !S.running || document.hidden) return;
-    const uptime = $('#ovUptime');
-    if (uptime) uptime.textContent = fmtUptime();
-  }, 1000);
-
   currentExit = function () {
     const mode = MODES[S.mode][0];
     const group = S.mode === 'global' ? S.groups.find(g => g.name === 'GLOBAL') : S.groups[0];
@@ -210,10 +217,19 @@
     const wg = prototypeTunnelStatus();
     if (!wg.ready || !S.running || !S.tunnel.enabled) return wg;
     const status = S.tunnel.status || {};
-    const receiving = status.running && status.received > 0 && Date.now() - status.lastReply < 60000;
-    return {...wg, current: null, peer: status.running ? status.home : null, lastReply: status.lastReply,
-      state: receiving ? 'ok' : 'waiting', tone: receiving ? 'good' : 'warn',
-      label: receiving ? '已连通' : '等待回包', detail: receiving ? '已收到 WireGuard 对端回包。' : '正在等待隧道回包。'};
+    const interfaceFailed = status.errorCode === 'interfaceBindFailed';
+    const directoryFailed = status.errorCode === 'directoryLookupFailed';
+    const peer = status.running && typeof status.home === 'string' && status.home.trim() && status.home !== 'invalid AddrPort'
+      ? status.home : null;
+    const current = status.running && !interfaceFailed && !directoryFailed && Number.isInteger(status.directoryIndex)
+      ? directoryEntries()[status.directoryIndex] : null;
+    const age = Date.now() - status.lastReply;
+    const receiving = Boolean(peer && status.physical && !interfaceFailed && status.received > 0 && age >= 0 && age < 60000);
+    let label = '等待回包', tone = 'warn', state = 'waiting';
+    if (interfaceFailed) { label = '网卡绑定失败'; tone = 'bad'; state = 'error'; }
+    else if (receiving) { label = '已连通'; tone = 'good'; state = 'ok'; }
+    else if (directoryFailed) { label = '目录查询失败'; }
+    return {...wg, current, peer, lastReply: status.lastReply, receiving, directoryFailed, interfaceFailed, state, label, tone};
   };
 
   function route(name, arg) {
@@ -267,23 +283,26 @@
   }
 
   const renderPage = render;
+  let showedRecentReply = false;
   render = function () {
     renderPage();
+    showedRecentReply = (S.page === 'overview' || S.page === 'tunnel') && tunnelStatus().receiving;
     updateControls();
   };
+
+  setInterval(() => {
+    if (!hydrated || !S.running || document.hidden) return;
+    if (showedRecentReply && !tunnelStatus().receiving) render();
+    if (S.page === 'overview') $('#ovUptime').textContent = fmtUptime();
+  }, 1000);
 
   act = function (name, arg) {
     if (!available(name, arg)) return;
     if (name === 'ruleDetails') return showRuleDetails(arg);
-    if (name === 'setJump') {
-      S.activeSetNav = arg;
-      render();
-      $('#page').scrollTop = 0;
-      return;
-    }
     const action = route(name, arg);
     if (action === 'local' || modalOpeners.has(name)) {
       present(name, arg);
+      if (appearanceActions.has(name)) saveAppearance();
       if (name === 'go') post('refresh', {page: S.page});
       updateControls();
       return;
@@ -413,6 +432,6 @@
   const title = $('#pageTitle');
   title.classList.add('sr-only');
   $('.topbar').replaceWith(title);
-  setTheme('light');
+  restoreAppearance();
   post('ready');
 })();
