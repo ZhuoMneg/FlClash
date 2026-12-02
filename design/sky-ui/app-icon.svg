@@ -1,41 +1,73 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
-  <title id="title">FlClash</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
   <defs>
-    <linearGradient id="sky" x1=".12" y1="0" x2=".84" y2="1">
-      <stop stop-color="#4CC9FF"/>
-      <stop offset=".52" stop-color="#0070F3"/>
-      <stop offset="1" stop-color="#0044CC"/>
+    <radialGradient id="a-glow" cx="50%" cy="54%" r="48%">
+      <stop offset="0%" stop-color="#1E88FF" stop-opacity="0.24" />
+      <stop offset="65%" stop-color="#38BDF8" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="a-top-wing" x1="8" y1="30" x2="55" y2="11" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D6BFF" />
+      <stop offset="52%" stop-color="#1EA4FF" />
+      <stop offset="100%" stop-color="#7EE8FF" />
     </linearGradient>
-    <linearGradient id="rim" x2=".35" y2="1">
-      <stop stop-color="#E3FAFF"/>
-      <stop offset=".46" stop-color="#76D8FF" stop-opacity=".62"/>
-      <stop offset="1" stop-color="#003CAA"/>
+    <linearGradient id="a-core-fold" x1="25" y1="34" x2="47" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06319C" />
+      <stop offset="55%" stop-color="#0B52DB" />
+      <stop offset="100%" stop-color="#1276F5" />
     </linearGradient>
-    <linearGradient id="ice" x2=".74" y2="1">
-      <stop stop-color="#FFFFFF"/>
-      <stop offset=".62" stop-color="#ECFAFF"/>
-      <stop offset="1" stop-color="#9BE4FF"/>
+    <linearGradient id="a-lower-wing" x1="27" y1="31" x2="45" y2="55" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60DCFF" />
+      <stop offset="55%" stop-color="#178BFF" />
+      <stop offset="100%" stop-color="#0A4ED6" />
     </linearGradient>
-    <linearGradient id="arc" x1=".88" y1=".15" x2=".14" y2=".94">
-      <stop stop-color="#85E2FF" stop-opacity=".12"/>
-      <stop offset=".59" stop-color="#B9F4FF" stop-opacity=".83"/>
-      <stop offset="1" stop-color="#8BDFFF" stop-opacity=".24"/>
+    <linearGradient id="a-tail-fin" x1="21" y1="42" x2="35" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0836A8" />
+      <stop offset="100%" stop-color="#156CF0" />
     </linearGradient>
-    <path id="tile" d="M256 5C372 5 425 5 466 46S507 140 507 256 507 425 466 466 372 507 256 507 87 507 46 466 5 372 5 256 5 87 46 46 140 5 256 5Z"/>
-    <clipPath id="edge"><use href="#tile"/></clipPath>
+    <linearGradient id="a-glass-sheen" x1="18" y1="16" x2="52" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85" />
+      <stop offset="50%" stop-color="#BCEFFF" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.92" />
+    </linearGradient>
+    <linearGradient id="a-rib-shine" x1="24" y1="34" x2="54" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#70DCFF" stop-opacity="0.35" />
+      <stop offset="50%" stop-color="#D6F7FF" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1" />
+    </linearGradient>
   </defs>
-  <use href="#tile" fill="url(#sky)"/>
-  <g clip-path="url(#edge)">
-    <path d="M-12 175C103 165 190 93 242 -6H-12Z" fill="#D9F8FF" opacity=".13"/>
-    <path d="M452 174C493 199 452 268 382 320 308 377 185 437 103 429 196 430 310 359 378 307 446 255 476 202 452 174Z" fill="url(#arc)"/>
-  </g>
-  <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="4"/>
-  <path d="M164 159 413 101 357 177 242 204 220 245 341 218 292 282 209 304 110 420 149 276 133 280Z" fill="#0045BC" opacity=".48" transform="translate(0 6)"/>
-  <path d="M164 159 413 101 357 177 242 204 220 245 341 218 292 282 209 304 110 420 149 276 133 280Z" fill="url(#ice)"/>
-  <path d="M164 159 413 101 176 178 133 280Z" fill="#FFFFFF"/>
-  <path d="M176 178 413 101 357 177 242 204Z" fill="#DDF6FF"/>
-  <path d="M176 178 242 204 220 245 149 276Z" fill="#A3DEFF"/>
-  <path d="M149 276 341 218 292 282 209 304Z" fill="#F5FCFF"/>
-  <path d="M149 276 209 304 110 420Z" fill="#BCEAFF"/>
-  <path d="M110 420 169 290 209 304Z" fill="#E5F8FF"/>
+
+  <!-- Subtle atmospheric glow behind prism -->
+  <ellipse cx="33" cy="34" rx="25" ry="23" fill="url(#a-glow)" />
+
+  <!-- Tail depth keel -->
+  <path d="M24 38 L33 44 L26 52.5 C24.9 53.8 22.8 53 22.8 51.3 Z" fill="url(#a-tail-fin)" />
+
+  <!-- Upper main aero wing -->
+  <path d="M8.5 29.2 C7 28.6 7.1 26.4 8.7 25.9 L51.8 11.4 C54.1 10.6 56.1 12.8 55.1 15 L32 34.8 L22.5 34.4 Z"
+        fill="url(#a-top-wing)" />
+
+  <!-- Translucent bright highlight facet on upper wing -->
+  <path d="M13.5 26.7 L51.2 13.2 L32.2 29.5 L20.8 29.6 Z"
+        fill="#FFFFFF" fill-opacity="0.16" />
+
+  <!-- Inner deep sapphire prism valley -->
+  <path d="M22.5 34.4 L55.1 15 L31.2 42.6 L24 38 Z"
+        fill="url(#a-core-fold)" />
+
+  <!-- Lower refractive crystal wing -->
+  <path d="M31.2 42.6 L55.1 15 C55.6 15.8 55.5 17 54.9 18.2 L40.8 53.6 C39.9 55.8 36.9 56 35.7 53.9 L29.4 43.2 Z"
+        fill="url(#a-lower-wing)" fill-opacity="0.93" />
+
+  <!-- Frosted cyan edge bevel on lower wing -->
+  <path d="M32.4 42.3 L53.3 18.2 L39.2 52.1 C38.7 53.2 37.3 53.3 36.7 52.2 Z"
+        fill="#8BE8FF" fill-opacity="0.14" stroke="url(#a-glass-sheen)" stroke-width="0.75" stroke-linejoin="round" />
+
+  <!-- Crisp central ridge & leading edges -->
+  <path d="M8.9 26.8 L52.3 12.1 L31.6 34.7" stroke="url(#a-rib-shine)" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M23.2 34.4 L54.4 15.4" stroke="#9EEFFF" stroke-opacity="0.72" stroke-width="0.9" stroke-linecap="round" />
+
+  <!-- Luminous nose spark -->
+  <circle cx="53.6" cy="13.8" r="2.2" fill="#FFFFFF" fill-opacity="0.95" />
+  <path d="M53.6 9.5 L54.3 13.1 L57.9 13.8 L54.3 14.5 L53.6 18.1 L52.9 14.5 L49.3 13.8 L52.9 13.1 Z"
+        fill="#FFFFFF" fill-opacity="0.9" />
 </svg>

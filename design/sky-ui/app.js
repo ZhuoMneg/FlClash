@@ -870,11 +870,12 @@
       const nicOptions = ['以太网 2', '以太网 (Intel I225-V)', 'WLAN'];
       const canDiscover = S.running && wg.ready && tunnel.enabled;
       const stages = [['绑定配置', wg.ready], ['发现目录', wg.current], ['发现对端', wg.peer], ['收到回包', wg.lastReply]];
+      const nextStage = stages.findIndex(([, done]) => !done);
       const facts = [
         ['本机 WG 地址', tunnel.config?.localIp || '未配置'],
         ['已发现对端', wg.peer || '未发现'],
         ['最近回包', replyTime(wg.lastReply)],
-        ['网卡重绑状态', wg.peer ? '已就绪' : wg.current ? '等待回包' : canDiscover ? '等待目录' : '待启用'],
+        ['网卡状态', wg.peer ? '已就绪' : wg.current ? '等待回包' : canDiscover ? '等待目录' : '待启用'],
       ];
       return {
         html: `<div class="tunnel-layout">
@@ -887,37 +888,37 @@
                   <label for="wgProfile">绑定配置</label>
                   <select class="sel" id="wgProfile" data-act="setWgProfile" ${tunnel.config ? '' : 'disabled'}>
                     <option value="" ${tunnel.profileId === null ? 'selected' : ''}>未绑定</option>
-                    ${S.profiles.map((p) => `<option value="${p.id}" ${tunnel.profileId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+                    ${S.profiles.map((p) => `<option value="${esc(p.id)}" ${tunnel.profileId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
                   </select>
-                  ${wg.ready ? '' : `<span class="dim">活动配置 ${esc(activeProfile().name)}</span>`}
+                  ${wg.ready || !activeProfile() ? '' : `<span class="dim">活动配置 ${esc(activeProfile().name)}</span>`}
                 </div>
               </div>
             </div>
-            <div class="tunnel-controls">
-              <div class="tunnel-toggle"><b>WireGuard 隧道</b>${switchButton('WireGuard 隧道', wg.ready && tunnel.enabled, 'toggleTunnel', 'detail', 'aria-describedby="wgSwitchHint"')}</div>
-              <div class="tunnel-toggle"><b>隧道路由扩展</b>${switchButton('隧道路由扩展', wg.ready && tunnel.routes, 'toggleWgRoutes', '', `aria-describedby="wgRoutesHint" ${!wg.ready ? 'disabled' : ''}`)}</div>
-              <div class="toolbar">
-                <button class="btn sm" data-act="refreshWgPeers" ${wg.current ? '' : 'disabled'}>${icon('refresh')}刷新对端</button>
-                <button class="btn sm primary" data-act="openWgJsonImport">${icon('plus')}导入 JSON 配置</button>
-              </div>
+            <ol class="tunnel-stages" aria-label="链路阶段">${stages.map(([label, done], i) => {
+              const current = !done && i === nextStage;
+              return `<li class="${done ? 'done' : current ? 'current' : ''}" ${current ? 'aria-current="step"' : ''}>
+                <span class="step-mark" aria-hidden="true">${done ? icon('check') : i + 1}</span>
+                <span>${label}<span class="sr-only">，${done ? '已完成' : current ? '当前步骤' : '未完成'}</span></span>
+              </li>`;
+            }).join('')}</ol>
+            <div class="toolbar tunnel-actions">
+              <button class="btn" data-act="refreshWgPeers" ${wg.current ? '' : 'disabled'}>${icon('refresh')}刷新对端</button>
+              <button class="btn primary" data-act="openWgJsonImport">${icon('plus')}导入 JSON 配置</button>
             </div>
             ${wg.state === 'blocked' ? `<div class="tunnel-warning">
-              ${icon('alert')}<span role="status">隧道关闭，代理流量已阻断。</span><button class="btn sm danger" data-act="toggleWgRoutes">关闭扩展并恢复原入口</button>
+              ${icon('alert')}<span role="status">隧道关闭，代理流量已阻断。</span>
+              <button class="btn sm danger" data-act="toggleWgRoutes">${icon('x')}关闭扩展并恢复原入口</button>
             </div>` : ''}
-            <p class="tunnel-hints dim"><span id="wgSwitchHint">WireGuard 连接家庭路由器</span><span id="wgRoutesHint">路由扩展将绑定配置的代理流量送入隧道，隧道关闭时阻断</span></p>
           </section>
           <section class="card tunnel-panel" aria-labelledby="wgLinkTitle">
-            <div class="tunnel-panel-head">
-              <h2 class="card-h" id="wgLinkTitle">${icon('pulse')}链路与状态</h2>
-              <label class="tunnel-nic">物理网卡
+            <h2 class="card-h" id="wgLinkTitle">${icon('pulse')}链路状态</h2>
+            <dl class="tunnel-facts">${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+            <label class="tunnel-nic">物理网卡
               <select class="sel" data-act="setWgNic" aria-describedby="wgNicHint">
                 ${nicOptions.map((n) => `<option value="${n}" ${tunnel.nic === n ? 'selected' : ''}>${n}</option>`).join('')}
               </select>
-              </label>
-            </div>
-            <dl class="tunnel-facts">${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
-            <ol class="tunnel-stages" aria-label="链路阶段">${stages.map(([label, done]) => `<li class="${done ? 'done' : ''}">${done ? icon('check') : '<span class="dot"></span>'}${label}<span class="sr-only">${done ? '已完成' : '未完成'}</span></li>`).join('')}</ol>
-            <p class="dim tunnel-note">${wg.state === 'blocked' ? '' : `${wg.detail} `}<span id="wgNicHint">切换网卡会自动重绑并重新发现对端。</span></p>
+            </label>
+            <p class="dim tunnel-note"><span id="wgNicHint">切换网卡会自动重绑并重新发现对端。</span></p>
           </section>
           <section class="card tunnel-panel tunnel-directories" aria-labelledby="wgDirectoryTitle">
             <div class="tunnel-panel-head">
@@ -930,16 +931,29 @@
             </div>
             <div class="endpoint-list">
               ${entries.map((entry, index) => `<div class="endpoint-row">
-                <b>${index ? `备用目录 ${index}` : '主目录'}</b><span class="endpoint-address">${esc(entry.address)}</span>
+                <b>${index ? `备用目录 ${index}` : '主目录'}</b><span class="endpoint-address">${esc(directoryAddress(entry))}</span>
                 ${canDiscover && !index && tunnel.primaryTimedOut ? '<span class="chip warn">超时</span>'
                   : wg.current === entry ? '<span class="chip accent">当前命中</span>'
                   : `<span class="chip">${index ? '备用待命' : '待命'}</span>`}
               </div>`).join('') || '<p class="empty-state">导入私有 JSON 后显示目录端点。</p>'}
             </div>
             <div class="tunnel-policy">
-              <strong>容灾策略</strong>
-              <span>${entries.length > 1 ? '主目录超时自动切换备用' : '未配置备用目录'} · 网卡切换时重绑活动目录</span>
+              <div>
+                <strong>容灾策略</strong>
+                <p class="dim">${entries.length > 1 ? '主目录超时自动切换备用' : '未配置备用目录'} · 网卡切换时重绑活动目录</p>
+              </div>
               <span class="chip ${wg.current ? 'accent' : canDiscover ? 'warn' : ''}">${wg.current ? '已生效' : canDiscover ? '无活动目录' : '待启用'}</span>
+            </div>
+          </section>
+          <section class="card tunnel-settings" aria-labelledby="wgSettings">
+            <h2 class="card-h" id="wgSettings">${icon('sliders')}隧道开关</h2>
+            <div class="set-row">
+              <div class="t"><b>WireGuard 隧道</b><span id="wgSwitchHint">连接家庭路由器，建立加密链路。</span></div>
+              ${switchButton('WireGuard 隧道', wg.ready && tunnel.enabled, 'toggleTunnel', 'detail', 'aria-describedby="wgSwitchHint"')}
+            </div>
+            <div class="set-row">
+              <div class="t"><b>隧道路由扩展</b><span id="wgRoutesHint">将绑定配置的代理流量送入隧道，隧道关闭时阻断。</span></div>
+              ${switchButton('隧道路由扩展', wg.ready && tunnel.routes, 'toggleWgRoutes', '', `aria-describedby="wgRoutesHint" ${!wg.ready ? 'disabled' : ''}`)}
             </div>
           </section>
         </div>`,

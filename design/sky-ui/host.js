@@ -124,7 +124,7 @@
     .rt-layout table td { height: 42px }
     .rt-layout th:nth-child(1) { width: 56px }
     .rt-layout th:nth-child(2) { width: 48px }
-    .rt-layout th:nth-child(3) { width: 124px }
+    .rt-layout th:nth-child(3) { width: 142px }
     .rt-layout th:nth-child(5) { width: 100px }
     .rt-layout th:nth-child(6) { width: 88px }
     .rt-layout th:nth-child(7) { width: 108px }
@@ -133,7 +133,10 @@
     .rule-value { display: block; width: 100%; padding-block: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start }
     .rule-detail { user-select: text; overflow-wrap: anywhere }
     @container rule-table (max-width: 790px) {
-      .rt-layout :is(td, th):nth-child(6), .rt-layout td .toolbar > .icon-btn { display: none }
+      .rt-layout :is(td, th):nth-child(6) { display: none }
+    }
+    @container rule-table (max-width: 640px) {
+      .rt-layout td .toolbar > .icon-btn { display: none }
       .rt-layout th:nth-child(7) { width: 62px }
       .rule-more { display: inline-flex }
     }
