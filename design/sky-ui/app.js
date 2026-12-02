@@ -21,12 +21,6 @@
     ],
   };
 
-  const CC_COLORS = {
-    HK: '#ef4444', JP: '#ec4899', SG: '#f59e0b', US: '#3b82f6',
-    TW: '#10b981', KR: '#8b5cf6', GB: '#0ea5e9', DE: '#eab308',
-    CN: '#16a34a', '⇄': '#5b67f1', '--': '#64748b',
-  };
-
   const ACCENTS = [
     { id: 'blue', label: '亮纯蓝（默认）', color: '#006bea' },
     { id: 'indigo', label: '靛蓝', color: '#485dff' },
@@ -35,11 +29,6 @@
     { id: 'rose', label: '珊瑚红', color: '#e11d48' },
     { id: 'teal', label: '青碧色', color: '#007e75' },
   ];
-
-  const APP_COLORS = {
-    'git.exe': '#ea580c', 'Cursor.exe': '#2563eb', 'mpv.exe': '#7c3aed',
-    'msedge.exe': '#0284c7', 'Antigravity.exe': '#10b981', 'Telegram.exe': '#0ea5e9',
-  };
 
   const S = {
     page: 'overview',
@@ -285,24 +274,6 @@
   };
   const latCls = (d) => (!d ? 'none' : d <= 120 ? 'good' : d <= 250 ? 'warn' : 'bad');
   const latTxt = (d) => (d ? `${d} ms` : '超时');
-  const nodeCC = (name, isGroup) => {
-    if (isGroup || S.groups.some((g) => g.name === name)) return '⇄';
-    if (!name) return '--';
-    if (name === 'DIRECT') return 'CN';
-    if (/香港|HK/i.test(name)) return 'HK';
-    if (/新加坡|SG/i.test(name)) return 'SG';
-    if (/东京|日本|JP/i.test(name)) return 'JP';
-    if (/台北|台湾|TW/i.test(name)) return 'TW';
-    if (/首尔|韩国|KR/i.test(name)) return 'KR';
-    if (/圣何塞|洛杉矶|美国|US|DMIT/i.test(name)) return 'US';
-    if (/伦敦|英国|GB/i.test(name)) return 'GB';
-    if (/法兰克福|德国|DE/i.test(name)) return 'DE';
-    return '--';
-  };
-  const ccBadge = (code, size = 30) => {
-    const c = CC_COLORS[code] || CC_COLORS['--'];
-    return `<span class="cc" style="--c:${c};width:${size}px;height:${size}px">${esc(code)}</span>`;
-  };
   const findNode = (name) => {
     for (const g of S.groups) {
       const n = g.all.find((x) => x.name === name);
@@ -471,6 +442,7 @@
 
   /* ---------- Navigation & Shell ---------- */
   let drawerReturn = null;
+  let yamlViewer = null;
   let modalReturn = null;
   let modalRevision = 0;
   let lastRenderedPage;
@@ -847,12 +819,6 @@
   }, true);
 
   /* ---------- Pages ---------- */
-  function connectionAppIcon(c) {
-    return c.app
-      ? `<span class="app-ico" aria-hidden="true" style="--app-color:${APP_COLORS[c.app] || '#485dff'}">${c.app[0].toUpperCase()}</span>`
-      : '<span class="app-ico sys" aria-hidden="true">S</span>';
-  }
-
   const PAGES = {
     overview() {
       const exit = currentExit();
@@ -930,7 +896,7 @@
             </div>
             <div class="takeover-stack">
               ${takeover('sysProxy', '系统代理', `127.0.0.1:${S.mixedPort}`, 'globe')}
-              ${takeover('tun', '虚拟网卡（TUN）', '接管系统网络流量', 'lan')}
+              ${takeover('tun', '虚拟网卡', '接管系统网络流量', 'lan')}
             </div>
           </section>
 
@@ -967,7 +933,6 @@
       return {
         html: `
         <section class="card px-current" aria-label="当前出口">
-          ${ccBadge(exit.ip ? nodeCC(exit.name, false) : '--', 36)}
           <div class="px-current-copy"><span class="dim">当前出口 · ${exit.mode}模式</span><b>${esc(exit.name)}</b><span class="dim">${esc(exit.detail)}</span></div>
           ${exitIpControl(exit)}
         </section>
@@ -993,12 +958,14 @@
               const testing = S.testing.has(measured);
               const fav = S.favorites.has(n.name);
               return `<div class="node ${selected ? 'selected' : ''}" data-key="${esc(n.name)}">
-                <span class="node-region">${ccBadge(nodeCC(n.name, n.isGroup), 32)}${selected ? icon('check') : ''}</span>
                 ${g.type === 'Selector'
                   ? `<button type="button" class="nm" data-act="pickNode" data-arg="${esc(n.name)}" aria-pressed="${selected}">${esc(n.name)}</button>`
                   : `<span class="nm">${esc(n.name)}${selected ? '（已选中）' : ''}</span>`}
                 <div class="tp"><span>${esc(n.proto)}</span>${n.mult ? `<span class="chip">${n.mult}</span>` : ''}</div>
-                <button class="star-btn ${fav ? 'on' : ''}" data-act="toggleFav" data-arg="${esc(n.name)}" aria-label="收藏 ${esc(n.name)}" aria-pressed="${fav}" title="收藏节点">${icon('star')}</button>
+                <div class="node-end">
+                  ${selected ? `<span class="node-check" aria-hidden="true">${icon('check')}</span>` : ''}
+                  <button class="star-btn ${fav ? 'on' : ''}" data-act="toggleFav" data-arg="${esc(n.name)}" aria-label="收藏 ${esc(n.name)}" aria-pressed="${fav}" title="收藏节点">${icon('star')}</button>
+                </div>
                 <span class="lat ${testing ? 'testing' : latCls(measured.delay)}">${testing ? '测速中' : latTxt(measured.delay)}</span>
               </div>`;
             }).join('')}
@@ -1164,17 +1131,17 @@
            </tr></thead>
            <tbody>${rows.map((c) => {
              const appName = esc(c.app || '系统 / 内核');
-             const appIcon = connectionAppIcon(c);
+             const app = `<span class="app-name${c.app ? '' : ' dim'}" title="${appName}">${appName}</span>`;
              const ruleName = esc(c.rule || '无规则');
              const rule = `<span class="rule-type${c.rule ? '' : ' empty'}" title="${ruleName}">${ruleName}</span>`;
              const node = c.node && c.node !== c.chain ? ` → ${esc(c.node)}` : '';
              const chain = esc(c.chain || '—');
              return `
              <tr data-connection="${c.id}">
-               <td class="col-app"><div class="app-line">${appIcon}<span class="app-name" title="${appName}">${appName}</span></div></td>
+               <td class="col-app">${app}</td>
                <td class="col-host">
                  <button type="button" class="row-link" data-act="openConn" data-arg="${tab}:${c.id}" title="${esc(c.host)}" aria-label="查看连接 ${esc(c.host)}">${esc(c.host)}</button>
-                 <div class="sub-line app-line">${appIcon}<span class="app-name" title="${appName}">${appName}</span></div>
+                 <div class="sub-line">${app}</div>
                </td>
                <td class="col-rule">${rule}</td>
                <td class="col-chain">
@@ -1349,7 +1316,7 @@
 
             ${sec('network', '网络与 DNS 覆写', [
               row('系统代理', `<span id="networkProxyAddress">与首页联动控制 127.0.0.1:${S.mixedPort}</span>`, switchButton('系统代理', S.sysProxy, 'toggle', 'sysProxy')),
-              row('虚拟网卡 (TUN)', 'FlClashWintun 全栈三层接管', switchButton('虚拟网卡（TUN）', S.tun, 'toggle', 'tun')),
+              row('虚拟网卡', 'FlClashWintun 全栈三层接管', switchButton('虚拟网卡', S.tun, 'toggle', 'tun')),
               row('混合端口', '<span id="portHint">HTTP 与 SOCKS5 共用监听端口，范围 1–65535</span>', `<input id="mixedPortInput" class="sel" style="width:96px" type="number" min="1" max="65535" step="1" required value="${S.mixedPort}" data-act="setPort" aria-describedby="portHint" aria-label="混合端口" />`),
               row('IPv6', S.ipv6ForcedByTunnel ? '当前 WireGuard 隧道配置启用了 IPv6' : '启用 IPv6 解析与出站支持', switchButton('IPv6', S.ipv6, 'toggle', 'ipv6')),
               row('DNS 模式', '选择 DNS 覆写，或继承配置的设置', `
@@ -1398,11 +1365,13 @@
     (element || $('#pageTitle')).focus({ preventScroll: true });
   }
 
-  function openDrawer(html) {
+  function openDrawer(html, yaml = false) {
     closeCustomSelect();
     const drawer = $('#drawer');
     if (!drawer.classList.contains('open')) drawerReturn = document.activeElement;
     $('#drawerInner').innerHTML = html;
+    drawer.classList.toggle('yaml-drawer', yaml);
+    if (!yaml) yamlViewer = null;
     drawer.classList.add('open');
     $('#scrim').classList.add('open');
     syncOverlays();
@@ -1415,10 +1384,121 @@
     if (!drawer.classList.contains('open')) return;
     closeCustomSelect();
     drawer.classList.remove('open');
+    if (drawer.classList.contains('yaml-drawer')) {
+      drawer.classList.remove('yaml-drawer');
+      $('#drawerInner').replaceChildren();
+      yamlViewer = null;
+    }
     $('#scrim').classList.remove('open');
     syncOverlays();
     restoreFocus(drawerReturn);
     drawerReturn = null;
+  }
+
+  const yamlQuoted = /"(?:\\.|[^"\\])*"|'(?:''|[^'])*'/.source;
+  const yamlSyntax = new RegExp([
+    /(?<comment>(?<!\S)#.*)/.source,
+    /(?<dash>(?<=^\s*)-(?=\s|$))/.source,
+    String.raw`(?<key>(?<=^\s*(?:-\s+)?|[{,]\s*)(?:${yamlQuoted}|[^\s"'#{}\[\],:][^#{}\[\],:]*?)(?=:(?:\s|[\[\]{},]|$)))`,
+    /(?<literal>(?<![^\s[\]{},:])(?:true|false|null|~)(?=\s*(?:[\[\]{},#]|$)))/.source,
+    /(?<number>(?<![^\s[\]{},:])[+-]?(?:0x[\da-f]+|0o[0-7]+|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(?=\s*(?:[\[\]{},#]|$)))/.source,
+    String.raw`(?<string>${yamlQuoted}|(?<=[:\-]\s+|[\[{,]\s*)[^\s"'#{}\[\],][^#{}\[\],]*)`,
+  ].join('|'), 'gi');
+
+  function yamlLineHtml(line, matches = []) {
+    let offset = 0;
+    let tokenIndex = 0;
+    const renderUntil = (end) => {
+      let html = '';
+      while (offset < end) {
+        const token = line.tokens[tokenIndex];
+        const inToken = token && offset >= token.start;
+        const stop = Math.min(end, inToken ? token.end : token?.start ?? end);
+        const text = esc(line.text.slice(offset, stop));
+        html += inToken ? `<span class="yaml-${token.kind}">${text}</span>` : text;
+        offset = stop;
+        if (offset === token?.end) tokenIndex += 1;
+      }
+      return html;
+    };
+    let html = '';
+    for (const match of matches) {
+      html += `${renderUntil(match.index)}<mark>${renderUntil(match.index + match[0].length)}</mark>`;
+    }
+    return html + renderUntil(line.text.length);
+  }
+
+  function openYamlDrawer(title, yaml, subtitle) {
+    const lines = yaml ? yaml.split(/\r\n?|\n/).map((text) => ({
+      text,
+      tokens: [...text.matchAll(yamlSyntax)].map((match) => ({
+        start: match.index,
+        end: match.index + match[0].length,
+        kind: Object.keys(match.groups).find((kind) => match.groups[kind] !== undefined),
+      })),
+    })) : [];
+    yamlViewer = { yaml, lines, matches: [], index: -1 };
+    openDrawer(`
+      <div class="drawer-h yaml-head">
+        <div class="yaml-heading">
+          <h3 id="drawerTitle" title="${esc(title)}">${esc(title)}</h3>
+          <span class="chip accent">YAML</span>
+          <span class="chip">${lines.length} 行</span>
+        </div>
+        <button type="button" class="btn sm" data-act="copyYaml" ${yaml ? '' : 'disabled'}>${icon('copy')}复制</button>
+        <button type="button" class="icon-btn" data-act="closeDrawer" aria-label="关闭 YAML 抽屉">${icon('x')}</button>
+      </div>
+      <p class="dim yaml-subtitle">${esc(subtitle)}</p>
+      <div class="yaml-toolbar" role="search" aria-label="搜索 YAML">
+        <label class="input">${icon('search')}<input id="yamlSearch" type="search" placeholder="搜索 YAML" aria-label="搜索 YAML" autocomplete="off" spellcheck="false" /></label>
+        <span class="dim yaml-matches" id="yamlMatches" role="status">0 / 0</span>
+        <button type="button" class="icon-btn sm" data-act="yamlPrev" aria-label="上一处" title="上一处（Shift+Enter）" disabled>${icon('arrow-up')}</button>
+        <button type="button" class="icon-btn sm" data-act="yamlNext" aria-label="下一处" title="下一处（Enter）" disabled>${icon('arrow-down')}</button>
+      </div>
+      <div class="yaml-code" id="yamlCode" role="region" aria-label="YAML 内容" tabindex="0">${lines.map((line, i) =>
+        `<code class="yaml-line" data-line="${i + 1}">${yamlLineHtml(line)}</code>`
+      ).join('') || '<p class="dim">配置内容为空</p>'}</div>`, true);
+    const rows = $('#yamlCode').children;
+    lines.forEach((line, i) => { line.element = rows[i]; });
+    $('#yamlSearch').focus({ preventScroll: true });
+  }
+
+  function searchYaml(value) {
+    if (!yamlViewer) return;
+    const query = value ? new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : null;
+    for (const line of yamlViewer.lines) {
+      const matches = query ? [...line.text.matchAll(query)] : [];
+      if (matches.length || line.matched) line.element.innerHTML = yamlLineHtml(line, matches);
+      line.matched = matches.length > 0;
+    }
+    yamlViewer.matches = [...$('#yamlCode').querySelectorAll('mark')];
+    yamlViewer.index = -1;
+    const hasMatches = yamlViewer.matches.length > 0;
+    $('[data-act="yamlPrev"]').disabled = !hasMatches;
+    $('[data-act="yamlNext"]').disabled = !hasMatches;
+    if (hasMatches) moveYamlMatch(1);
+    else $('#yamlMatches').textContent = '0 / 0';
+  }
+
+  function moveYamlMatch(step) {
+    if (!yamlViewer?.matches.length) return;
+    const { matches, index } = yamlViewer;
+    matches[index]?.classList.remove('current');
+    yamlViewer.index = (index + step + matches.length) % matches.length;
+    const match = matches[yamlViewer.index];
+    match.classList.add('current');
+    match.scrollIntoView({ block: 'center', inline: 'nearest' });
+    $('#yamlMatches').textContent = `${yamlViewer.index + 1} / ${matches.length}`;
+  }
+
+  async function copyYaml() {
+    if (!yamlViewer?.yaml) return;
+    try {
+      await navigator.clipboard.writeText(yamlViewer.yaml);
+      toast('已复制 YAML');
+    } catch {
+      toast('复制失败，可选中文本后手动复制', 'warn', 'alert');
+    }
   }
 
   function openModal({ title, sub = '', body, foot = '' }) {
@@ -1459,7 +1539,6 @@
     if (!c) return;
     openDrawer(`
       <div class="drawer-h">
-        ${connectionAppIcon(c)}
         <h3 id="drawerTitle">${esc(c.host)}</h3>
         <button class="icon-btn" data-act="closeDrawer" aria-label="关闭抽屉">${icon('x')}</button>
       </div>
@@ -1865,10 +1944,8 @@
           profile.groups.map((g) => `  - name: ${JSON.stringify(g.name)}\n    type: ${g.type === 'URLTest' ? 'url-test' : 'select'}`).join('\n') +
           '\nrules:\n' + S.rules.filter((r) => r.profileId === profile.id).map((r) =>
             `  - ${[r.type, r.payload, r.target].filter(Boolean).join(',')}`).join('\n');
-        openDrawer(`
-          <div class="drawer-h"><h3 id="drawerTitle">${esc(profile.name)} · YAML</h3><button class="icon-btn" data-act="closeDrawer" aria-label="关闭 YAML 抽屉">${icon('x')}</button></div>
-          <p class="dim">${profile.yaml ? '本地文件内容' : '原型根据演示配置生成的预览'}</p>
-          <pre class="code-block" tabindex="0">${esc(profile.yaml || fallback)}</pre>`);
+        openYamlDrawer(profile.name, profile.yaml || fallback,
+          profile.yaml ? '本地文件内容' : '原型根据演示配置生成的预览');
         break;
       }
       case 'openImportProfile':
@@ -2069,6 +2146,9 @@
       }
       case 'doRestoreSnap': closeModal(); toast('演示反馈：已模拟恢复快照并保留本机隧道配置'); break;
       case 'checkUpdate': toast('演示版本 v0.9.5'); break;
+      case 'copyYaml': copyYaml(); break;
+      case 'yamlPrev': moveYamlMatch(-1); break;
+      case 'yamlNext': moveYamlMatch(1); break;
       case 'closeDrawer': closeDrawer(); break;
       case 'closeModal': closeModal(); break;
     }
@@ -2167,6 +2247,10 @@
   });
 
   document.addEventListener('input', (e) => {
+    if (e.target.id === 'yamlSearch') {
+      if (!e.isComposing) searchYaml(e.target.value);
+      return;
+    }
     const map = { ruleSearch: 'rtSearch',
       actSearch: 'actSearch', testHostInput: 'ruleTestHost' };
     const key = map[e.target.id];
@@ -2177,6 +2261,11 @@
 
   document.addEventListener('keydown', (e) => {
     if (handleSelectKey(e)) return;
+    if (e.target.id === 'yamlSearch' && e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      act(e.shiftKey ? 'yamlPrev' : 'yamlNext');
+      return;
+    }
     const modal = $('#modalWrap').inert ? null : $('#modalDialog');
     const drawer = $('#drawer').inert ? null : $('#drawer');
     const overlay = modal || drawer;
@@ -2216,9 +2305,9 @@
     }
   });
 
-  $('#scrim').onclick = closeDrawer;
-  $('#modalCloseBtn').onclick = closeModal;
-  $('#modalWrap').onclick = (e) => { if (e.target.id === 'modalWrap') closeModal(); };
+  $('#scrim').addEventListener('click', closeDrawer);
+  $('#modalCloseBtn').addEventListener('click', closeModal);
+  $('#modalWrap').addEventListener('click', (e) => { if (e.target.id === 'modalWrap') closeModal(); });
 
   function updateTraffic() {
     for (const [key, amount, total] of [

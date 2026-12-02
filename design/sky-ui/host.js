@@ -9,7 +9,6 @@
   ["x.id === +id", "String(x.id) === id"],
   ["const nicOptions = ['以太网 2', '以太网 (Intel I225-V)', 'WLAN'];", "const nicOptions = ['', ...tunnel.interfaces.filter(Boolean)];"],
   ["<option value=\"${n}\" ${tunnel.nic === n ? 'selected' : ''}>${n}</option>", "<option value=\"${esc(n)}\" ${tunnel.nic === n ? 'selected' : ''}>${esc(n || '自动')}</option>"],
-  ["${c.app[0].toUpperCase()}", "${esc(c.app.charAt(0).toUpperCase())}"],
   ["${c.id}", "${esc(c.id)}"],
   ["${p.id}", "${esc(p.id)}"],
   ["${r.id}", "${esc(r.id)}"],
@@ -28,7 +27,6 @@
   ["${l.time}", "${esc(l.time)}"],
   ["${l.lv}", "${esc(l.lv)}"],
   ["${l.lv.toUpperCase()}", "${esc(l.lv.toUpperCase())}"],
-  ["APP_COLORS[c.app] ||", "Object.hasOwn(APP_COLORS, c.app) && APP_COLORS[c.app] ||"],
   ["${g.type === 'Selector' ? 'Selector · 手动选择' : 'URLTest · 自动优选'}", "${esc(g.type)} · ${g.type === 'Selector' ? '手动选择' : '自动选择'}"],
   ["(d ? `${d} ms` : '超时')", "(d > 0 ? `${Number(d)} ms` : d == null ? '未测速' : '超时')"],
   ["(!d ? 'none' : d <= 120", "(!(d > 0) ? 'none' : d <= 120"],
@@ -58,10 +56,6 @@
   ["输入订阅链接或选择本地 YAML。原型保存来源，并使用演示节点预览策略组。", "输入订阅链接或选择本地 YAML。"],
   ["<input id=\"newPfFile\" type=\"file\" accept=\".yaml,.yml,text/yaml,application/yaml\" />", "<button class=\"btn\" data-act=\"profileImportFile\">选择本地文件</button>"],
   ["const g = S.groups[S.groupIdx] || S.groups[0];", "const g = S.groups[S.groupIdx];"],
-  ["S.groups.map((x, i) => `", "S.groups.map((x, i) => !proxyGroupVisible(x) ? '' : `"],
-  ["${x.all.length}", "${visibleProxyNodes(x).length}"],
-  ["${esc(x.now)}", "${esc(visibleChoice(x.now))}"],
-  ["${g.all.map((n) => {", "${visibleProxyNodes(g).map((n) => {"],
   ["<td>${r.payload ? esc(r.payload) : '<span class=\"dim\">*</span>'}</td>", "<td><button class=\"rule-value\" data-act=\"ruleDetails\" data-arg=\"${esc(r.id)}\" title=\"${esc(r.payload || '*')}\">${esc(r.payload || '*')}</button></td>"],
   ["<button class=\"icon-btn sm\" data-act=\"moveRule\" data-arg=\"${esc(r.id)}:-1\"", "<button class=\"btn sm rule-more\" data-act=\"ruleDetails\" data-arg=\"${esc(r.id)}\">更多</button>\n                          <button class=\"icon-btn sm\" data-act=\"moveRule\" data-arg=\"${esc(r.id)}:-1\""],
   ["sec('backup', '备份与恢复', [", "sec('backup', '备份与日志', ["],
@@ -74,6 +68,7 @@
   const local = new Set([
     'go', 'rtScope', 'ruleDetails', 'actTab', 'closeModal', 'closeDrawer',
     'openConn', 'openLogsDrawer', 'toggleLogPause', 'logFilter', 'logFollow',
+    'copyYaml', 'yamlPrev', 'yamlNext',
     'actChain', 'readWgFile', 'setTheme', 'setAccent', 'toggleDockBlur', 'toggleCompact',
   ]);
   const routes = {
@@ -97,6 +92,7 @@
   let hydrated = false;
   let rulesKey;
   let ruleIndex = new Map();
+  let profilePreviewTrigger = null;
 
   const appearanceKey = 'flclash.sky.appearance';
   const appearanceActions = new Set(['setTheme', 'setAccent', 'toggleDockBlur', 'toggleCompact']);
@@ -160,19 +156,6 @@
   `;
   document.head.append(pageStyles);
 
-  function proxyGroupVisible(group) {
-    return group.visibleInProxies !== false && group.name !== '前置协议';
-  }
-
-  function visibleProxyNodes(group) {
-    return group.all.filter(node => !(node.isGroup && node.name === '前置协议'));
-  }
-
-  function visibleChoice(name) {
-    const resolved = name === '前置协议' ? resolveNode(name) : name;
-    return resolved && resolved !== '前置协议' ? resolved : '—';
-  }
-
   exitIpControl = function (exit) {
     if (!S.running || S.safeMode) return '<span class="dim">—</span>';
     if (!exit.ip) {
@@ -207,8 +190,8 @@
     if (S.mode === 'direct') return {mode, name: '直连', detail: '直接连接目的地址', ip: S.exitIp};
     const name = group && resolveNode(group.now);
     const node = name && findNode(name);
-    const detail = group && proxyGroupVisible(group) ? group.name : node?.proto;
-    return {mode, group, name: name && name !== '前置协议' ? name : '暂无出站',
+    const detail = group ? group.name : node?.proto;
+    return {mode, group, name: name || '暂无出站',
       detail: [detail, node?.delay > 0 && latTxt(node.delay)].filter(Boolean).join(' · '), ip: S.exitIp};
   };
 
@@ -339,7 +322,11 @@
       case 'testGroup': params = {group: group.name}; break;
       case 'favoriteNode': params = {group: group.name, node: arg}; break;
       case 'selectGroup': params = {group: S.groups[Number(arg)].name}; break;
-      case 'profileSelect': case 'profileUpdate': case 'profilePreview': case 'closeConn': params = {id: arg}; break;
+      case 'profilePreview':
+        profilePreviewTrigger = [...document.querySelectorAll('[data-act="viewYaml"]')].find(el => el.dataset.arg === arg);
+        params = {id: arg};
+        break;
+      case 'profileSelect': case 'profileUpdate': case 'closeConn': params = {id: arg}; break;
       case 'profileImportUrl': {
         const input = $('#newPfUrl');
         if (!input.value.trim() || !input.reportValidity()) return formError('请输入有效的订阅链接。');
@@ -390,11 +377,19 @@
     if (value !== false && modalActions.has(action) && revision === modalRevision) closeModal();
     if ((action === 'ruleMove' || action === 'ruleDelete') && revision === modalRevision && $('#skyRuleDetail')) closeModal();
     if (action === 'closeConn') closeDrawer();
+    if (action === 'profilePreview') {
+      if (value && typeof value.yaml === 'string') {
+        openYamlDrawer(value.name || 'YAML', value.yaml, '当前配置文件内容');
+        if (S.page === 'profiles' && profilePreviewTrigger) drawerReturn = profilePreviewTrigger;
+      }
+      profilePreviewTrigger = null;
+    }
     updateControls();
   };
   window.skyError = (message, action) => {
     const revision = waiting.get(action);
     waiting.delete(action);
+    if (action === 'profilePreview') profilePreviewTrigger = null;
     if (revision === modalRevision && $('#formError')) formError(message);
     else toast(message, 'warn', 'alert');
     updateControls();
@@ -453,8 +448,8 @@
     Object.assign(S, state);
     S.favorites = new Set(favorites);
     supported = new Set(actions);
-    S.groupIdx = S.groups.findIndex(g => proxyGroupVisible(g) && g.name === (S.groupName || group));
-    if (S.groupIdx < 0) S.groupIdx = S.groups.findIndex(proxyGroupVisible);
+    S.groupIdx = S.groups.findIndex(g => g.name === (S.groupName || group));
+    if (S.groupIdx < 0) S.groupIdx = S.groups.length ? 0 : -1;
     if (!hydrated) {
       hydrated = true;
       go('overview', false);

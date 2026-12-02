@@ -12,7 +12,6 @@ import 'package:fl_clash/ui/ui.dart';
 import 'package:fl_clash/views/about.dart';
 import 'package:fl_clash/views/backup_and_restore.dart';
 import 'package:fl_clash/views/connection/connection_poller.dart';
-import 'package:fl_clash/views/profiles/preview.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -45,7 +44,6 @@ class SkyUiBridge {
 
   static final _logUrl = RegExp(r'https?://[^\s",)\]]+');
   static final _ruleSeparators = RegExp(r'[,\r\n]');
-  static const _hiddenGroupName = '前置协议';
   static const _tunnelOutbound = '__HOME_ROUTER_WG__';
   static const _builtInTargets = {'DIRECT', 'REJECT'};
   static const _ruleDraftTypes = {
@@ -81,9 +79,8 @@ class SkyUiBridge {
   }
 
   Group? _visibleGroup(List<Group> groups, String? selected) {
-    final visible = groups.where((group) => group.name != _hiddenGroupName);
-    return visible.where((group) => group.name == selected).firstOrNull ??
-        visible.firstOrNull;
+    return groups.where((group) => group.name == selected).firstOrNull ??
+        groups.firstOrNull;
   }
 
   static const _actions = [
@@ -197,7 +194,6 @@ class SkyUiBridge {
         for (final group in currentGroups)
           {
             'name': group.name,
-            'visibleInProxies': group.name != _hiddenGroupName,
             'type': group.type.name,
             'now': groups
                 .getGroup(group.name)
@@ -473,10 +469,15 @@ class SkyUiBridge {
       case 'profileDelete':
         await profiles.deleteProfile(_profile(args).id);
       case 'profilePreview':
-        await pushNestedPage<void>(
-          context,
-          PreviewProfileView(profile: _profile(args)),
-        );
+        final profile = _profile(args);
+        final yaml = await ref
+            .read(setupActionProvider.notifier)
+            .getProfileWithId(profile.id);
+        return {
+          'id': profile.id.toString(),
+          'name': profile.realLabel,
+          'yaml': yaml,
+        };
       case 'profileImportFile':
         return profiles.addProfileFormFile();
       case 'profileImportUrl':

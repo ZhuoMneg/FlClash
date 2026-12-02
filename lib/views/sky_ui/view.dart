@@ -104,7 +104,6 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
     'power',
     'profileImportFile',
     'profileImportUrl',
-    'profilePreview',
     'takeover',
   };
 
