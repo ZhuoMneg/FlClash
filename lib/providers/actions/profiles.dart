@@ -163,7 +163,11 @@ class ProfilesAction extends _$ProfilesAction {
     try {
       ref.read(profilesProvider.notifier).put(profile);
       final updated = await profile.update(
-        validate: (path, key) => _core.validateProfile(path, key),
+        validate: (path, key) => _core.validateRemoteProfile(
+          path,
+          key,
+          hasScript: profile.scriptId != null,
+        ),
       );
       // The download can take minutes; edits and deletes made meanwhile win.
       final latest = ref.read(profilesProvider).getProfile(profile.id);
@@ -420,7 +424,11 @@ class ProfilesAction extends _$ProfilesAction {
 
   Future<Profile> _download(Profile profile) {
     return profile.update(
-      validate: (path, key) => _core.validateProfile(path, key),
+      validate: (path, key) => _core.validateRemoteProfile(
+        path,
+        key,
+        hasScript: profile.scriptId != null,
+      ),
     );
   }
 

@@ -154,6 +154,43 @@ void main() {
         verifyNever(() => mock.decryptConfig(any(), any()));
       });
 
+      test(
+        'remote validation rejects duplicate names unless scripted',
+        () async {
+          File(path).writeAsStringSync('proxies: []');
+          when(() => mock.getProfileOutbounds(path)).thenAnswer(
+            (_) async => {
+              'proxies': [
+                {'name': 'same'},
+                {'name': 'same'},
+              ],
+            },
+          );
+          expect(
+            await controller.validateRemoteProfile(path, '', hasScript: false),
+            'Duplicate proxy name: same',
+          );
+          expect(
+            await controller.validateRemoteProfile(path, '', hasScript: true),
+            isNull,
+          );
+          verify(() => mock.getProfileOutbounds(path)).called(1);
+        },
+      );
+
+      test('remote validation rejects an empty decrypted profile', () async {
+        File(
+          path,
+        ).writeAsStringSync('-----BEGIN AGE ENCRYPTED FILE-----\nYWdl\n');
+        when(
+          () => mock.decryptConfig(path, 'key'),
+        ).thenAnswer((_) async => ' \n');
+        expect(
+          await controller.validateRemoteProfile(path, 'key', hasScript: false),
+          'Empty subscription response',
+        );
+        verifyNever(() => mock.getProfileOutbounds(any()));
+      });
       test('leaves a plain config as it is', () async {
         File(path).writeAsStringSync('proxies: []');
 

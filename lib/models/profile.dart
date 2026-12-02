@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -184,6 +185,10 @@ extension ProfileExtension on Profile {
 
   Future<Profile> update({required ValidateConfig validate}) async {
     final response = await request.getFileResponseForUrl(url);
+    final bytes = decompressUnlabeled(response.data ?? Uint8List(0));
+    if (utf8.decode(bytes, allowMalformed: true).trim().isEmpty) {
+      throw const MessageException('Empty subscription response');
+    }
     final disposition = response.headers.value('content-disposition');
     final userinfo = response.headers.value('subscription-userinfo');
     return copyWith(
@@ -192,10 +197,7 @@ extension ProfileExtension on Profile {
         defaultLabel,
       ]),
       subscriptionInfo: SubscriptionInfo.formHString(userinfo),
-    ).saveFile(
-      decompressUnlabeled(response.data ?? Uint8List(0)),
-      validate: validate,
-    );
+    ).saveFile(bytes, validate: validate);
   }
 
   Future<Profile> saveFile(

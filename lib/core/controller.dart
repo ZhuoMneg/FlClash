@@ -85,18 +85,24 @@ extension type CoreController._(CoreHandlerInterface _interface)
 
   /// An age-encrypted config is rewritten in place into its plaintext, and a
   /// share-link list into a config of its proxies.
-  Future<String?> validateProfile(
-    String path, [
-    String ageSecretKey = '',
-  ]) async {
+  Future<String?> validateProfile(String path, [String ageSecretKey = '']) =>
+      _validateProfile(path, ageSecretKey);
+
+  Future<String?> _validateProfile(
+    String path,
+    String ageSecretKey, {
+    bool rejectEmptyDecryption = false,
+  }) async {
     final file = File(path);
     if (await file.isAgeEncrypted) {
       if (ageSecretKey.isEmpty) {
         throw const AgeSecretKeyRequiredException();
       }
-      await file.safeWriteAsString(
-        await _interface.decryptConfig(path, ageSecretKey),
-      );
+      final decrypted = await _interface.decryptConfig(path, ageSecretKey);
+      if (rejectEmptyDecryption && decrypted.trim().isEmpty) {
+        return 'Empty subscription response';
+      }
+      await file.safeWriteAsString(decrypted);
     }
     final issue = await _interface.validateConfig(path);
     if (issue == null) {
@@ -113,6 +119,29 @@ extension type CoreController._(CoreHandlerInterface _interface)
     }
     await file.safeWriteAsString(await encodeYamlTask({'proxies': proxies}));
     return _interface.validateConfig(path);
+  }
+
+  Future<String?> validateRemoteProfile(
+    String path,
+    String ageSecretKey, {
+    required bool hasScript,
+  }) async {
+    final issue = await _validateProfile(
+      path,
+      ageSecretKey,
+      rejectEmptyDecryption: true,
+    );
+    if (issue != null) return issue;
+    if (hasScript) return null;
+    final outbounds = await _interface.getProfileOutbounds(path);
+    final names = <String>{};
+    for (final proxy in outbounds['proxies'] as List) {
+      final name = (proxy as Map)['name'];
+      if (name is String && name.isNotEmpty && !names.add(name)) {
+        return 'Duplicate proxy name: $name';
+      }
+    }
+    return null;
   }
 
   Future<Map<int, String>> validateProxies(List<Map<String, dynamic>> proxies) {
