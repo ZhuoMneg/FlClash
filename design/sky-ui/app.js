@@ -259,7 +259,7 @@
     { id: 'proxies', label: '代理', icon: 'globe' },
     { id: 'profiles', label: '配置', icon: 'file' },
     { id: 'routing', label: '分流', icon: 'split' },
-    { id: 'activity', label: '连接', icon: 'pulse', badge: () => S.conns.length },
+    { id: 'activity', label: '连接', icon: 'pulse' },
     { id: 'tunnel', label: '隧道', icon: 'tunnel' },
     { id: 'settings', label: '设置', icon: 'gear' },
   ];
@@ -485,7 +485,7 @@
   function renderNav() {
     const nav = $('#nav');
     if (!nav.children.length) {
-      nav.innerHTML = NAV.map((n) => `<button type="button" class="nav-item" data-act="go" data-arg="${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.badge ? '<span class="badge" id="navActivityCount" aria-hidden="true"></span>' : ''}</button>`).join('');
+      nav.innerHTML = NAV.map((n) => `<button type="button" class="nav-item" data-act="go" data-arg="${n.id}">${icon(n.icon)}<span>${n.label}</span></button>`).join('');
     }
     NAV.forEach((n, i) => {
       const btn = nav.children[i];
@@ -494,9 +494,6 @@
       setAttr(btn, 'aria-current', active ? 'page' : null);
       if (n.id === 'tunnel') setAttr($('use', btn), 'href', active ? '#i-tunnel-filled' : '#i-tunnel');
     });
-    const badge = $('#navActivityCount');
-    const count = String(S.conns.length);
-    if (badge.textContent !== count) badge.textContent = count;
   }
 
   function go(id, focus = true) {
@@ -850,6 +847,12 @@
   }, true);
 
   /* ---------- Pages ---------- */
+  function connectionAppIcon(c) {
+    return c.app
+      ? `<span class="app-ico" aria-hidden="true" style="--app-color:${APP_COLORS[c.app] || '#485dff'}">${c.app[0].toUpperCase()}</span>`
+      : '<span class="app-ico sys" aria-hidden="true">S</span>';
+  }
+
   const PAGES = {
     overview() {
       const exit = currentExit();
@@ -1139,49 +1142,88 @@
       });
 
       const tableHtml = tab === 'dns'
-        ? `<thead><tr><th>时间</th><th>域名</th><th>类型</th><th>解析结果</th><th>上游 DNS</th><th style="text-align:right">耗时</th></tr></thead>
-           <tbody>${rows.map((d) => `<tr><td class="dim">${d.time}</td><td>${esc(d.domain)}</td><td><span class="rule-type">${d.qtype}</span></td><td>${esc(d.answer)}</td><td class="dim">${esc(d.server)}</td><td style="text-align:right" class="lat ${latCls(d.ms)}">${d.ms} ms</td></tr>`).join('')}</tbody>`
-        : `<thead><tr><th>应用</th><th>目标地址</th><th>命中规则</th><th>链路</th><th style="text-align:right">${tab === 'live' ? '下载速率' : '下载量'}</th><th style="text-align:right">${tab === 'live' ? '上传速率' : '上传量'}</th><th style="text-align:right">${tab === 'live' ? '时长' : '结束时间'}</th></tr></thead>
-           <tbody>${rows.map((c) => `
-            <tr data-connection="${c.id}">
-              <td><span class="app-ico" style="--app-color:${APP_COLORS[c.app] || '#485dff'}">${c.app[0].toUpperCase()}</span>${esc(c.app)}</td>
-              <td><button class="row-link" data-act="openConn" data-arg="${tab}:${c.id}" aria-label="查看连接 ${esc(c.host)}">${esc(c.host)}</button></td>
-              <td><span class="rule-type">${esc(c.rule)}</span></td>
-              <td><span class="target ${targetCls(c.chain)}">${esc(c.chain)}</span>${c.node !== c.chain ? `<span class="dim"> → ${esc(c.node)}</span>` : ''}</td>
-              <td style="text-align:right" data-rate="down">${tab === 'live' ? fmtSpeed(c.downRate || 0).join(' ') : fmtBytes(c.down)}</td>
-              <td style="text-align:right" class="dim" data-rate="up">${tab === 'live' ? fmtSpeed(c.upRate || 0).join(' ') : fmtBytes(c.up)}</td>
-              <td style="text-align:right" class="dim">${esc(c.age)}</td>
-            </tr>`).join('')}</tbody>`;
+        ? `<thead><tr>
+             <th class="col-dns-time">时间</th><th class="col-dns-domain">域名</th><th class="col-dns-type">类型</th>
+             <th class="col-dns-ans">解析结果</th><th class="col-dns-up">上游 DNS</th><th class="col-dns-lat">耗时</th>
+           </tr></thead>
+           <tbody>${rows.map((d) => `
+             <tr>
+               <td class="col-dns-time dim" title="${d.time}">${d.time}</td>
+               <td class="col-dns-domain">
+                 <div class="dns-domain" title="${esc(d.domain)}">${esc(d.domain)}</div>
+                 <div class="sub-line"><span class="rule-type" title="${d.qtype}">${d.qtype}</span><span title="${d.time}">${d.time}</span></div>
+               </td>
+               <td class="col-dns-type"><span class="rule-type" title="${d.qtype}">${d.qtype}</span></td>
+               <td class="col-dns-ans" title="${esc(d.answer)}">${esc(d.answer)}</td>
+               <td class="col-dns-up dim" title="${esc(d.server)}">${esc(d.server)}</td>
+               <td class="col-dns-lat lat ${latCls(d.ms)}" title="${d.ms} ms">${d.ms} ms</td>
+             </tr>`).join('')}</tbody>`
+        : `<thead><tr>
+             <th class="col-app">应用</th><th class="col-host">目标地址</th><th class="col-rule">命中规则</th><th class="col-chain">链路</th>
+             <th class="col-rate">${tab === 'live' ? '速率 (↓/↑)' : '流量 (↓/↑)'}</th><th class="col-age">${tab === 'live' ? '时长' : '结束'}</th>
+           </tr></thead>
+           <tbody>${rows.map((c) => {
+             const appName = esc(c.app || '系统 / 内核');
+             const appIcon = connectionAppIcon(c);
+             const ruleName = esc(c.rule || '无规则');
+             const rule = `<span class="rule-type${c.rule ? '' : ' empty'}" title="${ruleName}">${ruleName}</span>`;
+             const node = c.node && c.node !== c.chain ? ` → ${esc(c.node)}` : '';
+             const chain = esc(c.chain || '—');
+             return `
+             <tr data-connection="${c.id}">
+               <td class="col-app"><div class="app-line">${appIcon}<span class="app-name" title="${appName}">${appName}</span></div></td>
+               <td class="col-host">
+                 <button type="button" class="row-link" data-act="openConn" data-arg="${tab}:${c.id}" title="${esc(c.host)}" aria-label="查看连接 ${esc(c.host)}">${esc(c.host)}</button>
+                 <div class="sub-line app-line">${appIcon}<span class="app-name" title="${appName}">${appName}</span></div>
+               </td>
+               <td class="col-rule">${rule}</td>
+               <td class="col-chain">
+                 <div class="chain-line" title="${chain}${node}"><span class="target ${targetCls(c.chain || '')}">${chain}</span>${node ? `<span class="dim">${node}</span>` : ''}</div>
+                 <div class="sub-line">${rule}</div>
+               </td>
+               <td class="col-rate">
+                 <div class="rate-stack">
+                   <span>↓ <span class="rate-down" data-rate="down">${tab === 'live' ? fmtSpeed(c.downRate || 0).join(' ') : fmtBytes(c.down)}</span></span>
+                   <span class="dim">↑ <span class="rate-up" data-rate="up">${tab === 'live' ? fmtSpeed(c.upRate || 0).join(' ') : fmtBytes(c.up)}</span></span>
+                 </div>
+               </td>
+               <td class="col-age dim" title="${esc(c.age)}">${esc(c.age)}</td>
+             </tr>`;
+           }).join('')}</tbody>`;
 
       return {
-        html: `
-        <div class="card workspace-head activity-head">
-          <div class="seg" role="group" aria-label="连接视图">
-            ${[['live', '活跃连接'], ['history', '历史记录'], ['dns', 'DNS 查询']].map(([k, l]) =>
-              `<button class="${tab === k ? 'on' : ''}" data-act="actTab" data-arg="${k}" aria-pressed="${tab === k}">${l}</button>`
-            ).join('')}
+        html: `<div class="activity-content">
+          <div class="card workspace-head activity-head">
+            <div class="seg" role="group" aria-label="连接视图">
+              ${[['live', '活跃连接'], ['history', '历史记录'], ['dns', 'DNS 查询']].map(([k, l]) =>
+                `<button class="${tab === k ? 'on' : ''}" data-act="actTab" data-arg="${k}" aria-pressed="${tab === k}">${l}</button>`
+              ).join('')}
+            </div>
+            <div class="activity-filters">
+              ${tab !== 'dns' ? `
+              <select class="sel" data-act="actChain" aria-label="筛选链路">
+                ${[['all', '全部链路'], ['proxy', '代理'], ['direct', '直连'], ['wg', 'WG 隧道'], ['reject', '拦截']].map(([k, l]) =>
+                  `<option value="${k}" ${S.actChain === k ? 'selected' : ''}>${l}</option>`
+                ).join('')}
+              </select>` : ''}
+              <div class="input">${icon('search')}<input id="actSearch" aria-label="按应用、域名、规则筛选" placeholder="按应用、域名、规则筛选" value="${esc(S.actSearch)}" /></div>
+            </div>
+            <div class="toolbar">
+              <button class="btn ${S.actPaused ? 'primary' : ''}" data-act="toggle" data-arg="actPaused" aria-pressed="${S.actPaused}">${icon(S.actPaused ? 'play' : 'pause')}${S.actPaused ? '继续监听' : '暂停监听'}</button>
+              ${tab === 'live' ? `<button class="btn danger" data-act="closeAllConns" ${!S.conns.length ? 'disabled' : ''}>${icon('x')}断开全部</button>` : ''}
+            </div>
           </div>
-          ${tab !== 'dns' ? `
-          <select class="sel" data-act="actChain" aria-label="筛选链路">
-            ${[['all', '全部链路'], ['proxy', '代理'], ['direct', '直连'], ['wg', 'WG 隧道'], ['reject', '拦截']].map(([k, l]) =>
-              `<option value="${k}" ${S.actChain === k ? 'selected' : ''}>${l}</option>`
-            ).join('')}
-          </select>` : ''}
-          <div class="input">${icon('search')}<input id="actSearch" aria-label="按应用、域名、规则筛选" placeholder="按应用、域名、规则筛选" value="${esc(S.actSearch)}" /></div>
-          <div class="toolbar">
-            <button class="btn ${S.actPaused ? 'primary' : ''}" data-act="toggle" data-arg="actPaused" aria-pressed="${S.actPaused}">${icon(S.actPaused ? 'play' : 'pause')}${S.actPaused ? '继续监听' : '暂停监听'}</button>
-            ${tab === 'live' ? `<button class="btn danger" data-act="closeAllConns" ${!S.conns.length ? 'disabled' : ''}>${icon('x')}断开全部</button>` : ''}
+          <div class="act-stats">
+            <div class="card stat"><div class="k">${icon('link')}实时连接</div><div class="v" id="liveCount">${S.conns.length}</div><div class="s">当前活跃会话</div></div>
+            <div class="card stat"><div class="k">${icon('pulse')}请求历史</div><div class="v" id="historyCount">${S.history.length}</div><div class="s">已结束的会话</div></div>
+            <div class="card stat"><div class="k">${icon('globe')}DNS 查询</div><div class="v">${S.dnsList.length}</div><div class="s">演示查询记录</div></div>
+            <div class="card stat"><div class="k">${icon('shield')}已拦截</div><div class="v" id="rejectCount" style="color:var(--bad)">${[...S.conns, ...S.history].filter((c) => c.kind === 'reject').length}</div><div class="s">广告与追踪规则</div></div>
           </div>
-        </div>
-        <div class="act-stats">
-          <div class="card stat"><div class="k">${icon('link')}实时连接</div><div class="v" id="liveCount">${S.conns.length}</div><div class="s">当前活跃会话</div></div>
-          <div class="card stat"><div class="k">${icon('pulse')}请求历史</div><div class="v" id="historyCount">${S.history.length}</div><div class="s">已结束的会话</div></div>
-          <div class="card stat"><div class="k">${icon('globe')}DNS 查询</div><div class="v">${S.dnsList.length}</div><div class="s">演示查询记录</div></div>
-          <div class="card stat"><div class="k">${icon('shield')}已拦截</div><div class="v" id="rejectCount" style="color:var(--bad)">${[...S.conns, ...S.history].filter((c) => c.kind === 'reject').length}</div><div class="s">广告与追踪规则</div></div>
-        </div>
 
-        <div class="card table-card">
-          <div class="tbl-wrap"><table>${tableHtml}</table>${rows.length ? '' : '<p class="empty-state">没有匹配的记录</p>'}</div>
+          <div class="card table-card activity-list">
+            <table class="activity-table">${tableHtml}</table>
+            ${rows.length ? '' : '<p class="empty-state">没有匹配的记录</p>'}
+          </div>
         </div>`,
       };
     },
@@ -1417,13 +1459,13 @@
     if (!c) return;
     openDrawer(`
       <div class="drawer-h">
-        <span class="app-ico" style="--app-color:${APP_COLORS[c.app] || '#485dff'};width:32px;height:32px;font-size:13px;margin:0">${c.app[0].toUpperCase()}</span>
+        ${connectionAppIcon(c)}
         <h3 id="drawerTitle">${esc(c.host)}</h3>
         <button class="icon-btn" data-act="closeDrawer" aria-label="关闭抽屉">${icon('x')}</button>
       </div>
       <div class="chain">
-        <span class="chip">${esc(c.app)}</span>${icon('chev')}
-        <span class="chip">${esc(c.rule)}</span>${icon('chev')}
+        <span class="chip">${esc(c.app || '系统 / 内核')}</span>${icon('chev')}
+        <span class="chip">${esc(c.rule || '无规则')}</span>${icon('chev')}
         <span class="chip accent">${esc(c.chain)}</span>
         ${c.node !== c.chain ? `${icon('chev')}<span class="chip">${esc(c.node)}</span>` : ''}
       </div>
@@ -1431,7 +1473,7 @@
         <div class="dl-row"><span class="k">协议</span><span class="v">${esc(c.net)}</span></div>
         <div class="dl-row"><span class="k">来源地址</span><span class="v">${esc(c.src)}</span></div>
         <div class="dl-row"><span class="k">目标主机</span><span class="v">${esc(c.host)}</span></div>
-        <div class="dl-row"><span class="k">命中规则</span><span class="v">${esc(c.rule)}</span></div>
+        <div class="dl-row"><span class="k">命中规则</span><span class="v">${esc(c.rule || '无规则')}</span></div>
         <div class="dl-row"><span class="k">最终出口</span><span class="v">${esc(c.node)}</span></div>
         <div class="dl-row"><span class="k">下载 / 上传</span><span class="v">${fmtBytes(c.down)} / ${fmtBytes(c.up)}</span></div>
       </div>
@@ -1625,7 +1667,6 @@
     const ids = new Set(closed.map((c) => c.id));
     S.conns = S.conns.filter((c) => !ids.has(c.id));
     S.history.unshift(...closed.map((c) => ({ ...c, age: replyTime(Date.now()) })));
-    $('#navActivityCount').textContent = S.conns.length;
     if (S.page === 'activity') render();
   }
 
@@ -2225,7 +2266,6 @@
           age: '0s', seconds: 0, down: 0, up: 0, downRate: 0, upRate: 0,
           baseDown: sample.baseDown || 42000, baseUp: sample.baseUp || 2400 });
         appendLog('info', `[演示] ${sample.host} → ${chain}`);
-        $('#navActivityCount').textContent = S.conns.length;
         if (S.page === 'activity' && S.actTab === 'live') render();
       }
     }
@@ -2235,7 +2275,8 @@
       if (!row) continue;
       $('[data-rate="down"]', row).textContent = fmtSpeed(c.downRate).join(' ');
       $('[data-rate="up"]', row).textContent = fmtSpeed(c.upRate).join(' ');
-      row.lastElementChild.textContent = c.age;
+      const age = $('.col-age', row);
+      age.textContent = age.title = c.age;
     }
   }
 
