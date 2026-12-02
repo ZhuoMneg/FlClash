@@ -64,17 +64,15 @@
   ["${g.all.map((n) => {", "${visibleProxyNodes(g).map((n) => {"],
   ["<td>${r.payload ? esc(r.payload) : '<span class=\"dim\">*</span>'}</td>", "<td><button class=\"rule-value\" data-act=\"ruleDetails\" data-arg=\"${esc(r.id)}\" title=\"${esc(r.payload || '*')}\">${esc(r.payload || '*')}</button></td>"],
   ["<button class=\"icon-btn sm\" data-act=\"moveRule\" data-arg=\"${esc(r.id)}:-1\"", "<button class=\"btn sm rule-more\" data-act=\"ruleDetails\" data-arg=\"${esc(r.id)}\">更多</button>\n                          <button class=\"icon-btn sm\" data-act=\"moveRule\" data-arg=\"${esc(r.id)}:-1\""],
-  ["['appearance', '外观与主题'], ['network', '网络与 DNS 覆写'], ['tools', '工具与诊断'], ['backup', '备份与恢复'], ['about', '关于与版本']", "['appearance', '外观'], ['network', '网络与 DNS'], ['tools', '工具'], ['backup', '备份与日志'], ['about', '关于']"],
   ["sec('backup', '备份与恢复', [", "sec('backup', '备份与日志', ["],
-  ["<button class=\"btn\" data-act=\"openLogsDrawer\">${icon('log')}实时日志</button>", ""],
   ["row('WebDAV 服务地址', esc(S.webdav.url), `<span class=\"chip\">演示地址</span>`),", "row('本地备份与恢复', '导出或恢复本地备份文件', `<button class=\"btn sm\" data-act=\"openSnapshotsModal\">${icon('file')}打开</button>`),"],
-  ["row('版本化备份快照', `${S.webdav.snapshots.length} 个演示快照。${BACKUP_POLICY}。`, `<button class=\"btn sm primary\" data-act=\"openSnapshotsModal\">${icon('cloud')}管理备份快照</button>`),", "row('实时日志', '查看内核运行日志', `<button class=\"btn sm\" data-act=\"openLogsDrawer\">${icon('log')}查看日志</button>`),"]
+  ["row('版本化备份快照', `${S.webdav.snapshots.length} 个演示快照。${BACKUP_POLICY}。`, `<button class=\"btn sm primary\" data-act=\"openSnapshotsModal\">${icon('cloud')}管理备份快照</button>`),\n              row('实时日志', '查看内核运行日志', `<button class=\"btn sm\" data-act=\"openLogsDrawer\">${icon('log')}查看日志</button>`),", "row('实时日志', '查看内核运行日志', `<button class=\"btn sm\" data-act=\"openLogsDrawer\">${icon('log')}查看日志</button>`),"]
 ]
 */
   // Only presentation actions reach the prototype's handlers.
   const present = act;
   const local = new Set([
-    'go', 'rtScope', 'ruleDetails', 'actTab', 'setJump', 'closeModal', 'closeDrawer',
+    'go', 'rtScope', 'ruleDetails', 'actTab', 'closeModal', 'closeDrawer',
     'openConn', 'openLogsDrawer', 'toggleLogPause', 'logFilter', 'logFollow',
     'actChain', 'readWgFile', 'setTheme', 'setAccent', 'toggleDockBlur', 'toggleCompact',
   ]);
@@ -130,7 +128,7 @@
 
   const pageStyles = document.createElement('style');
   pageStyles.textContent = `
-    .core-ip { font: inherit; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: start }
+    .core-ip { overflow-wrap: anywhere; text-align: start }
     .rt-layout .table-card { min-width: 0; container: rule-table / inline-size }
     .rt-layout table { table-layout: fixed }
     .rt-layout :is(td, th) { padding: 5px 7px; overflow: hidden; text-overflow: ellipsis }
@@ -265,21 +263,26 @@
 
   function updateControls() {
     const logToggle = $('[data-act="toggleLogPause"]');
-    if (logToggle && !S.openLogs) {
-      logToggle.innerHTML = icon('play') + '<span>开始记录</span>';
-    } else if (logToggle && !S.logPaused) {
-      logToggle.innerHTML = icon('pause') + '<span>暂停刷新</span>';
+    if (logToggle) {
+      const glyph = !S.openLogs || S.logPaused ? 'play' : 'pause';
+      const label = !S.openLogs ? '开始记录' : S.logPaused ? '继续刷新' : '暂停刷新';
+      setAttr($('use', logToggle), 'href', `#i-${glyph}`);
+      const text = $('span', logToggle);
+      if (text.textContent !== label) text.firstChild.nodeValue = label;
     }
     for (const el of document.querySelectorAll('[data-act]')) {
       if (!('disabled' in el)) continue;
       if (!available(el.dataset.act, el.dataset.arg)) {
-        if (!el.disabled) el.dataset.hostDisabled = 'true';
-        el.disabled = true;
+        if (!el.dataset.hostDisabled) el.dataset.hostDisabled = el.disabled ? 'template' : 'true';
+        if (!el.disabled) el.disabled = true;
       } else if (el.dataset.hostDisabled) {
+        const select = selectControls.get(el);
+        if (select && el.selectedIndex !== select.renderedIndex) el.selectedIndex = select.renderedIndex;
+        if (el.dataset.hostDisabled !== 'template') el.disabled = false;
         delete el.dataset.hostDisabled;
-        el.disabled = false;
       }
     }
+    syncCustomSelects();
   }
 
   const renderPage = render;
@@ -293,7 +296,11 @@
   setInterval(() => {
     if (!hydrated || !S.running || document.hidden) return;
     if (showedRecentReply && !tunnelStatus().receiving) render();
-    if (S.page === 'overview') $('#ovUptime').textContent = fmtUptime();
+    if (S.page === 'overview') {
+      const uptime = $('#ovUptime');
+      const value = fmtUptime();
+      if (uptime && uptime.textContent !== value) uptime.textContent = value;
+    }
   }, 1000);
 
   act = function (name, arg) {
@@ -421,13 +428,11 @@
     if (!hydrated) {
       hydrated = true;
       go('overview', false);
-    } else if (!document.activeElement?.matches('#mixedPortInput')) {
+    } else {
       renderNav();
       render();
     }
-    updateTraffic();
     renderLogs();
-    updateControls();
   };
   const title = $('#pageTitle');
   title.classList.add('sr-only');

@@ -213,7 +213,6 @@
         { id: 3, name: 'backup_20261118_3f90ab.zip', date: '2026-11-18 09:42', note: '可靠性修复前快照', size: '1.68 MB' },
       ],
     },
-    activeSetNav: 'appearance',
   };
 
   function profileGroups(groups) {
@@ -457,7 +456,7 @@
   function exitIpControl(exit) {
     const masked = '•••.•••.•••.•••';
     return exit.ip
-      ? `<span>${S.hideIp ? masked : exit.ip}</span>
+      ? `<span class="core-ip">${S.hideIp ? masked : esc(exit.ip)}</span>
          <button class="icon-btn sm" data-act="toggle" data-arg="hideIp" aria-label="遮罩出口 IP" aria-pressed="${S.hideIp}" title="${S.hideIp ? '显示出口 IP' : '遮罩出口 IP'}">${icon(S.hideIp ? 'eye-off' : 'eye')}</button>`
       : '<span class="dim">—</span>';
   }
@@ -474,16 +473,34 @@
   let drawerReturn = null;
   let modalReturn = null;
   let modalRevision = 0;
+  let lastRenderedPage;
+  let lastRenderedHtml;
+
+  function setAttr(el, name, value) {
+    if (el.getAttribute(name) === value) return;
+    if (value === null) el.removeAttribute(name);
+    else el.setAttribute(name, value);
+  }
 
   function renderNav() {
-    $('#nav').innerHTML = NAV.map((n) => {
+    const nav = $('#nav');
+    if (!nav.children.length) {
+      nav.innerHTML = NAV.map((n) => `<button type="button" class="nav-item" data-act="go" data-arg="${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.badge ? '<span class="badge" id="navActivityCount" aria-hidden="true"></span>' : ''}</button>`).join('');
+    }
+    NAV.forEach((n, i) => {
+      const btn = nav.children[i];
       const active = S.page === n.id;
-      const glyph = n.id === 'tunnel' && active ? 'tunnel-filled' : n.icon;
-      return `<button type="button" class="nav-item${active ? ' active' : ''}" data-act="go" data-arg="${n.id}" ${active ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${n.label}</span>${n.badge ? `<span class="badge" id="navActivityCount" aria-hidden="true">${n.badge()}</span>` : ''}</button>`;
-    }).join('');
+      btn.classList.toggle('active', active);
+      setAttr(btn, 'aria-current', active ? 'page' : null);
+      if (n.id === 'tunnel') setAttr($('use', btn), 'href', active ? '#i-tunnel-filled' : '#i-tunnel');
+    });
+    const badge = $('#navActivityCount');
+    const count = String(S.conns.length);
+    if (badge.textContent !== count) badge.textContent = count;
   }
 
   function go(id, focus = true) {
+    closeCustomSelect();
     const item = NAV.find((x) => x.id === id) || NAV[0];
     S.page = item.id;
     $('#page').closest('main').dataset.page = S.page;
@@ -494,39 +511,343 @@
     if (focus) $('#pageTitle').focus({ preventScroll: true });
   }
 
+  const selectControls = new WeakMap();
+
+  function sourceNode(node) {
+    return node.nodeType === Node.ELEMENT_NODE && node.classList.contains('sky-sel-wrap')
+      ? node.firstElementChild : node;
+  }
+
+  function patchKey(node) {
+    node = sourceNode(node);
+    if (node.nodeType !== Node.ELEMENT_NODE) return node.nodeName;
+    const key = node.getAttribute('id') ?? node.getAttribute('data-key') ?? node.getAttribute('data-connection');
+    if (key !== null) return `${node.nodeName}:${key}`;
+    const action = node.getAttribute('data-act');
+    return action === null ? node.nodeName : `${node.nodeName}:${action}:${node.getAttribute('data-arg') ?? ''}`;
+  }
+
+  function patchNode(current, next) {
+    current = sourceNode(current);
+    if (current.nodeType !== Node.ELEMENT_NODE) {
+      if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
+      return;
+    }
+    const tag = current.localName;
+    if (tag === 'svg' && current.isEqualNode(next)) return;
+
+    const select = tag === 'select' && selectControls.get(current);
+    if (select) hideNativeSelect(next);
+    const selectedIndex = select ? next.selectedIndex : null;
+    const selectedValue = select ? next.value : null;
+    const field = tag === 'textarea' || (tag === 'input' && current.type !== 'file');
+    const focused = field && current === document.activeElement;
+    const value = field ? (focused ? current.value : next.value) : null;
+    const range = focused ? [current.selectionStart, current.selectionEnd, current.selectionDirection] : null;
+    const hostDisabled = current.hasAttribute('data-host-disabled');
+    if (hostDisabled) setAttr(current, 'data-host-disabled', next.disabled ? 'template' : 'true');
+    for (const name of current.getAttributeNames()) {
+      if (hostDisabled && (name === 'disabled' || name === 'data-host-disabled')) continue;
+      if (!next.hasAttribute(name)) current.removeAttribute(name);
+    }
+    for (const { name, value } of next.attributes) setAttr(current, name, value);
+    patchChildren(current, next);
+    if (field && current.value !== value) {
+      current.value = value;
+      if (typeof range?.[0] === 'number') current.setSelectionRange(...range);
+    }
+    if (select) {
+      if ((!hostDisabled || select.renderedValue !== selectedValue) && current.selectedIndex !== selectedIndex) {
+        current.selectedIndex = selectedIndex;
+      }
+      select.renderedIndex = selectedIndex;
+      select.renderedValue = selectedValue;
+    }
+  }
+
+  function patchChildren(parent, nextParent) {
+    let current = parent.firstChild;
+    let next = nextParent.firstChild;
+    while (current && next && patchKey(current) === patchKey(next)) {
+      patchNode(current, next);
+      current = current.nextSibling;
+      next = next.nextSibling;
+    }
+    if (!next) {
+      while (current) {
+        const stale = current;
+        current = current.nextSibling;
+        stale.remove();
+      }
+      return;
+    }
+    if (!current) {
+      while (next) {
+        const added = next;
+        next = next.nextSibling;
+        parent.append(added);
+      }
+      return;
+    }
+
+    const previous = current.previousSibling;
+    const byKey = new Map();
+    for (let node = parent.lastChild; node !== previous; node = node.previousSibling) {
+      const key = patchKey(node);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(node);
+    }
+    const pairs = [];
+    for (; next; next = next.nextSibling) pairs.push([next, byKey.get(patchKey(next))?.pop()]);
+    for (const remaining of byKey.values()) for (const stale of remaining) stale.remove();
+    let before = previous ? previous.nextSibling : parent.firstChild;
+    for (const [desired, match] of pairs) {
+      if (!match) parent.insertBefore(desired, before);
+      else {
+        if (match !== before) {
+          if (before?.nextSibling === match && before.nodeType === Node.TEXT_NODE && !before.nodeValue.trim()) {
+            parent.insertBefore(before, match.nextSibling);
+          } else {
+            parent.insertBefore(match, before);
+          }
+        }
+        patchNode(match, desired);
+        before = match.nextSibling;
+      }
+    }
+  }
+
+  function patchHtml(parent, html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    patchChildren(parent, template.content);
+  }
+
   function render() {
     const page = $('#page');
-    const focused = document.activeElement;
-    const needsFocus = page.contains(focused);
-    const focusData = focused?.dataset;
-    const range = focused?.selectionStart;
-    const rangeEnd = focused?.selectionEnd;
     const { html } = PAGES[S.page]();
-    const hero = S.page === 'overview' && $('.hero-unified', page);
-    if (hero) {
-      // Keep the effect and its controls mounted while the dashboard refreshes.
-      const template = document.createElement('template');
-      template.innerHTML = html;
-      const next = $('.hero-unified', template.content);
-      hero.dataset.running = next.dataset.running;
-      $('.core-info', hero).replaceWith($('.core-info', next));
-      const power = $('.power', hero);
-      const nextPower = $('.power', next);
-      for (const name of ['class', 'title', 'aria-label', 'aria-checked']) power.setAttribute(name, nextPower.getAttribute(name));
-      while (hero.nextElementSibling) hero.nextElementSibling.remove();
-      hero.after(...[...next.parentElement.children].slice(1));
-    } else {
+    if (S.page !== lastRenderedPage) {
+      closeCustomSelect();
       page.innerHTML = html;
+      lastRenderedPage = S.page;
+    } else if (html === lastRenderedHtml) {
+      syncCustomSelects(page);
+      return;
+    } else {
+      const focused = document.activeElement;
+      patchHtml(page, html);
+      if (document.activeElement !== focused && focused !== document.body) restorePageFocus(page, focused);
     }
-    if (!needsFocus) return;
-    const byId = focused.id && document.getElementById(focused.id);
+    lastRenderedHtml = html;
+    syncCustomSelects(page);
+  }
+
+  function restorePageFocus(page, focused) {
+    if (focused.isConnected) {
+      if (page.contains(focused) && !focused.disabled) focused.focus({ preventScroll: true });
+      return;
+    }
+    const focusData = focused?.dataset;
+    const byId = focused.id && $(`#${CSS.escape(focused.id)}`, page);
     const matching = [...page.querySelectorAll('[data-act]')].filter((node) =>
       focusData?.act && node.dataset.act === focusData.act && !node.disabled);
     const replacement = (byId && !byId.disabled && byId) || matching.find((node) => node.dataset.arg === focusData.arg) ||
       (focusData?.act === 'moveRule' && matching.find((node) => node.dataset.arg.split(':')[0] === focusData.arg.split(':')[0]));
     (replacement || $('#pageTitle')).focus({ preventScroll: true });
-    if (replacement && typeof range === 'number') replacement.setSelectionRange(range, rangeEnd);
   }
+
+  /* ---------- Selects ---------- */
+  let selectPortal;
+  let openSelect;
+
+  function hideNativeSelect(select) {
+    select.classList.add('sky-sel-native');
+    select.tabIndex = -1;
+    select.setAttribute('aria-hidden', 'true');
+  }
+
+  function enhanceSelect(select) {
+    const wrap = document.createElement('span');
+    wrap.className = 'sky-sel-wrap';
+    wrap.innerHTML = `<button type="button" class="sky-sel-trigger" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="skySelectList"><span class="sky-sel-val"></span><span class="sky-sel-arrow">${icon('arrow-down')}</span></button>`;
+    const trigger = wrap.firstElementChild;
+    const control = { trigger, label: trigger.firstElementChild, renderedIndex: select.selectedIndex, renderedValue: select.value };
+    select.before(wrap);
+    wrap.prepend(select);
+    hideNativeSelect(select);
+    selectControls.set(select, control);
+    trigger.addEventListener('click', () => {
+      if (openSelect?.select === select) closeCustomSelect(true);
+      else openCustomSelect(select, trigger);
+    });
+    return control;
+  }
+
+  function syncCustomSelects(root = document) {
+    if (openSelect && !openSelect.select.isConnected) closeCustomSelect();
+    for (const select of root.querySelectorAll('select')) {
+      const { trigger, label } = selectControls.get(select) || enhanceSelect(select);
+      const value = select.selectedOptions[0]?.label ?? '';
+      if (label.textContent !== value) label.textContent = value;
+      const fieldLabel = select.labels[0];
+      const name = select.getAttribute('aria-label') ?? (fieldLabel && [...fieldLabel.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.nodeValue).join('').trim());
+      setAttr(trigger, 'aria-label', name || null);
+      setAttr(trigger, 'aria-labelledby', select.getAttribute('aria-labelledby'));
+      setAttr(trigger, 'aria-describedby', select.getAttribute('aria-describedby'));
+      if (trigger.disabled !== select.disabled) trigger.disabled = select.disabled;
+      if (openSelect?.select !== select) continue;
+      if (select.disabled) closeCustomSelect();
+      else refreshSelectMenu();
+    }
+  }
+
+  function openCustomSelect(select, trigger, direction = 1) {
+    if (select.disabled) return;
+    closeCustomSelect();
+    if (!selectPortal) {
+      selectPortal = document.createElement('div');
+      selectPortal.id = 'skySelectPortal';
+      selectPortal.innerHTML = '<div id="skySelectList" class="sky-sel-menu" role="listbox"></div>';
+      document.body.append(selectPortal);
+      selectPortal.addEventListener('mousedown', (event) => {
+        if (event.target.closest('.sky-sel-opt')) event.preventDefault();
+      });
+      selectPortal.addEventListener('click', (event) => {
+        const option = event.target.closest('.sky-sel-opt');
+        if (option) chooseSelectOption(Number(option.dataset.index));
+      });
+    }
+    const menu = selectPortal.firstElementChild;
+    // A scroll queued before the click may be delivered after the menu opens.
+    const scrollOffsets = new Map();
+    for (let ancestor = trigger.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      scrollOffsets.set(ancestor, [ancestor.scrollLeft, ancestor.scrollTop]);
+    }
+    openSelect = { select, trigger, menu, scrollOffsets, activeIndex: -1, markup: null };
+    selectPortal.hidden = false;
+    trigger.classList.add('is-open');
+    trigger.setAttribute('aria-expanded', 'true');
+    trigger.focus({ preventScroll: true });
+    setAttr(menu, 'aria-label', trigger.getAttribute('aria-label'));
+    setAttr(menu, 'aria-labelledby', trigger.getAttribute('aria-labelledby'));
+    refreshSelectMenu(direction);
+  }
+
+  function closeCustomSelect(restore = false) {
+    if (!openSelect) return;
+    const { trigger } = openSelect;
+    openSelect = null;
+    selectPortal.hidden = true;
+    trigger.classList.remove('is-open');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.removeAttribute('aria-activedescendant');
+    if (restore && trigger.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
+  }
+
+  function placeSelectMenu(menu, rect) {
+    const width = document.documentElement.clientWidth;
+    const height = document.documentElement.clientHeight;
+    const edge = 8;
+    const gap = 6;
+    const below = height - rect.bottom - edge - gap;
+    const above = rect.top - edge - gap;
+    menu.style.minWidth = `${Math.min(rect.width, width - edge * 2)}px`;
+    menu.style.removeProperty('--sky-sel-space');
+    const flip = menu.offsetHeight > below && above > below;
+    menu.style.setProperty('--sky-sel-space', `${Math.max(0, flip ? above : below)}px`);
+    menu.style.left = `${Math.max(edge, Math.min(rect.left, width - edge - menu.offsetWidth))}px`;
+    menu.style.top = `${flip ? Math.max(edge, rect.top - gap - menu.offsetHeight) : rect.bottom + gap}px`;
+  }
+
+  function refreshSelectMenu(direction = 1) {
+    const { select, trigger, menu, activeIndex, markup, anchor } = openSelect;
+    const html = [...select.options].map((option, i) => {
+      const selected = i === select.selectedIndex;
+      return `<button type="button" id="skySelectOption-${i}" class="sky-sel-opt${selected ? ' is-selected' : ''}" role="option" aria-selected="${selected}" tabindex="-1" data-index="${i}" ${option.matches(':disabled') ? 'disabled' : ''}><span>${esc(option.label)}</span>${selected ? icon('check') : ''}</button>`;
+    }).join('');
+    const rect = trigger.getBoundingClientRect();
+    openSelect.anchor = rect;
+    if (markup === html) {
+      if (rect.left !== anchor.left || rect.top !== anchor.top || rect.width !== anchor.width || rect.height !== anchor.height) {
+        placeSelectMenu(menu, rect);
+      }
+      return;
+    }
+    openSelect.markup = html;
+    patchHtml(menu, html);
+    placeSelectMenu(menu, rect);
+    const enabled = [...menu.children].filter((option) => !option.disabled);
+    const candidates = [menu.children[activeIndex], menu.children[select.selectedIndex], direction < 0 ? enabled.at(-1) : enabled[0]];
+    highlightSelectOption(candidates.find((option) => option && !option.disabled));
+  }
+
+  function highlightSelectOption(option) {
+    const { trigger, menu, activeIndex } = openSelect;
+    menu.children[activeIndex]?.classList.remove('is-active');
+    openSelect.activeIndex = option ? Number(option.dataset.index) : -1;
+    setAttr(trigger, 'aria-activedescendant', option?.id ?? null);
+    if (option) {
+      option.classList.add('is-active');
+      option.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function chooseSelectOption(index) {
+    if (!openSelect) return;
+    const { select } = openSelect;
+    const option = select.options[index];
+    if (!option || select.disabled || option.matches(':disabled')) return;
+    closeCustomSelect(true);
+    select.value = option.value;
+    if (select.selectedIndex !== index) select.selectedIndex = index;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    syncCustomSelects();
+  }
+
+  function handleSelectKey(event) {
+    const { key, target } = event;
+    const direction = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0;
+    if (openSelect && key === 'Escape') {
+      event.preventDefault();
+      closeCustomSelect(true);
+      return true;
+    }
+    if (openSelect && key === 'Tab') closeCustomSelect();
+    if (!target.matches('.sky-sel-trigger')) return false;
+    if (direction) {
+      event.preventDefault();
+      if (!openSelect) openCustomSelect(target.previousElementSibling, target, direction);
+      else {
+        const { menu, activeIndex } = openSelect;
+        for (let i = activeIndex + direction; i >= 0 && i < menu.children.length; i += direction) {
+          if (menu.children[i].disabled) continue;
+          highlightSelectOption(menu.children[i]);
+          break;
+        }
+      }
+      return true;
+    }
+    if (openSelect && (key === 'Enter' || key === ' ')) {
+      event.preventDefault();
+      chooseSelectOption(openSelect.activeIndex);
+      return true;
+    }
+    return false;
+  }
+
+  document.addEventListener('pointerdown', (event) => {
+    if (openSelect && !openSelect.trigger.contains(event.target) && !selectPortal.contains(event.target)) closeCustomSelect();
+  });
+  document.addEventListener('focusin', (event) => {
+    if (openSelect && event.target !== openSelect.trigger && !selectPortal.contains(event.target)) closeCustomSelect();
+  });
+  window.addEventListener('resize', () => closeCustomSelect());
+  window.addEventListener('scroll', (event) => {
+    const source = event.target === window || event.target === document ? document.scrollingElement : event.target;
+    const offset = openSelect?.scrollOffsets.get(source);
+    if (offset && (source.scrollLeft !== offset[0] || source.scrollTop !== offset[1])) closeCustomSelect();
+  }, true);
 
   /* ---------- Pages ---------- */
   const PAGES = {
@@ -649,7 +970,7 @@
         </section>
         <div class="px-groups" role="group" aria-label="策略组">
           ${S.groups.map((x, i) => `
-            <button type="button" class="px-group" data-act="selectGroup" data-arg="${i}" aria-pressed="${i === S.groupIdx}">
+            <button type="button" class="px-group" data-key="${esc(x.name)}" data-act="selectGroup" data-arg="${i}" aria-pressed="${i === S.groupIdx}">
               <b>${esc(x.name)}</b><span class="group-count" aria-label="${x.all.length} 个节点">${x.all.length}</span>
               <span class="group-current">${esc(x.now)}</span>
             </button>`).join('')}
@@ -668,7 +989,7 @@
               const measured = n.isGroup ? findNode(resolveNode(n.name)) : n;
               const testing = S.testing.has(measured);
               const fav = S.favorites.has(n.name);
-              return `<div class="node ${selected ? 'selected' : ''}">
+              return `<div class="node ${selected ? 'selected' : ''}" data-key="${esc(n.name)}">
                 <span class="node-region">${ccBadge(nodeCC(n.name, n.isGroup), 32)}${selected ? icon('check') : ''}</span>
                 ${g.type === 'Selector'
                   ? `<button type="button" class="nm" data-act="pickNode" data-arg="${esc(n.name)}" aria-pressed="${selected}">${esc(n.name)}</button>`
@@ -696,7 +1017,7 @@
           ${S.profiles.map((p) => {
             const pct = p.total ? Math.min(100, (p.used / p.total) * 100) : 0;
             const wgBound = S.tunnel.config && S.tunnel.profileId === p.id;
-            return `<div class="card pf ${p.id === S.activeProfileId ? 'active' : ''}">
+            return `<div class="card pf ${p.id === S.activeProfileId ? 'active' : ''}" data-key="${p.id}">
               <div class="pf-top">
                 <div class="pf-ico">${icon(p.url.startsWith('file') ? 'file' : 'link')}</div>
                 <div class="t"><b>${esc(p.name)}</b><span>${esc(p.url)}</span></div>
@@ -766,7 +1087,7 @@
                 <thead><tr><th>启用</th><th>顺序</th><th>类型</th><th>匹配内容</th><th>策略</th><th>作用域</th><th>操作</th></tr></thead>
                 <tbody>
                   ${rows.map((r, idx) => `
-                    <tr>
+                    <tr data-key="${r.id}">
                       <td>${switchButton(`启用规则 ${r.payload || r.type}`, r.enabled, 'toggleRule', r.id)}</td>
                       <td class="dim">${ordered.indexOf(r) + 1}</td>
                       <td><span class="rule-type">${esc(r.type)}</span></td>
@@ -966,15 +1287,6 @@
 
       return {
         html: `
-        <div class="card workspace-head set-head">
-          <nav class="set-nav" aria-label="设置分类">
-            ${[['appearance', '外观与主题'], ['network', '网络与 DNS 覆写'], ['tools', '工具与诊断'], ['backup', '备份与恢复'], ['about', '关于与版本']].map(([k, l]) =>
-              `<a href="#set-${k}" class="${S.activeSetNav === k ? 'on' : ''}" data-act="setJump" data-arg="${k}" ${S.activeSetNav === k ? 'aria-current="location"' : ''}>${l}</a>`
-            ).join('')}
-          </nav>
-          <button class="btn" data-act="openLogsDrawer">${icon('log')}实时日志</button>
-        </div>
-
           <div>
             ${sec('appearance', '外观与主题', [
               row('主题风格', '纯白无灰（默认）、深邃暗色、纯黑 OLED', `
@@ -1011,6 +1323,7 @@
             ${sec('backup', '备份与恢复', [
               row('WebDAV 服务地址', esc(S.webdav.url), `<span class="chip">演示地址</span>`),
               row('版本化备份快照', `${S.webdav.snapshots.length} 个演示快照。${BACKUP_POLICY}。`, `<button class="btn sm primary" data-act="openSnapshotsModal">${icon('cloud')}管理备份快照</button>`),
+              row('实时日志', '查看内核运行日志', `<button class="btn sm" data-act="openLogsDrawer">${icon('log')}查看日志</button>`),
             ])}
 
             ${sec('about', '关于与版本', [
@@ -1022,7 +1335,7 @@
   };
 
   /* ---------- Drawer & Modal ---------- */
-  const focusable = 'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+  const focusable = 'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled, .sky-sel-native), textarea:not(:disabled), [tabindex="0"]';
 
   function syncOverlays() {
     const modalOpen = !$('#modalWrap').inert;
@@ -1042,18 +1355,21 @@
   }
 
   function openDrawer(html) {
+    closeCustomSelect();
     const drawer = $('#drawer');
     if (!drawer.classList.contains('open')) drawerReturn = document.activeElement;
     $('#drawerInner').innerHTML = html;
     drawer.classList.add('open');
     $('#scrim').classList.add('open');
     syncOverlays();
+    syncCustomSelects(drawer);
     $(focusable, drawer)?.focus();
   }
 
   function closeDrawer() {
     const drawer = $('#drawer');
     if (!drawer.classList.contains('open')) return;
+    closeCustomSelect();
     drawer.classList.remove('open');
     $('#scrim').classList.remove('open');
     syncOverlays();
@@ -1062,6 +1378,7 @@
   }
 
   function openModal({ title, sub = '', body, foot = '' }) {
+    closeCustomSelect();
     const wrap = $('#modalWrap');
     if (wrap.inert) modalReturn = document.activeElement;
     modalRevision += 1;
@@ -1073,12 +1390,14 @@
     wrap.inert = false;
     wrap.setAttribute('aria-hidden', 'false');
     syncOverlays();
+    syncCustomSelects(wrap);
     ($(focusable, $('#modalBody')) || $('#modalCloseBtn')).focus();
   }
 
   function closeModal() {
     const wrap = $('#modalWrap');
     if (wrap.inert) return;
+    closeCustomSelect();
     modalRevision += 1;
     wrap.classList.remove('open');
     wrap.inert = true;
@@ -1129,15 +1448,22 @@
     if (!S.logPaused) renderLogs();
   }
 
+  const logMarkup = new WeakMap();
+
   function renderLogs() {
     const box = $('#drawerLogBox');
     if (!box) return;
     const rows = (S.logPaused ? S.logSnapshot : S.logs).filter((log) =>
       S.logFilter === 'all' || S.logFilter === log.lv);
-    const scroll = box.scrollTop;
-    box.innerHTML = rows.map((l) => `<div class="log-line"><span class="t">${l.time}</span><span class="lv ${l.lv}">${l.lv.toUpperCase()}</span><span class="m">${esc(l.msg)}</span></div>`).join('')
+    const html = rows.map((l) => `<div class="log-line"><span class="t">${l.time}</span><span class="lv ${l.lv}">${l.lv.toUpperCase()}</span><span class="m">${esc(l.msg)}</span></div>`).join('')
       || '<p class="empty-state">此级别暂无日志</p>';
-    box.scrollTop = S.logFollow ? box.scrollHeight : scroll;
+    if (html !== logMarkup.get(box)) {
+      const scroll = box.scrollTop;
+      patchHtml(box, html);
+      logMarkup.set(box, html);
+      if (!S.logFollow) box.scrollTop = scroll;
+    }
+    if (S.logFollow) box.scrollTop = box.scrollHeight;
   }
 
   function openLogsDrawer() {
@@ -1637,16 +1963,6 @@
         document.documentElement.dataset.compact = S.compact ? 'true' : 'false';
         render();
         break;
-      case 'setJump':
-        S.activeSetNav = arg;
-        document.getElementById('set-' + arg)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-        document.querySelectorAll('.set-nav a').forEach((el) => {
-          const current = el.dataset.arg === arg;
-          el.classList.toggle('on', current);
-          if (current) el.setAttribute('aria-current', 'location');
-          else el.removeAttribute('aria-current');
-        });
-        break;
       case 'flushDns': toast('演示反馈：已模拟清空 DNS 缓存'); break;
       case 'runGc': S.memMb = 36.4; toast('演示反馈：已模拟释放内核内存'); render(); break;
       case 'openLogsDrawer': openLogsDrawer(); break;
@@ -1813,6 +2129,7 @@
   });
 
   document.addEventListener('keydown', (e) => {
+    if (handleSelectKey(e)) return;
     const modal = $('#modalWrap').inert ? null : $('#modalDialog');
     const drawer = $('#drawer').inert ? null : $('#drawer');
     const overlay = modal || drawer;
