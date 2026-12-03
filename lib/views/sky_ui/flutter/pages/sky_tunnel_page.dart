@@ -186,9 +186,10 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
           else
             '待启用',
           if (tunnel.errorCode?.isNotEmpty ?? false) tunnel.errorCode!,
-          if (tunnel.received > 0 || tunnel.sent > 0)
-            '已接收 ${fmtBytes(tunnel.received)} / 已发送 ${fmtBytes(tunnel.sent)}',
         ].join(' · '),
+        detail: tunnel.received > 0 || tunnel.sent > 0
+            ? '↓\u00a0${_nbsp(fmtBytes(tunnel.received))} · ↑\u00a0${_nbsp(fmtBytes(tunnel.sent))}'
+            : null,
       ),
     ];
     return Center(
@@ -762,10 +763,13 @@ class _TunnelHeader extends StatelessWidget {
   }
 }
 
+String _nbsp(String value) => value.replaceAll(' ', '\u00a0');
+
 class _Fact extends StatefulWidget {
-  const _Fact({required this.label, required this.value});
+  const _Fact({required this.label, required this.value, this.detail});
   final String label;
   final String value;
+  final String? detail;
 
   @override
   State<_Fact> createState() => _FactState();
@@ -804,6 +808,18 @@ class _FactState extends State<_Fact> {
                 style: theme.textStyle(size: 14, weight: 650, color: theme.ink),
               ),
             ),
+            if (widget.detail != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                widget.detail!,
+                style: theme.textStyle(
+                  size: 12,
+                  color: theme.ink3,
+                  tabularFigures: true,
+                  height: 1.35,
+                ),
+              ),
+            ],
           ],
         ),
       ),
