@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -268,9 +269,9 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
     final theme = SkyTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 16,
+      spacing: 12,
       children: [
-        _workspace(theme),
+        _workspace(),
         LayoutBuilder(
           builder: (_, constraints) {
             final rules = _ruleTable(theme);
@@ -278,16 +279,19 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
             if (constraints.maxWidth < 900) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 16,
+                spacing: 12,
                 children: [rules, tester],
               );
             }
             return Row(
               crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 16,
+              spacing: 12,
               children: [
                 Expanded(child: rules),
-                SizedBox(width: 304, child: tester),
+                SizedBox(
+                  width: math.min(304, constraints.maxWidth * .28),
+                  child: tester,
+                ),
               ],
             );
           },
@@ -296,57 +300,44 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
     );
   }
 
-  Widget _workspace(SkyThemeData theme) {
+  Widget _workspace() {
     final snapshot = widget.snapshot;
-    final profile = activeProfile(snapshot)?.name ?? '未选择配置';
-    final note = switch (_scope) {
-      'global' => '全局追加规则先于订阅规则匹配，可按配置排除。',
-      'sets' => '规则集按其 RULE-SET 引用所在位置匹配。',
-      _ => '仅适用于「$profile」。配置追加规则先于全局追加规则匹配。',
-    };
     return SkyCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 9,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 8,
         children: [
+          SkySegmentedControl<String>(
+            value: _scope,
+            options: _scopes,
+            onChanged: (scope) => setState(() => _scope = scope),
+          ),
           Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
+            spacing: 8,
             runSpacing: 8,
             children: [
-              SkySegmentedControl<String>(
-                value: _scope,
-                options: _scopes,
-                onChanged: (scope) => setState(() => _scope = scope),
+              SkyButton(
+                icon: const SkyIcon(SkyIcons.filter),
+                onPressed: _focusTester,
+                child: const Text('规则测试'),
               ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  SkyButton(
-                    icon: const SkyIcon(SkyIcons.filter),
-                    onPressed: _focusTester,
-                    child: const Text('规则测试'),
-                  ),
-                  if (_scope != 'sets')
-                    SkyButton(
-                      variant: SkyButtonVariant.primary,
-                      icon: const SkyIcon(SkyIcons.plus),
-                      onPressed:
-                          snapshot.actions.contains('ruleAdd') &&
-                              (_scope != 'profile' ||
-                                  snapshot.activeProfileId != null)
-                          ? _openDraft
-                          : null,
-                      child: const Text('新增规则'),
-                    ),
-                ],
-              ),
+              if (_scope != 'sets')
+                SkyButton(
+                  variant: SkyButtonVariant.primary,
+                  icon: const SkyIcon(SkyIcons.plus),
+                  onPressed:
+                      snapshot.actions.contains('ruleAdd') &&
+                          (_scope != 'profile' ||
+                              snapshot.activeProfileId != null)
+                      ? _openDraft
+                      : null,
+                  child: const Text('新增规则'),
+                ),
             ],
           ),
-          ColoredBox(color: theme.line, child: const SizedBox(height: 1)),
-          Text(note, style: theme.textStyle(size: 13, color: theme.ink2)),
         ],
       ),
     );
@@ -389,7 +380,7 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: theme.cardPadding,
+                padding: theme.cardPadding.copyWith(top: 12, bottom: 12),
                 child: Row(
                   spacing: 10,
                   children: [
@@ -632,6 +623,7 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
         ? null
         : _match(widget.snapshot, _testedHost);
     return SkyCard(
+      padding: theme.cardPadding.copyWith(top: 12, bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
@@ -797,8 +789,26 @@ class _RuleDraftState extends State<_RuleDraft> {
   final _payload = TextEditingController();
   String _type = _ruleTypes.keys.first;
   late String _target = widget.targets.first;
+  late Map<String, String> _targetOptions;
   String? _error;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetOptions = {for (final target in widget.targets) target: target};
+  }
+
+  @override
+  void didUpdateWidget(covariant _RuleDraft oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!listEquals(oldWidget.targets, widget.targets)) {
+      _targetOptions = {for (final target in widget.targets) target: target};
+      if (!_targetOptions.containsKey(_target)) {
+        _target = widget.targets.first;
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -876,9 +886,7 @@ class _RuleDraftState extends State<_RuleDraft> {
                   SkySelect<String>(
                     key: const ValueKey('sky-rule-target'),
                     value: _target,
-                    options: {
-                      for (final target in widget.targets) target: target,
-                    },
+                    options: _targetOptions,
                     label: '目标策略',
                     onChanged: (target) => setState(() => _target = target),
                   ),

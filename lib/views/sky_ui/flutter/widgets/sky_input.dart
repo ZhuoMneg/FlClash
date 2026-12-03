@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -168,16 +169,18 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
   OverlayEntry? _entry;
   bool _hovering = false;
   int _activeIndex = 0;
+  List<MapEntry<T, String>> _openOptions = [];
 
   @override
   void didUpdateWidget(covariant SkySelect<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_entry != null &&
-        (oldWidget.options != widget.options ||
+        (!mapEquals(oldWidget.options, widget.options) ||
             oldWidget.value != widget.value ||
             widget.onChanged == null)) {
+      final entry = _entry;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _close();
+        if (mounted && identical(_entry, entry)) _close();
       });
     }
   }
@@ -204,29 +207,72 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
     }
     final overlay = Overlay.maybeOf(context);
     if (overlay == null) return;
+    final theme = SkyTheme.of(context);
+    _openOptions = widget.options.entries.toList();
+    _activeIndex = math.max(
+      0,
+      _openOptions.indexWhere((option) => option.key == widget.value),
+    );
+    _entry = OverlayEntry(
+      builder: (context) {
+        final inset = MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0;
+        final keyboardTop = inset > 0
+            ? MediaQuery.sizeOf(context).height - inset
+            : null;
+        return LayoutBuilder(
+          builder: (_, constraints) =>
+              _buildMenu(overlay, theme, constraints.biggest, keyboardTop),
+        );
+      },
+    );
+    overlay.insert(_entry!);
+    setState(() {});
+  }
+
+  Widget _buildMenu(
+    OverlayState overlay,
+    SkyThemeData theme,
+    Size overlaySize,
+    double? keyboardTop,
+  ) {
     final target = _targetKey.currentContext?.findRenderObject() as RenderBox?;
     final overlayBox = overlay.context.findRenderObject() as RenderBox?;
     if (target == null ||
         overlayBox == null ||
         !target.hasSize ||
         !overlayBox.hasSize) {
-      return;
+      return const SizedBox.shrink();
     }
     final origin = target.localToGlobal(Offset.zero, ancestor: overlayBox);
-    final overlaySize = overlayBox.size;
+    // A keyboard resize can lay out the modal after the menu in the same frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _entry != null &&
+          target.attached &&
+          overlayBox.attached &&
+          target.localToGlobal(Offset.zero, ancestor: overlayBox) != origin) {
+        _entry?.markNeedsBuild();
+      }
+    });
+    final visibleBottom = keyboardTop == null
+        ? overlaySize.height
+        : overlayBox
+              .globalToLocal(Offset(0, keyboardTop))
+              .dy
+              .clamp(0.0, overlaySize.height);
     const menuGap = 6.0;
     final below = math.max(
       0.0,
-      overlaySize.height - origin.dy - target.size.height - 8 - menuGap,
+      visibleBottom - origin.dy - target.size.height - 8 - menuGap,
     );
     final above = math.max(0.0, origin.dy - 8 - menuGap);
     final desiredHeight = math.min(
-      widget.options.length * 36.0 + 14,
+      _openOptions.length * 36.0 + 14,
       math.min(280.0, overlaySize.height * .45),
     );
     final openAbove = desiredHeight > below && above > below;
     final menuHeight = math.min(desiredHeight, openAbove ? above : below);
-    if (menuHeight <= 14) return;
+    if (menuHeight <= 14) return const SizedBox.shrink();
     final width = math.min(
       math.max(target.size.width, 180.0),
       math.max(0.0, overlaySize.width - 16),
@@ -234,69 +280,55 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
     final horizontalOffset = (origin.dx + width + 8 > overlaySize.width)
         ? overlaySize.width - 8 - origin.dx - width
         : math.max(0.0, 8 - origin.dx);
-    final theme = SkyTheme.of(context);
-    final keys = widget.options.keys.toList();
-    _activeIndex = math.max(0, keys.indexOf(widget.value));
-    _entry = OverlayEntry(
-      builder: (_) => Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: _close,
-            ),
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: _close,
           ),
-          CompositedTransformFollower(
-            link: _link,
-            showWhenUnlinked: false,
-            targetAnchor: openAbove ? Alignment.topLeft : Alignment.bottomLeft,
-            followerAnchor: Alignment.topLeft,
-            offset: Offset(
-              horizontalOffset,
-              openAbove ? -menuHeight - menuGap : menuGap,
-            ),
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: width,
-                height: menuHeight,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: menuHeight),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: theme.panel,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: theme.lineStrong),
-                      boxShadow: theme.selectShadow,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (
-                              var index = 0;
-                              index < widget.options.length;
-                              index++
-                            )
-                              _SkySelectOption(
-                                label: widget.options.values.elementAt(index),
-                                selected:
-                                    widget.options.keys.elementAt(index) ==
-                                    widget.value,
-                                active: index == _activeIndex,
-                                theme: theme,
-                                onTap: () {
-                                  final value = widget.options.keys.elementAt(
-                                    index,
-                                  );
-                                  _close();
-                                  widget.onChanged?.call(value);
-                                },
-                              ),
-                          ],
-                        ),
+        ),
+        CompositedTransformFollower(
+          link: _link,
+          showWhenUnlinked: false,
+          targetAnchor: openAbove ? Alignment.topLeft : Alignment.bottomLeft,
+          followerAnchor: Alignment.topLeft,
+          offset: Offset(
+            horizontalOffset,
+            openAbove ? -menuHeight - menuGap : menuGap,
+          ),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              height: menuHeight,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: menuHeight),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: theme.panel,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: theme.lineStrong),
+                    boxShadow: theme.selectShadow,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final (index, option) in _openOptions.indexed)
+                            _SkySelectOption(
+                              label: option.value,
+                              selected: option.key == widget.value,
+                              active: index == _activeIndex,
+                              theme: theme,
+                              onTap: () {
+                                _close();
+                                widget.onChanged?.call(option.key);
+                              },
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -304,11 +336,9 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
-    overlay.insert(_entry!);
-    setState(() {});
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -321,8 +351,8 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
         event.logicalKey == LogicalKeyboardKey.space) {
       if (_entry == null) {
         _open();
-      } else if (widget.options.isNotEmpty) {
-        final value = widget.options.keys.elementAt(_activeIndex);
+      } else if (_openOptions.isNotEmpty) {
+        final value = _openOptions[_activeIndex].key;
         _close();
         widget.onChanged?.call(value);
       }
@@ -338,8 +368,8 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
             ? 1
             : -1;
         _activeIndex =
-            (_activeIndex + direction + widget.options.length) %
-            widget.options.length;
+            (_activeIndex + direction + _openOptions.length) %
+            _openOptions.length;
         _entry?.markNeedsBuild();
       }
       return KeyEventResult.handled;
@@ -368,6 +398,7 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
             enabled: enabled,
             expanded: isOpen,
             child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: enabled
                   ? () {
                       _focusNode.requestFocus();
@@ -400,6 +431,7 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Flexible(
                         child: Text(

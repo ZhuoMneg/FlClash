@@ -154,6 +154,13 @@ Finder _row(String id, {String scope = 'profile'}) =>
 Finder _field(String key) =>
     find.descendant(of: _key(key), matching: find.byType(EditableText));
 
+Finder _menuOption(String label) => find
+    .descendant(
+      of: find.byType(CompositedTransformFollower),
+      matching: find.text(label),
+    )
+    .hitTestable();
+
 SkyButton _button(WidgetTester tester, String label) =>
     tester.widget<SkyButton>(
       find
@@ -288,18 +295,21 @@ void main() {
     },
   );
 
-  testWidgets('scopes show their notes, actions and active profile', (
+  testWidgets('switching scopes shows their rules and available actions', (
     tester,
   ) async {
     await _pumpPage(tester, dispatch: dispatch);
-    expect(find.text('仅适用于「Main」。配置追加规则先于全局追加规则匹配。'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('规则命中测试器')).dx,
+      greaterThan(tester.getTopRight(_key('sky-routing-search')).dx),
+    );
+    expect(_row('exact'), findsOneWidget);
     expect(_row('other'), findsNothing);
     expect(find.text('共 5 条'), findsOneWidget);
     await _tapText(tester, '全局规则');
-    expect(find.text('全局追加规则先于订阅规则匹配，可按配置排除。'), findsOneWidget);
+    expect(_row('keyword', scope: 'global'), findsOneWidget);
     expect(find.text('共 6 条'), findsOneWidget);
     await _tapText(tester, '规则集');
-    expect(find.text('规则集按其 RULE-SET 引用所在位置匹配。'), findsOneWidget);
     expect(find.text('streaming · 174 条'), findsOneWidget);
     expect(find.text('新增规则'), findsNothing);
     expect(_key('sky-rule-删除-streaming'), findsNothing);
@@ -317,7 +327,7 @@ void main() {
       dispatch: dispatch,
       data: _snapshot(activeId: null),
     );
-    expect(find.text('仅适用于「未选择配置」。配置追加规则先于全局追加规则匹配。'), findsOneWidget);
+    expect(find.text('共 0 条'), findsOneWidget);
     expect(_button(tester, '新增规则').onPressed, isNull);
     await _tapText(tester, '全局规则');
     expect(_button(tester, '新增规则').onPressed, isNotNull);
@@ -426,6 +436,10 @@ void main() {
         compact: true,
       );
       expect(tester.getSize(_row('imported')).height, 37);
+      expect(
+        tester.getTopLeft(find.text('规则命中测试器')).dy,
+        greaterThan(tester.getBottomLeft(_row('catchall')).dy),
+      );
       expect(find.text('顺序'), findsNothing);
       expect(find.text('策略'), findsNothing);
       await _tap(
@@ -487,7 +501,7 @@ void main() {
   testWidgets(
     'draft validates payload, uses scoped targets and dispatches trimmed content',
     (tester) async {
-      await _pumpPage(tester, dispatch: dispatch);
+      await _pumpPage(tester, dispatch: dispatch, size: const Size(950, 440));
       await _tapText(tester, '新增规则');
       expect(find.text('保存至配置规则'), findsOneWidget);
       expect(
@@ -498,15 +512,35 @@ void main() {
       expect(find.text('请输入匹配内容。'), findsOneWidget);
       expect(calls, isEmpty);
       await _tap(tester, _key('sky-rule-type'));
-      await _tap(tester, find.text('DOMAIN').hitTestable());
-      await tester.enterText(_field('sky-rule-payload'), '  new.example  ');
+      await _tap(tester, _menuOption('DOMAIN'));
+      final payload = _field('sky-rule-payload');
+      await tester.enterText(payload, '  new.example  ');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 160);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_key('sky-rule-target'));
+      await tester.pump();
+      expect(tester.widget<EditableText>(payload).focusNode.hasFocus, isTrue);
+      final target = tester.getRect(_key('sky-rule-target'));
+      await tester.tapAt(target.topRight + const Offset(-2, 2));
+      await tester.pump();
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      for (final label in ['Proxy', 'Auto', 'DIRECT', 'REJECT']) {
+        expect(_menuOption(label), findsOneWidget);
+      }
+      expect(
+        tester.getBottomLeft(_menuOption('REJECT')).dy,
+        lessThan(tester.getTopLeft(_key('sky-rule-target')).dy),
+      );
+      await _tap(tester, _menuOption('REJECT'));
       await _tapText(tester, '添加规则');
       _expectDispatch(calls.single, 'ruleAdd', {
         'scope': 'profile',
         'profileId': 'one',
         'type': 'DOMAIN',
         'payload': 'new.example',
-        'target': 'Proxy',
+        'target': 'REJECT',
       });
       expect(find.text('新增分流规则'), findsNothing);
       await _tapText(tester, '全局规则');
@@ -563,6 +597,39 @@ void main() {
       tester.widget<EditableText>(_field('sky-rule-payload')).controller.text,
       'retry.example',
     );
+  });
+
+  testWidgets('open select survives a parent rebuilding equal options', (
+    tester,
+  ) async {
+    String? picked;
+    Widget buildSelect(List<String> targets) => WidgetsApp(
+      color: const Color(0xffffffff),
+      builder: (_, _) => SkyTheme(
+        data: const SkyThemeData(),
+        child: Overlay.wrap(
+          child: Center(
+            child: Wrap(
+              children: [
+                SkySelect<String>(
+                  value: 'Proxy',
+                  options: {for (final name in targets) name: name},
+                  onChanged: (value) => picked = value,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(buildSelect(['Proxy', 'Auto']));
+    expect(tester.getSize(find.byType(SkySelect<String>)).width, lessThan(180));
+    await _tap(tester, find.text('Proxy'));
+    expect(_menuOption('Auto'), findsOneWidget);
+    await tester.pumpWidget(buildSelect(['Auto', 'Proxy']));
+    await tester.pumpAndSettle();
+    await _tap(tester, _menuOption('Auto'));
+    expect(picked, 'Auto');
   });
 
   testWidgets(
@@ -653,6 +720,52 @@ void main() {
       expect(find.text('新增分流规则'), findsOneWidget);
     },
   );
+
+  testWidgets('preview keeps both draft menus open across traffic updates', (
+    tester,
+  ) async {
+    _size(tester);
+    await tester.pumpWidget(const ProviderScope(child: SkyPreviewApp()));
+    await _tap(tester, _key('sky-nav-routing'));
+    await _tapText(tester, '新增规则');
+    expect(find.text('新增分流规则'), findsOneWidget);
+    await _tap(tester, _key('sky-rule-type'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    await _tap(tester, _menuOption('DOMAIN-KEYWORD'));
+    final payload = _field('sky-rule-payload');
+    await tester.enterText(payload, 'preview-keyword');
+    await tester.pump();
+    expect(tester.widget<EditableText>(payload).focusNode.hasFocus, isTrue);
+    final target = _key('sky-rule-target');
+    final pill = tester.getRect(target);
+    final label = tester.getRect(
+      find.descendant(of: target, matching: find.text('Proxy')),
+    );
+    final chevron = tester.getRect(
+      find.descendant(of: target, matching: find.byType(AnimatedRotation)),
+    );
+    expect(pill.right - chevron.right, closeTo(label.left - pill.left, 1));
+    expect(chevron.center.dy, closeTo(label.center.dy, 1));
+    await tester.tap(target, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    for (final label in ['Proxy', 'Auto', 'DIRECT', 'REJECT']) {
+      expect(_menuOption(label), findsOneWidget);
+    }
+    await _tap(tester, _menuOption('Auto'));
+    await _tapText(tester, '添加规则');
+    expect(find.text('新增分流规则'), findsNothing);
+    final rule = _row('preview-rule-1');
+    for (final label in ['DOMAIN-KEYWORD', 'preview-keyword', 'Auto']) {
+      expect(
+        find.descendant(of: rule, matching: find.text(label)),
+        findsOneWidget,
+      );
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('preview adds, toggles, reorders, deletes and tests a rule', (
     tester,
