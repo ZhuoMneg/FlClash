@@ -176,18 +176,30 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
       ),
       _Fact(
         label: '网卡状态',
-        value: [
-          if (tunnel.running && hasPeer)
-            '已就绪'
-          else if (activeDirectoryIndex != null)
-            '等待回包'
-          else if (canDiscover)
-            '等待目录'
-          else
-            '待启用',
-          if (tunnel.errorCode?.isNotEmpty ?? false) tunnel.errorCode!,
-        ].join(' · '),
-        detail: tunnel.received > 0 || tunnel.sent > 0
+        value: tunnel.running &&
+                hasPeer &&
+                !(tunnel.errorCode?.isNotEmpty ?? false)
+            ? '↓\u00a0${_nbsp(fmtBytes(tunnel.received))} · ↑\u00a0${_nbsp(fmtBytes(tunnel.sent))}'
+            : [
+                if (tunnel.running && hasPeer)
+                  '已就绪'
+                else if (activeDirectoryIndex != null)
+                  '等待回包'
+                else if (canDiscover)
+                  '等待目录'
+                else
+                  '待启用',
+                if (tunnel.errorCode?.isNotEmpty ?? false) tunnel.errorCode!,
+              ].join(' · '),
+        tabularFigures:
+            tunnel.running &&
+            hasPeer &&
+            !(tunnel.errorCode?.isNotEmpty ?? false),
+        detail:
+            !(tunnel.running &&
+                    hasPeer &&
+                    !(tunnel.errorCode?.isNotEmpty ?? false)) &&
+                (tunnel.received > 0 || tunnel.sent > 0)
             ? '↓\u00a0${_nbsp(fmtBytes(tunnel.received))} · ↑\u00a0${_nbsp(fmtBytes(tunnel.sent))}'
             : null,
       ),
@@ -766,10 +778,16 @@ class _TunnelHeader extends StatelessWidget {
 String _nbsp(String value) => value.replaceAll(' ', '\u00a0');
 
 class _Fact extends StatefulWidget {
-  const _Fact({required this.label, required this.value, this.detail});
+  const _Fact({
+    required this.label,
+    required this.value,
+    this.detail,
+    this.tabularFigures = false,
+  });
   final String label;
   final String value;
   final String? detail;
+  final bool tabularFigures;
 
   @override
   State<_Fact> createState() => _FactState();
@@ -805,7 +823,12 @@ class _FactState extends State<_Fact> {
               selectionControls: emptyTextSelectionControls,
               child: Text(
                 widget.value,
-                style: theme.textStyle(size: 14, weight: 650, color: theme.ink),
+                style: theme.textStyle(
+                  size: 14,
+                  weight: 650,
+                  color: theme.ink,
+                  tabularFigures: widget.tabularFigures,
+                ),
               ),
             ),
             if (widget.detail != null) ...[
