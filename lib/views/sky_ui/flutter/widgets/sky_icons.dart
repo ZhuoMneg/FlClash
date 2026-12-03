@@ -16,6 +16,11 @@ enum SkyIcons {
   check,
   x,
   chev,
+  up,
+  down,
+  lan,
+  power,
+  refresh,
 }
 
 class SkyIcon extends StatelessWidget {
@@ -25,12 +30,14 @@ class SkyIcon extends StatelessWidget {
     this.size = 18,
     this.color,
     this.quarterTurns = 0,
+    this.strokeWidth = 1.8,
   });
 
   final SkyIcons icon;
   final double size;
   final Color? color;
   final int quarterTurns;
+  final double strokeWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -42,17 +49,18 @@ class SkyIcon extends StatelessWidget {
       quarterTurns: quarterTurns,
       child: CustomPaint(
         size: Size.square(size),
-        painter: _SkyIconPainter(icon, ink),
+        painter: _SkyIconPainter(icon, ink, strokeWidth),
       ),
     );
   }
 }
 
 class _SkyIconPainter extends CustomPainter {
-  _SkyIconPainter(this.icon, this.color);
+  _SkyIconPainter(this.icon, this.color, this.strokeWidth);
 
   final SkyIcons icon;
   final Color color;
+  final double strokeWidth;
 
   static final Map<SkyIcons, List<Path>> _paths = {
     SkyIcons.home: _parse([
@@ -87,6 +95,16 @@ class _SkyIconPainter extends CustomPainter {
     SkyIcons.check: _parse(['m5 12 5 5 9-10']),
     SkyIcons.x: _parse(['M6 6l12 12M18 6 6 18']),
     SkyIcons.chev: _parse(['m9 6 6 6-6 6']),
+    SkyIcons.up: _parse(['M12 19V5M6 11l6-6 6 6']),
+    SkyIcons.down: _parse(['M12 5v14M6 13l6 6 6-6']),
+    SkyIcons.lan: _parse([
+      'M5 4H19A2 2 0 0 1 21 6V14A2 2 0 0 1 19 16H5A2 2 0 0 1 3 14V6A2 2 0 0 1 5 4Z',
+      'M8 20h8M12 16v4',
+    ]),
+    SkyIcons.power: _parse(['M12 3v9', 'M6.3 6.3a8 8 0 1 0 11.4 0']),
+    SkyIcons.refresh: _parse([
+      'M20 11a8 8 0 0 0-14.8-4M4 4v4h4M4 13a8 8 0 0 0 14.8 4M20 20v-4h-4',
+    ]),
   };
 
   static List<Path> _parse(List<String> paths) => paths.map((source) {
@@ -103,7 +121,7 @@ class _SkyIconPainter extends CustomPainter {
     final paint = Paint()
       ..color = color
       ..style = filled ? PaintingStyle.fill : PaintingStyle.stroke
-      ..strokeWidth = 1.8
+      ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     for (final path in _paths[icon]!) {
@@ -115,7 +133,9 @@ class _SkyIconPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SkyIconPainter oldDelegate) =>
-      oldDelegate.icon != icon || oldDelegate.color != color;
+      oldDelegate.icon != icon ||
+      oldDelegate.color != color ||
+      oldDelegate.strokeWidth != strokeWidth;
 }
 
 class _PathProxy implements PathProxy {

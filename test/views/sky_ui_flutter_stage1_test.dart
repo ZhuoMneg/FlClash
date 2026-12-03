@@ -603,6 +603,8 @@ void main() {
       SkyThemeData data() =>
           tester.widget<SkyTheme>(find.byType(SkyTheme)).data;
       expect(data().mode, SkyThemeMode.light);
+      await tester.tap(_nav(SkyDestination.settings));
+      await tester.pumpAndSettle();
       final themeControl = find.byType(SkySegmentedControl<SkyThemeMode>);
       final dark = find.descendant(of: themeControl, matching: find.text('深色'));
       await tester.tap(dark);

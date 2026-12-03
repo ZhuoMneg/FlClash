@@ -1,7 +1,16 @@
+import 'dart:async';
+
+import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/providers/outbound_ip.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../bridge.dart';
+import 'models/sky_snapshot.dart';
+import 'pages/sky_overview_page.dart';
 import 'sky_shell.dart';
 import 'tokens/sky_theme.dart';
 import 'widgets/sky_button.dart';
@@ -15,10 +24,21 @@ import 'widgets/sky_switch.dart';
 import 'widgets/sky_toast.dart';
 
 class SkyNativeView extends ConsumerStatefulWidget {
-  const SkyNativeView({super.key, this.onOpenWebView, this.onOpenHome});
+  const SkyNativeView({
+    super.key,
+    this.onOpenWebView,
+    this.onOpenHome,
+    this.snapshotOverride,
+    this.onDispatchOverride,
+    this.initialDestination = SkyDestination.overview,
+  });
 
   final VoidCallback? onOpenWebView;
   final VoidCallback? onOpenHome;
+  final Map<String, Object?> Function()? snapshotOverride;
+  final FutureOr<Object?> Function(String, Map<String, Object?>)?
+  onDispatchOverride;
+  final SkyDestination initialDestination;
 
   @override
   ConsumerState<SkyNativeView> createState() => _SkyNativeViewState();
@@ -26,13 +46,154 @@ class SkyNativeView extends ConsumerStatefulWidget {
 
 class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   final _textController = TextEditingController();
-  SkyDestination _destination = SkyDestination.overview;
+  final _workbenchHeader = GlobalKey();
+  late final _bridge = SkyUiBridge(ref, context);
+  late SkyDestination _destination;
+  late SkySnapshotData _snapshot;
+  late final Timer _timer;
+  bool _hasBridgeSnapshot = false;
+  bool _pollingTunnel = false;
+  bool _refreshScheduled = false;
   String _segment = 'rule';
   String _selection = 'auto';
   bool _switchValue = true;
 
   @override
+  void initState() {
+    super.initState();
+    _destination = widget.initialDestination;
+    _snapshot = _readSnapshot();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  @override
+  void didUpdateWidget(SkyNativeView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.snapshotOverride != widget.snapshotOverride) {
+      _snapshot = _readSnapshot();
+    }
+  }
+
+  bool get _bridgeReady {
+    try {
+      return globalState.packageInfo.version.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  SkySnapshotData _readSnapshot() {
+    _hasBridgeSnapshot = false;
+    try {
+      if (widget.snapshotOverride case final snapshot?) {
+        return SkySnapshotData.fromMap(snapshot());
+      }
+      if (_bridgeReady) {
+        final snapshot = SkySnapshotData.fromMap(_bridge.snapshot());
+        _hasBridgeSnapshot = true;
+        return snapshot;
+      }
+    } catch (_) {
+      return SkySnapshotData.empty;
+    }
+    return SkySnapshotData.empty;
+  }
+
+  void _refreshSnapshot() {
+    if (mounted && _destination == SkyDestination.overview) {
+      setState(() => _snapshot = _readSnapshot());
+    }
+  }
+
+  void _scheduleRefresh() {
+    if (_refreshScheduled) return;
+    _refreshScheduled = true;
+    scheduleMicrotask(() {
+      _refreshScheduled = false;
+      _refreshSnapshot();
+    });
+  }
+
+  void _tick() {
+    if (_destination != SkyDestination.overview) return;
+    _refreshSnapshot();
+    if (widget.snapshotOverride == null &&
+        _snapshot.running &&
+        _snapshot.tunnel.enabled &&
+        _snapshot.activeProfileId != null &&
+        _snapshot.activeProfileId == _snapshot.tunnel.profileId &&
+        !_pollingTunnel) {
+      unawaited(_pollTunnel());
+    }
+  }
+
+  Future<void> _pollTunnel() async {
+    _pollingTunnel = true;
+    try {
+      await _bridge.dispatch('tunnelStatus', const {});
+      _refreshSnapshot();
+    } catch (_) {
+      // The next poll can recover when the core reconnects.
+    } finally {
+      _pollingTunnel = false;
+    }
+  }
+
+  void _open(SkyDestination destination) {
+    if (destination == _destination) {
+      final header = _workbenchHeader.currentContext;
+      final position = header == null
+          ? null
+          : Scrollable.maybeOf(header)?.position;
+      if (position != null) {
+        unawaited(
+          position.animateTo(
+            position.minScrollExtent,
+            duration: const Duration(milliseconds: 200),
+            curve: SkyThemeData.easeOut,
+          ),
+        );
+      }
+      return;
+    }
+    setState(() {
+      _destination = destination;
+      if (destination == SkyDestination.overview) _snapshot = _readSnapshot();
+    });
+  }
+
+  Future<void> _dispatch(
+    BuildContext toastContext,
+    String action,
+    Map<String, Object?> args,
+  ) async {
+    String? message;
+    try {
+      final override = widget.onDispatchOverride;
+      final result = override != null
+          ? await override(action, args)
+          : _hasBridgeSnapshot
+          ? await _bridge.dispatch(action, args)
+          : false;
+      message = switch (result) {
+        false => '操作失败',
+        final String text when text.isNotEmpty => text,
+        {'error': final String text} || {'message': final String text} => text,
+        _ => null,
+      };
+    } catch (_) {
+      message = '操作失败';
+    } finally {
+      _refreshSnapshot();
+    }
+    if (toastContext.mounted && message != null && message.isNotEmpty) {
+      SkyToastOverlay.show(toastContext, message);
+    }
+  }
+
+  @override
   void dispose() {
+    _timer.cancel();
     _textController.dispose();
     super.dispose();
   }
@@ -41,15 +202,52 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   Widget build(BuildContext context) {
     final appearance = ref.watch(skyAppearanceProvider);
     final theme = SkyThemeData.fromAppearance(appearance);
+    if (_destination == SkyDestination.overview && _hasBridgeSnapshot) {
+      ref.listen(coreStatusProvider, (_, _) => _scheduleRefresh());
+      ref.listen(
+        runTimeProvider.select((value) => value != null),
+        (_, _) => _scheduleRefresh(),
+      );
+      ref.listen(
+        patchClashConfigProvider.select(
+          (value) => (value.mode, value.tun.enable, value.mixedPort),
+        ),
+        (_, _) => _scheduleRefresh(),
+      );
+      ref.listen(
+        networkSettingProvider.select(
+          (value) => (value.systemProxy, value.networkTunnel),
+        ),
+        (_, _) => _scheduleRefresh(),
+      );
+      ref.listen(
+        appSettingProvider.select((value) => value.hideIp),
+        (_, _) => _scheduleRefresh(),
+      );
+      ref.listen(
+        outboundIpProbeProvider.select(
+          (value) => value.entryOf(routedOutbound),
+        ),
+        (_, _) => _scheduleRefresh(),
+      );
+    }
     return SkyTheme(
       data: theme,
       child: Overlay.wrap(
         child: SkyToastOverlay(
-          child: SkyShell(
-            destination: _destination,
-            onDestinationChanged: (value) =>
-                setState(() => _destination = value),
-            child: Builder(builder: (context) => _workbench(context, theme)),
+          child: Builder(
+            builder: (context) => SkyShell(
+              destination: _destination,
+              onDestinationChanged: _open,
+              child: _destination == SkyDestination.overview
+                  ? SkyOverviewPage(
+                      snapshot: _snapshot,
+                      onDispatch: (action, args) =>
+                          unawaited(_dispatch(context, action, args)),
+                      onOpenTunnel: () => _open(SkyDestination.tunnel),
+                    )
+                  : _workbench(context, theme),
+            ),
           ),
         ),
       ),
@@ -65,6 +263,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Wrap(
+              key: _workbenchHeader,
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 16,
