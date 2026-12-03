@@ -128,6 +128,10 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     },
   ];
   String? _activeProfileId = _profileId;
+  static const _scripts = <Map<String, Object?>>[
+    {'id': '1', 'label': '自定义分流覆写'},
+    {'id': '2', 'label': '广告拦截脚本'},
+  ];
   int _nextProfileId = 4;
   final _profiles = <Map<String, Object?>>[
     {
@@ -227,6 +231,8 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       'profileImportFile',
       'profileDetail',
       'profileEdit',
+      'profileExtendDetail',
+      'profileSetScript',
       'profileCopyLink',
       'profileGetUrl',
       'profileExport',
@@ -411,6 +417,8 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
         return '全部订阅更新完成';
       case 'profileDetail':
       case 'profileEdit':
+      case 'profileExtendDetail':
+      case 'profileSetScript':
       case 'profileCopyLink':
       case 'profileGetUrl':
       case 'profileExport':
@@ -529,6 +537,14 @@ rules:
     if (profile == null) return false;
     final isUrl = profile['type'] == 'url';
     switch (action) {
+      case 'profileExtendDetail':
+        return {'scriptId': profile['scriptId'], 'scripts': _scripts};
+      case 'profileSetScript':
+        setState(() {
+          final value = args['scriptId']?.toString();
+          profile['scriptId'] = value == null || value.isEmpty ? null : value;
+        });
+        return true;
       case 'profileDetail':
         return <String, Object?>{
           'id': id,

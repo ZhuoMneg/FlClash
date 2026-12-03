@@ -15,7 +15,6 @@ import 'models/sky_snapshot.dart';
 import 'pages/sky_overview_page.dart';
 import 'pages/sky_profiles_page.dart';
 import 'pages/sky_proxies_page.dart';
-import 'pages/sky_routing_page.dart';
 import 'sky_shell.dart';
 import 'tokens/sky_theme.dart';
 import 'widgets/sky_button.dart';
@@ -56,11 +55,15 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     'profileCopyLink',
     'profileGetUrl',
     'profileExport',
+    'profileExtendDetail',
+    'profileSetScript',
   };
   static const _pageFeedbackActions = {
     'profilePreview',
     'profileDetail',
     'profileEdit',
+    'profileExtendDetail',
+    'profileSetScript',
     'profileCopyLink',
     'profileGetUrl',
     'profileDelete',
@@ -68,6 +71,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   };
 
   final _textController = TextEditingController();
+  final _scriptChanges = ValueNotifier<int>(0);
   final _workbenchHeader = GlobalKey();
   late final _bridge = SkyUiBridge(ref, context);
   late SkyDestination _destination;
@@ -130,8 +134,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   bool get _usesSnapshot =>
       _destination == SkyDestination.overview ||
       _destination == SkyDestination.proxies ||
-      _destination == SkyDestination.profiles ||
-      _destination == SkyDestination.routing;
+      _destination == SkyDestination.profiles;
 
   void _refreshSnapshot() {
     if (mounted && _usesSnapshot) {
@@ -159,7 +162,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   }
 
   void _loadImportedRules() {
-    if (_destination == SkyDestination.routing && _hasBridgeSnapshot) {
+    if (_destination == SkyDestination.profiles && _hasBridgeSnapshot) {
       unawaited(_refreshImportedRules());
     }
   }
@@ -281,6 +284,27 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     final profile = ref.read(profilesProvider).getProfile(id);
     if (profile == null) return false;
     switch (action) {
+      case 'profileExtendDetail':
+        final scripts = ref.read(scriptsProvider).value ?? const [];
+        return {
+          'scriptId': profile.scriptId?.toString(),
+          'scripts': [
+            for (final script in scripts)
+              {'id': script.id.toString(), 'label': script.label},
+          ],
+        };
+      case 'profileSetScript':
+        final scriptId = args['scriptId']?.toString();
+        final parsedScriptId = scriptId == null || scriptId.isEmpty
+            ? null
+            : int.tryParse(scriptId);
+        if (scriptId != null && scriptId.isNotEmpty && parsedScriptId == null) {
+          return false;
+        }
+        ref.read(profilesProvider.notifier).updateProfile(profile.id, (state) {
+          return state.copyWith(scriptId: parsedScriptId);
+        });
+        return true;
       case 'profileDetail':
         return {
           'id': profile.id.toString(),
@@ -353,6 +377,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   void dispose() {
     _timer.cancel();
     _textController.dispose();
+    _scriptChanges.dispose();
     super.dispose();
   }
 
@@ -403,22 +428,26 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       ref.listen(currentProfileProvider, (_, _) => _scheduleRefresh());
     }
     if (_destination == SkyDestination.profiles && _hasBridgeSnapshot) {
+      final profileId = ref.watch(currentProfileIdProvider);
       ref.listen(profilesProvider, (_, _) => _scheduleRefresh());
-      ref.listen(currentProfileIdProvider, (_, _) => _scheduleRefresh());
       ref.listen(updatingKeysProvider, (_, _) => _scheduleRefresh());
+      ref.listen(scriptsProvider, (_, _) {
+        _scriptChanges.value++;
+        _scheduleRefresh();
+      });
       ref.listen(
         networkSettingProvider.select((value) => value.networkTunnel),
         (_, _) => _scheduleRefresh(),
       );
-    }
-    if (_destination == SkyDestination.routing && _hasBridgeSnapshot) {
-      final profileId = ref.watch(currentProfileIdProvider);
       ref.listen(globalRulesProvider, (_, _) => _scheduleRefresh());
       ref.listen(providersProvider, (_, _) => _scheduleRefresh());
-      ref.listen(currentProfileIdProvider, (_, _) {
-        _scheduleRefresh();
-        _loadImportedRules();
-      });
+      ref.listen(currentProfileIdProvider, (_, _) => _scheduleRefresh());
+      ref.listen(
+        currentProfileProvider.select(
+          (profile) => (profile?.id, profile?.lastUpdateDate),
+        ),
+        (_, _) => _loadImportedRules(),
+      );
       ref.listen(groupsProvider, (_, _) => _scheduleRefresh());
       ref.listen(selectedMapProvider, (_, _) => _scheduleRefresh());
       if (profileId != null) {
@@ -454,11 +483,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
                 ),
                 SkyDestination.profiles => SkyProfilesPage(
                   snapshot: _snapshot,
-                  onDispatch: (action, args) =>
-                      _dispatch(context, action, args),
-                ),
-                SkyDestination.routing => SkyRoutingPage(
-                  snapshot: _snapshot,
+                  scriptChanges: _scriptChanges,
                   onDispatch: (action, args) =>
                       _dispatch(context, action, args),
                 ),

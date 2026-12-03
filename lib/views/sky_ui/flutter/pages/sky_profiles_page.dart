@@ -16,6 +16,7 @@ import '../widgets/sky_overlay.dart';
 import '../widgets/sky_progress.dart';
 import '../widgets/sky_switch.dart';
 import '../widgets/sky_toast.dart';
+import 'sky_routing_page.dart';
 
 typedef SkyProfilesDispatch =
     Future<Object?> Function(String action, Map<String, Object?> args);
@@ -38,10 +39,12 @@ class SkyProfilesPage extends StatefulWidget {
     super.key,
     required this.snapshot,
     required this.onDispatch,
+    this.scriptChanges,
   });
 
   final SkySnapshotData snapshot;
   final SkyProfilesDispatch onDispatch;
+  final Listenable? scriptChanges;
 
   @override
   State<SkyProfilesPage> createState() => _SkyProfilesPageState();
@@ -49,6 +52,43 @@ class SkyProfilesPage extends StatefulWidget {
 
 class _SkyProfilesPageState extends State<SkyProfilesPage> {
   String? _previewing;
+  late final ValueNotifier<SkySnapshotData> _snapshot;
+
+  @override
+  void initState() {
+    super.initState();
+    _snapshot = ValueNotifier(widget.snapshot);
+  }
+
+  @override
+  void didUpdateWidget(covariant SkyProfilesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _snapshot.value = widget.snapshot;
+    });
+  }
+
+  @override
+  void dispose() {
+    _snapshot.dispose();
+    super.dispose();
+  }
+
+  void _extend(SkyProfileItem profile) {
+    unawaited(
+      showSkyDrawer<void>(
+        context: context,
+        maxWidth: 780,
+        builder: (_, close) => _ProfileExtendDrawer(
+          profile: profile,
+          snapshot: _snapshot,
+          scriptChanges: widget.scriptChanges,
+          onDispatch: widget.onDispatch,
+          onClose: close,
+        ),
+      ),
+    );
+  }
 
   Future<void> _preview(SkyProfileItem profile) async {
     if (_previewing != null) return;
@@ -95,6 +135,11 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
               icon: SkyIcons.edit,
               onSelected: () => unawaited(_edit(profile)),
             ),
+          SkyContextMenuItem(
+            label: '扩展',
+            icon: SkyIcons.split,
+            onSelected: () => _extend(profile),
+          ),
           if (isUrl && actions.contains('profileCopyLink'))
             SkyContextMenuItem(
               label: '复制订阅链接',
@@ -407,6 +452,296 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
           ? () => unawaited(_preview(profile))
           : null,
       onContextMenu: (position) => _openMenu(profile, position),
+    );
+  }
+}
+
+class _ProfileExtendDrawer extends StatefulWidget {
+  const _ProfileExtendDrawer({
+    required this.profile,
+    required this.snapshot,
+    required this.scriptChanges,
+    required this.onDispatch,
+    required this.onClose,
+  });
+
+  final SkyProfileItem profile;
+  final ValueNotifier<SkySnapshotData> snapshot;
+  final Listenable? scriptChanges;
+  final SkyProfilesDispatch onDispatch;
+  final VoidCallback onClose;
+
+  @override
+  State<_ProfileExtendDrawer> createState() => _ProfileExtendDrawerState();
+}
+
+class _ProfileExtendDrawerState extends State<_ProfileExtendDrawer> {
+  Map<String, String>? _scripts;
+  String _scriptId = '';
+  String? _scriptError;
+  String? _activationError;
+  bool _saving = false;
+  bool _activating = false;
+  bool _reloadPending = false;
+  int _loadGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.scriptChanges?.addListener(_scriptChanged);
+    if (widget.snapshot.value.actions.contains('profileExtendDetail')) {
+      unawaited(_load());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProfileExtendDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scriptChanges != widget.scriptChanges) {
+      oldWidget.scriptChanges?.removeListener(_scriptChanged);
+      widget.scriptChanges?.addListener(_scriptChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.scriptChanges?.removeListener(_scriptChanged);
+    super.dispose();
+  }
+
+  void _scriptChanged() {
+    final generation = ++_loadGeneration;
+    scheduleMicrotask(() {
+      if (!mounted ||
+          generation != _loadGeneration ||
+          !widget.snapshot.value.actions.contains('profileExtendDetail')) {
+        return;
+      }
+      if (_saving) {
+        _reloadPending = true;
+      } else {
+        unawaited(_load());
+      }
+    });
+  }
+
+  Future<void> _load() async {
+    final generation = ++_loadGeneration;
+    setState(() {
+      _scripts = null;
+      _scriptError = null;
+    });
+    Map<String, String>? options;
+    var scriptId = '';
+    String? error;
+    try {
+      final result = await widget.onDispatch('profileExtendDetail', {
+        'id': widget.profile.id,
+      });
+      if (result case {'scripts': final List scripts}) {
+        options = {
+          for (final script in scripts)
+            if (script case {
+              'id': final Object id,
+              'label': final String label,
+            })
+              if (id.toString().isNotEmpty) id.toString(): label,
+        };
+        scriptId = result['scriptId']?.toString() ?? '';
+      } else {
+        error = switch (result) {
+          {'error': final String message} when message.isNotEmpty => message,
+          _ => '无法读取覆写脚本。',
+        };
+      }
+    } catch (_) {
+      error = '无法读取覆写脚本。';
+    }
+    if (!mounted || generation != _loadGeneration) return;
+    setState(() {
+      _scripts = options;
+      _scriptId = options?.containsKey(scriptId) == true ? scriptId : '';
+      _scriptError = error;
+    });
+  }
+
+  Future<void> _setScript(String value) async {
+    setState(() {
+      _saving = true;
+      _scriptError = null;
+    });
+    final error = await _profileActionError(
+      widget.onDispatch,
+      'profileSetScript',
+      {'id': widget.profile.id, 'scriptId': value.isEmpty ? null : value},
+      '保存覆写脚本失败，请重试。',
+    );
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _scriptError = error;
+      if (error == null) _scriptId = value;
+    });
+    if (error == null) SkyToastOverlay.show(context, '已保存覆写脚本');
+    if (_reloadPending) {
+      _reloadPending = false;
+      unawaited(_load());
+    }
+  }
+
+  Future<void> _activate() async {
+    setState(() {
+      _activating = true;
+      _activationError = null;
+    });
+    final error = await _profileActionError(
+      widget.onDispatch,
+      'profileSelect',
+      {'id': widget.profile.id},
+      '切换活动配置失败，请重试。',
+    );
+    if (!mounted) return;
+    setState(() {
+      _activating = false;
+      _activationError = error;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = SkyTheme.of(context);
+    final edge = (MediaQuery.sizeOf(context).width * .03).clamp(12.0, 22.0);
+    return Padding(
+      padding: EdgeInsets.all(edge),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('扩展', style: theme.textStyle(size: 17, weight: 700)),
+                    Text(
+                      widget.profile.name,
+                      style: theme.textStyle(size: 12, color: theme.ink3),
+                    ),
+                  ],
+                ),
+              ),
+              SkyIconButton(
+                key: const ValueKey('sky-profile-extend-close'),
+                icon: const SkyIcon(SkyIcons.x),
+                label: '关闭扩展抽屉',
+                onPressed: widget.onClose,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Expanded(
+            child: ValueListenableBuilder<SkySnapshotData>(
+              valueListenable: widget.snapshot,
+              builder: (context, snapshot, _) => SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [
+                    SkyCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 10,
+                        children: [
+                          const SkyCardHeader(title: '覆写脚本'),
+                          SkySelect<String>(
+                            key: const ValueKey('sky-profile-script'),
+                            label: '覆写脚本',
+                            value: _scripts == null ? '' : _scriptId,
+                            options: {'': '无', ...?_scripts},
+                            onChanged:
+                                _scripts != null &&
+                                    !_saving &&
+                                    snapshot.actions.contains(
+                                      'profileSetScript',
+                                    )
+                                ? (value) => unawaited(_setScript(value))
+                                : null,
+                          ),
+                          if (_scripts?.isEmpty == true)
+                            Text(
+                              '暂无可用覆写脚本',
+                              style: theme.textStyle(
+                                size: 12,
+                                color: theme.ink3,
+                              ),
+                            ),
+                          if (_scriptError case final error?)
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                error,
+                                style: theme.textStyle(
+                                  size: 12,
+                                  color: theme.bad,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (widget.profile.id == snapshot.activeProfileId)
+                      SkyRoutingPage(
+                        snapshot: snapshot,
+                        onDispatch: widget.onDispatch,
+                        embedded: true,
+                      )
+                    else
+                      SkyCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 12,
+                          children: [
+                            const SkyCardHeader(title: '分流规则'),
+                            Text(
+                              '该配置当前未设为活动配置，设为活动配置后即可查看并编辑其分流规则。',
+                              style: theme.textStyle(
+                                size: 13,
+                                color: theme.ink2,
+                              ),
+                            ),
+                            SkyButton(
+                              key: const ValueKey(
+                                'sky-profile-extend-activate',
+                              ),
+                              variant: SkyButtonVariant.primary,
+                              onPressed:
+                                  !_activating &&
+                                      snapshot.actions.contains('profileSelect')
+                                  ? _activate
+                                  : null,
+                              child: const Text('设为活动配置'),
+                            ),
+                            if (_activationError case final error?)
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  error,
+                                  style: theme.textStyle(
+                                    size: 12,
+                                    color: theme.bad,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

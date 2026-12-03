@@ -61,10 +61,12 @@ class SkyRoutingPage extends StatefulWidget {
     super.key,
     required this.snapshot,
     required this.onDispatch,
+    this.embedded = false,
   });
 
   final SkySnapshotData snapshot;
   final SkyRoutingDispatch onDispatch;
+  final bool embedded;
 
   @override
   State<SkyRoutingPage> createState() => _SkyRoutingPageState();
@@ -115,8 +117,9 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
       bodyBuilder: (_, close) => _RuleDraft(
         targets: targets,
         onSave: (type, payload, target) {
-          if (profileId != null &&
-              profileId != widget.snapshot.activeProfileId) {
+          if (!mounted ||
+              (profileId != null &&
+                  profileId != widget.snapshot.activeProfileId)) {
             return Future.value('活动配置已切换，请重新打开窗口。');
           }
           return _dispatch('ruleAdd', {
@@ -153,6 +156,7 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
     String? profileId, {
     int? direction,
   }) async {
+    if (!mounted) return '活动配置已切换，请重新打开窗口。';
     final key = (rule.scope, rule.id);
     if (!_pendingRules.add(key)) return '规则正在更新。';
     setState(() {});
@@ -276,7 +280,7 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
           builder: (_, constraints) {
             final rules = _ruleTable(theme);
             final tester = _tester(theme);
-            if (constraints.maxWidth < 900) {
+            if (widget.embedded || constraints.maxWidth < 900) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 12,

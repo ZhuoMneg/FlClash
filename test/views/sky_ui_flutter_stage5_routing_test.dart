@@ -221,6 +221,17 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 Future<void> _tapText(WidgetTester tester, String label) =>
     _tap(tester, find.text(label).first);
 
+Future<void> _openRouting(WidgetTester tester, String profileId) async {
+  await _tap(tester, _key('sky-nav-profiles'));
+  await tester.tap(
+    _key(profileId),
+    buttons: kSecondaryMouseButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await tester.pumpAndSettle();
+  await _tapText(tester, '扩展');
+}
+
 void _expectDispatch(
   (String, Map<String, Object?>) call,
   String action,
@@ -709,10 +720,16 @@ void main() {
         ),
       );
       expect(find.byType(SkyRoutingPage), findsNothing);
-      await _tap(tester, _key('sky-nav-routing'));
+      await _openRouting(tester, 'one');
       expect(find.byType(SkyRoutingPage), findsOneWidget);
       expect(find.text('规则命中测试器'), findsOneWidget);
       expect(find.text('共 5 条'), findsOneWidget);
+      await _tapText(tester, '规则测试');
+      final focusedTester = find.byWidgetPredicate(
+        (widget) => widget is EditableText && widget.focusNode.hasFocus,
+      );
+      expect(focusedTester, findsOneWidget);
+      expect(focusedTester.hitTestable(), findsOneWidget);
       await _tapText(tester, '新增规则');
       await tester.enterText(_field('sky-rule-payload'), 'native.example');
       await _tapText(tester, '添加规则');
@@ -726,7 +743,7 @@ void main() {
   ) async {
     _size(tester);
     await tester.pumpWidget(const ProviderScope(child: SkyPreviewApp()));
-    await _tap(tester, _key('sky-nav-routing'));
+    await _openRouting(tester, 'preview-profile');
     await _tapText(tester, '新增规则');
     expect(find.text('新增分流规则'), findsOneWidget);
     await _tap(tester, _key('sky-rule-type'));
@@ -772,7 +789,7 @@ void main() {
   ) async {
     _size(tester);
     await tester.pumpWidget(const ProviderScope(child: SkyPreviewApp()));
-    await _tap(tester, _key('sky-nav-routing'));
+    await _openRouting(tester, 'preview-profile');
     await _tapText(tester, '全局规则');
     await _tapText(tester, '新增规则');
     await tester.enterText(_field('sky-rule-payload'), 'preview.test');

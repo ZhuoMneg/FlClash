@@ -1,9 +1,11 @@
 import 'package:fl_clash/sky_preview_main.dart';
 import 'package:fl_clash/views/sky_ui/flutter/models/sky_snapshot.dart';
 import 'package:fl_clash/views/sky_ui/flutter/pages/sky_profiles_page.dart';
+import 'package:fl_clash/views/sky_ui/flutter/pages/sky_routing_page.dart';
 import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
 import 'package:fl_clash/views/sky_ui/flutter/tokens/sky_theme.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_button.dart';
+import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_input.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_overlay.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_progress.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_switch.dart';
@@ -26,6 +28,8 @@ const _actions = [
   'profileImportUrl',
   'profileImportFile',
   'profileDetail',
+  'profileExtendDetail',
+  'profileSetScript',
   'profileEdit',
   'profileCopyLink',
   'profileGetUrl',
@@ -112,6 +116,37 @@ Future<void> _pumpPage(
 Future<void> _openYaml(WidgetTester tester) async {
   await tester.tap(_key('sky-profile-yaml-one'));
   await tester.pumpAndSettle();
+}
+
+Future<void> _pumpLivePage(
+  WidgetTester tester,
+  ValueNotifier<Map<String, Object?>> data,
+  SkyProfilesDispatch dispatch, {
+  Listenable? scriptChanges,
+}) async {
+  _size(tester);
+  await tester.pumpWidget(
+    WidgetsApp(
+      color: const Color(0xffffffff),
+      builder: (_, _) => SkyTheme(
+        data: const SkyThemeData(),
+        child: SkyToastOverlay(
+          child: Overlay.wrap(
+            child: ValueListenableBuilder<Map<String, Object?>>(
+              valueListenable: data,
+              builder: (_, value, _) => SingleChildScrollView(
+                child: SkyProfilesPage(
+                  snapshot: SkySnapshotData.fromMap(value),
+                  onDispatch: dispatch,
+                  scriptChanges: scriptChanges,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 Future<void> _openImport(WidgetTester tester) async {
@@ -257,7 +292,7 @@ void main() {
             find.descendant(of: menu, matching: find.byType(Text)),
           )
           .map((item) => item.data),
-      ['编辑配置', '复制订阅链接', '二维码', '导出文件', '删除配置'],
+      ['编辑配置', '扩展', '复制订阅链接', '二维码', '导出文件', '删除配置'],
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -274,6 +309,163 @@ void main() {
     expect(find.text('编辑配置'), findsNothing);
     expect(calls, isEmpty);
   });
+
+  testWidgets('active profile extension loads scripts and tracks rules', (
+    tester,
+  ) async {
+    final data = ValueNotifier<Map<String, Object?>>({
+      ..._snapshot(),
+      'rules': <Map<String, Object?>>[],
+    });
+    addTearDown(data.dispose);
+    await _pumpLivePage(tester, data, (action, args) async {
+      calls.add((action, args));
+      if (action == 'profileExtendDetail') {
+        return {
+          'scriptId': 1,
+          'scripts': [
+            {'id': 1, 'label': 'Script one'},
+            {'id': '2', 'label': 'Script two'},
+          ],
+        };
+      }
+      return true;
+    });
+    await _openMenu(tester, 'one');
+    expect(find.text('扩展'), findsOneWidget);
+    await _selectMenuItem(tester, '扩展');
+    expect(calls.first.$1, 'profileExtendDetail');
+    expect(calls.first.$2, {'id': 'one'});
+    expect(find.byType(SkyRoutingPage), findsOneWidget);
+    expect(
+      tester.widget<SkySelect<String>>(_key('sky-profile-script')).value,
+      '1',
+    );
+    await tester.tap(_key('sky-profile-script'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Script two').last);
+    await tester.pumpAndSettle();
+    expect(calls.last.$1, 'profileSetScript');
+    expect(calls.last.$2, {'id': 'one', 'scriptId': '2'});
+
+    data.value = {
+      ...data.value,
+      'rules': [
+        {
+          'id': 'live',
+          'scope': 'profile',
+          'profileId': 'one',
+          'type': 'DOMAIN',
+          'payload': 'live.example',
+          'target': 'DIRECT',
+        },
+      ],
+    };
+    await tester.pumpAndSettle();
+    expect(find.text('live.example'), findsOneWidget);
+  });
+
+  testWidgets('inactive profile extension activates before showing rules', (
+    tester,
+  ) async {
+    final data = ValueNotifier<Map<String, Object?>>(_snapshot());
+    addTearDown(data.dispose);
+    await _pumpLivePage(tester, data, (action, args) async {
+      calls.add((action, args));
+      if (action == 'profileExtendDetail') {
+        return {'scriptId': null, 'scripts': <Object?>[]};
+      }
+      if (action == 'profileSelect') {
+        data.value = {...data.value, 'activeProfileId': args['id']};
+      }
+      return true;
+    });
+    await _openMenu(tester, 'two');
+    await _selectMenuItem(tester, '扩展');
+    expect(_key('sky-profile-script'), findsOneWidget);
+    expect(find.byType(SkyRoutingPage), findsNothing);
+    expect(find.textContaining('设为活动配置后'), findsOneWidget);
+    await tester.tap(_key('sky-profile-extend-activate'));
+    await tester.pumpAndSettle();
+    expect(calls.last.$1, 'profileSelect');
+    expect(calls.last.$2, {'id': 'two'});
+    expect(find.byType(SkyRoutingPage), findsOneWidget);
+  });
+
+  testWidgets(
+    'extension refreshes scripts on catalog changes and handles saves',
+    (tester) async {
+      final data = ValueNotifier<Map<String, Object?>>(_snapshot());
+      final scriptChanges = ValueNotifier(0);
+      addTearDown(data.dispose);
+      addTearDown(scriptChanges.dispose);
+      String? selected = '1';
+      var scripts = <Map<String, Object?>>[
+        {'id': '1', 'label': 'Script one'},
+        {'id': '2', 'label': 'Script two'},
+      ];
+      var failSave = true;
+      await _pumpLivePage(tester, data, (action, args) async {
+        calls.add((action, args));
+        if (action == 'profileExtendDetail') {
+          return {'scriptId': selected, 'scripts': scripts};
+        }
+        if (action == 'profileSetScript') {
+          if (failSave) return {'error': '保存失败'};
+          selected = args['scriptId'] as String?;
+        }
+        return true;
+      }, scriptChanges: scriptChanges);
+      await _openMenu(tester, 'one');
+      await _selectMenuItem(tester, '扩展');
+
+      SkySelect<String> select() =>
+          tester.widget<SkySelect<String>>(_key('sky-profile-script'));
+      Future<void> pick(String label) async {
+        await tester.tap(_key('sky-profile-script'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+
+      data.value = {
+        ...data.value,
+        'traffic': {'up': 42},
+      };
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((call) => call.$1 == 'profileExtendDetail'),
+        hasLength(1),
+      );
+      await pick('Script two');
+      expect(find.text('保存失败'), findsOneWidget);
+      expect(select().value, '1');
+      failSave = false;
+      await pick('无');
+      expect(calls.last.$1, 'profileSetScript');
+      expect(calls.last.$2, {'id': 'one', 'scriptId': null});
+      expect(select().value, '');
+      await pick('Script one');
+      expect(select().value, '1');
+
+      scripts = [
+        {'id': '2', 'label': 'Script two'},
+        {'id': '3', 'label': 'Script three'},
+      ];
+      scriptChanges.value++;
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((call) => call.$1 == 'profileExtendDetail'),
+        hasLength(2),
+      );
+      expect(select().value, '');
+      expect(select().options, {
+        '': '无',
+        '2': 'Script two',
+        '3': 'Script three',
+      });
+    },
+  );
 
   testWidgets('fits the context menu within the overlay edges', (tester) async {
     var selected = false;

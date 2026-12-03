@@ -12,7 +12,6 @@ enum SkyDestination {
   overview('概览', SkyIcons.home),
   proxies('代理', SkyIcons.globe),
   profiles('配置', SkyIcons.file),
-  routing('分流', SkyIcons.split),
   activity('连接', SkyIcons.pulse),
   tunnel('隧道', SkyIcons.tunnel),
   settings('设置', SkyIcons.gear);

@@ -296,7 +296,7 @@ void main() {
     },
   );
 
-  testWidgets('shell has a desktop brand and seven interactive destinations', (
+  testWidgets('shell has a desktop brand and six interactive destinations', (
     tester,
   ) async {
     _viewport(tester, const Size(1280, 800));
@@ -331,6 +331,14 @@ void main() {
         )
         .icon;
     expect(tunnelGlyph(), SkyIcons.tunnel);
+    expect(SkyDestination.values, [
+      SkyDestination.overview,
+      SkyDestination.proxies,
+      SkyDestination.profiles,
+      SkyDestination.activity,
+      SkyDestination.tunnel,
+      SkyDestination.settings,
+    ]);
     for (final item in SkyDestination.values) {
       expect(_nav(item), findsOneWidget);
       await tester.tap(_nav(item));
