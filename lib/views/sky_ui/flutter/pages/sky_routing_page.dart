@@ -16,9 +16,41 @@ import '../widgets/sky_input.dart';
 import '../widgets/sky_overlay.dart';
 import '../widgets/sky_segmented.dart';
 import '../widgets/sky_switch.dart';
+import '../widgets/sky_toast.dart';
 
 typedef SkyRoutingDispatch =
     FutureOr<Object?> Function(String action, Map<String, Object?> args);
+
+typedef SkyPageActionResult = ({bool cancelled, String? error});
+
+SkyPageActionResult skyPageActionResult(Object? result, String fallback) {
+  if (result is Map && result.containsKey('error')) {
+    final error = result['error'];
+    return (cancelled: false, error: error is String && error.trim().isNotEmpty ? error : fallback);
+  }
+  if (result is Map && (result['cancelled'] == true || result['canceled'] == true)) {
+    return (cancelled: true, error: null);
+  }
+  return (cancelled: false, error: result == false ? fallback : null);
+}
+
+Future<SkyPageActionResult> skyRunPageAction(SkyRoutingDispatch dispatch,
+    String action, Map<String, Object?> args, String fallback) async {
+  try {
+    return skyPageActionResult(await dispatch(action, args), fallback);
+  } catch (_) {
+    return (cancelled: false, error: fallback);
+  }
+}
+
+const _staleRule = '规则或操作条件已改变，请重新打开。';
+
+class _PendingRule {
+  _PendingRule(this.confirmed);
+  final bool Function(SkySnapshotData snapshot) confirmed;
+  final observed = Completer<bool>();
+  bool accepted = false;
+}
 
 const _scopes = {'profile': '配置规则', 'global': '全局规则', 'sets': '规则集'};
 const _builtInTargets = ['DIRECT', 'REJECT'];
@@ -77,7 +109,24 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
   final _testHost = TextEditingController();
   final _testField = GlobalKey();
   final _testFocus = FocusScopeNode();
-  final _pendingRules = <(String, String)>{};
+  final _pendingRules = <(String, String?), _PendingRule>{};
+
+  @override
+  void didUpdateWidget(covariant SkyRoutingPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _observeSnapshot();
+  }
+
+  void _observeSnapshot() {
+    final snapshot = widget.snapshot;
+    _pendingRules.removeWhere((key, pending) {
+      final switched = key.$2 != snapshot.activeProfileId;
+      if (!pending.observed.isCompleted && (switched || pending.confirmed(snapshot))) {
+        pending.observed.complete(!switched);
+      }
+      return pending.accepted && pending.observed.isCompleted;
+    });
+  }
   String _scope = 'profile';
   String _testedHost = '';
 
@@ -86,6 +135,10 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
     _search.dispose();
     _testHost.dispose();
     _testFocus.dispose();
+    for (final pending in _pendingRules.values) {
+      if (!pending.observed.isCompleted) pending.observed.complete(false);
+    }
+    _pendingRules.clear();
     super.dispose();
   }
 
@@ -107,9 +160,11 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
     final scope = _scope;
     final snapshot = widget.snapshot;
     final profileId = scope == 'profile' ? snapshot.activeProfileId : null;
-    final targets = scope == 'profile' && snapshot.profileRuleTargets.isNotEmpty
-        ? snapshot.profileRuleTargets
-        : _builtInTargets;
+    List<String> targets() {
+      final current = mounted ? widget.snapshot : snapshot;
+      return scope == 'profile' && current.profileRuleTargets.isNotEmpty
+          ? current.profileRuleTargets : _builtInTargets;
+    }
     await showSkyModal<void>(
       context: context,
       title: '新增分流规则',
@@ -117,11 +172,15 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
       bodyBuilder: (_, close) => _RuleDraft(
         targets: targets,
         onSave: (type, payload, target) {
-          if (!mounted ||
-              (profileId != null &&
-                  profileId != widget.snapshot.activeProfileId)) {
+          if (!mounted || scope != _scope || (scope == 'profile' &&
+              (profileId == null || profileId != widget.snapshot.activeProfileId))) {
             return Future.value('活动配置已切换，请重新打开窗口。');
           }
+          if (!widget.snapshot.actions.contains('ruleAdd')) return Future.value('添加规则已不可用。');
+          if (_pendingRules.containsKey((scope, widget.snapshot.activeProfileId))) {
+            return Future.value('规则列表正在更新。');
+          }
+          if (!targets().contains(target)) return Future.value('目标策略已失效，请重新选择。');
           return _dispatch('ruleAdd', {
             'scope': scope,
             'profileId': profileId,
@@ -136,45 +195,90 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
   }
 
   Future<String?> _dispatch(String action, Map<String, Object?> args) async {
-    try {
-      final result = await widget.onDispatch(action, args);
-      if (result case {'error': final String message} when message.isNotEmpty) {
-        return message;
-      }
-      if (result == false || (result is Map && result.containsKey('error'))) {
-        return '操作失败，请重试。';
-      }
-      return null;
-    } catch (_) {
-      return '操作失败，请重试。';
-    }
+    final result = await skyRunPageAction(widget.onDispatch, action, args, '操作失败，请重试。');
+    return result.cancelled ? '操作已取消。' : result.error;
   }
 
   Future<String?> _changeRule(
     SkyRuleItem rule,
     String action,
-    String? profileId, {
+    SkySnapshotData opened, {
     int? direction,
+    bool? enabled,
   }) async {
-    if (!mounted) return '活动配置已切换，请重新打开窗口。';
-    final key = (rule.scope, rule.id);
-    if (!_pendingRules.add(key)) return '规则正在更新。';
-    setState(() {});
-    try {
-      return await _dispatch(action, {
-        'scope': rule.scope,
-        'profileId': profileId,
-        'id': rule.id,
-        'direction': ?direction,
-      });
-    } finally {
-      _pendingRules.remove(key);
-      if (mounted) setState(() {});
+    if (!mounted) return _staleRule;
+    final snapshot = widget.snapshot;
+    final profileId = opened.activeProfileId;
+    final scope = rule.scope;
+    final key = (scope, profileId);
+    if (scope != _scope || snapshot.activeProfileId != profileId ||
+        !snapshot.actions.contains(action)) {
+      return _staleRule;
     }
+    Iterable<SkyRuleItem> rows(SkySnapshotData s) => s.rules.where((r) =>
+        r.scope == scope && (scope != 'profile' || _isActiveProfileRule(r, s)));
+    SkyRuleItem? find(SkySnapshotData s) => rows(s).where((r) =>
+        r.id == rule.id && r.profileId == rule.profileId).firstOrNull;
+    List<String> movable(SkySnapshotData s) => [for (final r in rows(s)) if (!r.locked) r.id];
+    final current = find(snapshot);
+    if (current == null || current.locked || current.type != rule.type ||
+        current.payload != rule.payload || current.target != rule.target ||
+        current.enabled != rule.enabled) {
+      return _staleRule;
+    }
+    if (_pendingRules.containsKey(key)) return '规则列表正在更新。';
+    String? neighbor;
+    final order = movable(snapshot);
+    if (action == 'ruleMove') {
+      if (!listEquals(order, movable(opened)) || (direction != -1 && direction != 1)) return _staleRule;
+      final index = order.indexOf(current.id);
+      final next = index + direction!;
+      if (index < 0 || next < 0 || next >= order.length) return _staleRule;
+      neighbor = order[next];
+    } else if (action == 'ruleToggle') {
+      if (!current.canToggle || enabled == null || current.enabled == enabled) return _staleRule;
+    } else if (action != 'ruleDelete' || scope == 'sets') {
+      return _staleRule;
+    }
+    final pending = _PendingRule((s) {
+      final r = find(s);
+      if (action == 'ruleDelete') return r == null;
+      if (r == null || r.type != current.type || r.payload != current.payload) return false;
+      if (action == 'ruleToggle') return r.enabled == enabled;
+      final ids = movable(s);
+      final i = ids.indexOf(r.id);
+      final j = ids.indexOf(neighbor!);
+      return i >= 0 && j >= 0 && (direction == -1 ? i < j : i > j);
+    });
+    setState(() => _pendingRules[key] = pending);
+    final failure = await _dispatch(action, {
+      'scope': scope, 'profileId': profileId, 'id': current.id,
+      'direction': ?direction, 'enabled': ?enabled,
+      'expectedRule': {'profileId': current.profileId, 'type': current.type,
+        'payload': current.payload, 'target': current.target, 'enabled': current.enabled,
+        'locked': current.locked},
+      if (direction != null) 'expectedOrder': [for (final r in rows(snapshot)) r.id],
+      if (direction != null) 'expectedMovableOrder': order,
+    });
+    if (!mounted) return _staleRule;
+    if (failure != null) {
+      setState(() => _pendingRules.remove(key));
+      return failure;
+    }
+    pending.accepted = true;
+    setState(_observeSnapshot);
+    final confirmed = await pending.observed.future.timeout(const Duration(seconds: 8), onTimeout: () => false);
+    if (confirmed) return null;
+    return pending.observed.isCompleted ? _staleRule : '尚未收到规则变更快照，请刷新页面确认。';
+  }
+
+  Future<void> _inline(Future<String?> change) async {
+    final error = await change;
+    if (mounted && error != null) SkyToastOverlay.show(context, error);
   }
 
   Future<void> _showDetails(SkyRuleItem rule, List<_RuleAction> actions) async {
-    final profileId = widget.snapshot.activeProfileId;
+    final opened = widget.snapshot;
     var busy = false;
     String? error;
     await showSkyModal<void>(
@@ -243,11 +347,12 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
                               final failure = await _changeRule(
                                 rule,
                                 action.name,
-                                profileId,
+                                opened,
                                 direction: action.direction,
                               );
                               if (!context.mounted) return;
-                              if (failure == null) {
+                              if (failure == null || failure == _staleRule) {
+                                if (failure != null && mounted) SkyToastOverlay.show(this.context, failure);
                                 close();
                               } else {
                                 refresh(() {
@@ -476,7 +581,7 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
     required bool hasNext,
   }) {
     final snapshot = widget.snapshot;
-    final pending = _pendingRules.contains((rule.scope, rule.id));
+    final pending = _pendingRules.containsKey((rule.scope, snapshot.activeProfileId));
     final canMove =
         !pending && !rule.locked && snapshot.actions.contains('ruleMove');
     final canDelete =
@@ -511,13 +616,11 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
               value: rule.enabled,
               onChanged:
                   !pending &&
-                      rule.canToggle &&
+                      !rule.locked && rule.canToggle &&
                       snapshot.actions.contains('ruleToggle')
-                  ? (_) => _changeRule(
-                      rule,
-                      'ruleToggle',
-                      snapshot.activeProfileId,
-                    ).ignore()
+                  ? (value) => unawaited(_inline(_changeRule(
+                      rule, 'ruleToggle', snapshot, enabled: value,
+                    )))
                   : null,
             ),
           ),
@@ -595,12 +698,10 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
                           icon: SkyIcon(entry.key.icon, size: 15),
                           label: '${entry.key.label} ${_payload(rule)}',
                           onPressed: entry.value
-                              ? () => _changeRule(
-                                  rule,
-                                  entry.key.name,
-                                  snapshot.activeProfileId,
+                              ? () => unawaited(_inline(_changeRule(
+                                  rule, entry.key.name, snapshot,
                                   direction: entry.key.direction,
-                                ).ignore()
+                                )))
                               : null,
                         ),
                       ),
@@ -690,7 +791,7 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
                       result.target,
                       color: _targetColor(theme, result.target),
                     ),
-                    _resultLine(theme, '最终出口', result.exit),
+                    _resultLine(theme, '本地推算出口', result.exit),
                   ],
                 ),
               ),
@@ -778,7 +879,7 @@ class _RuleDraft extends StatefulWidget {
     required this.close,
   });
 
-  final List<String> targets;
+  final List<String> Function() targets;
   final Future<String?> Function(String type, String payload, String target)
   onSave;
   final VoidCallback close;
@@ -790,27 +891,13 @@ class _RuleDraft extends StatefulWidget {
 class _RuleDraftState extends State<_RuleDraft> {
   final _payload = TextEditingController();
   String _type = _ruleTypes.keys.first;
-  late String _target = widget.targets.first;
-  late Map<String, String> _targetOptions;
+  late String _target = widget.targets().first;
+  Map<String, String> get _targetOptions => {
+    _target: '$_target（已失效，请重新选择）',
+    for (final target in widget.targets()) target: target,
+  };
   String? _error;
   bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _targetOptions = {for (final target in widget.targets) target: target};
-  }
-
-  @override
-  void didUpdateWidget(covariant _RuleDraft oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!listEquals(oldWidget.targets, widget.targets)) {
-      _targetOptions = {for (final target in widget.targets) target: target};
-      if (!_targetOptions.containsKey(_target)) {
-        _target = widget.targets.first;
-      }
-    }
-  }
 
   @override
   void dispose() {
@@ -821,8 +908,9 @@ class _RuleDraftState extends State<_RuleDraft> {
   Future<void> _submit() async {
     if (_busy) return;
     final payload = _payload.text.trim();
-    if (payload.isEmpty) {
-      setState(() => _error = '请输入匹配内容。');
+    final problem = _payloadError(_type, payload);
+    if (problem != null) {
+      setState(() => _error = problem);
       return;
     }
     setState(() {
@@ -934,6 +1022,33 @@ class _RoutingError extends StatelessWidget {
   }
 }
 
+String? _payloadError(String type, String value) {
+  if (value.isEmpty) return '请输入匹配内容。';
+  if (RegExp(r'[\s,\x00-\x1f\x7f]').hasMatch(value)) return '$type 匹配内容不能包含空白、逗号或控制字符。';
+  switch (type) {
+    case 'IP-CIDR':
+      final parts = value.split('/');
+      if (parts.length == 2 && RegExp(r'^\d{1,2}$').hasMatch(parts[1]) &&
+          int.parse(parts[1]) <= 32 &&
+          RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(parts[0]) &&
+          InternetAddress.tryParse(parts[0])?.type == InternetAddressType.IPv4) {
+        return null;
+      }
+      return '请输入 IPv4 CIDR，前缀长度应为 0–32。';
+    case 'DOMAIN':
+    case 'DOMAIN-SUFFIX':
+      final domain = _normalizeHost(value);
+      final label = RegExp(r'^[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?$', unicode: true);
+      return domain.length <= 253 && domain.split('.').every(label.hasMatch) ? null : '请输入有效域名，不要包含协议或路径。';
+    case 'GEOIP':
+      return RegExp(r'^[A-Za-z][A-Za-z0-9_-]*$').hasMatch(value) ? null : '请输入 GEOIP 区域标识。';
+    case 'DOMAIN-KEYWORD':
+      return null;
+    default:
+      return '不支持的规则类型。';
+  }
+}
+
 String _payload(SkyRuleItem rule) => rule.payload.isEmpty ? '*' : rule.payload;
 
 bool _isActiveProfileRule(SkyRuleItem rule, SkySnapshotData snapshot) =>
@@ -968,9 +1083,14 @@ String _normalizeHost(String host) =>
     ...active.where((rule) => rule.scope == 'global'),
   ];
   final address = InternetAddress.tryParse(host);
-  final hit =
-      ordered.where((rule) => _matches(rule, host, address)).firstOrNull ??
-      ordered.where((rule) => rule.type.toUpperCase() == 'MATCH').firstOrNull;
+  SkyRuleItem? hit;
+  for (final rule in ordered) {
+    final matches = _matches(rule, host, address);
+    if (matches == null) {
+      return (rule: '${rule.type}：本地无法确定', target: '本地无法确定', exit: '需由规则引擎判断');
+    }
+    if (matches) { hit = rule; break; }
+  }
   final target = hit != null && hit.target.isNotEmpty
       ? hit.target
       : snapshot.groups.firstOrNull?.name ?? 'DIRECT';
@@ -983,16 +1103,17 @@ String _normalizeHost(String host) =>
   );
 }
 
-bool _matches(SkyRuleItem rule, String host, InternetAddress? address) {
+bool? _matches(SkyRuleItem rule, String host, InternetAddress? address) {
+  if (rule.type.toUpperCase() == 'MATCH') return true;
   final value = _normalizeHost(rule.payload);
-  if (value.isEmpty) return false;
+  if (value.isEmpty) return null;
   return switch (rule.type.toUpperCase()) {
     'DOMAIN' => host == value,
     'DOMAIN-SUFFIX' => host == value || host.endsWith('.$value'),
     'DOMAIN-KEYWORD' => host.contains(value),
-    'IP-CIDR' || 'IP-CIDR6' => _matchesPrefix(address, value),
-    'GEOIP' => value == 'lan' && _isLan(address),
-    _ => false,
+    'IP-CIDR' || 'IP-CIDR6' => address == null ? null : _matchesPrefix(address, value),
+    'GEOIP' => value == 'lan' && address != null ? _isLan(address) : null,
+    _ => null,
   };
 }
 

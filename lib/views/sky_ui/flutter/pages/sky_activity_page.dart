@@ -43,24 +43,22 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
   final _search = TextEditingController();
   final _pending = <String>{};
   late final ValueNotifier<SkySnapshotData> _snapshot;
-  late SkySnapshotData _displayed;
+  List<SkyConnectionItem>? _pausedConnections;
   String _tab = 'live';
   String _kind = 'all';
-  bool _paused = false;
+  bool get _paused => _pausedConnections != null;
   bool _closingAll = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _displayed = widget.snapshot;
     _snapshot = ValueNotifier(widget.snapshot);
   }
 
   @override
   void didUpdateWidget(covariant SkyActivityPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_paused) _displayed = widget.snapshot;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _snapshot.value = widget.snapshot;
     });
@@ -91,7 +89,7 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
   bool _canDisconnect(SkySnapshotData snapshot, String? id) {
     if (_closingAll) return false;
     if (id == null) {
-      return snapshot.actions.contains('closeAll') && snapshot.conns.isNotEmpty;
+      return _pending.isEmpty && snapshot.actions.contains('closeAll') && snapshot.conns.isNotEmpty;
     }
     return snapshot.actions.contains('closeConn') &&
         !_pending.contains(id) &&
@@ -204,7 +202,7 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
     final query = _search.text.trim().toLowerCase();
     final connections = _tab == 'dns'
         ? <SkyConnectionItem>[]
-        : (_tab == 'live' ? _displayed.conns : _displayed.history).where((
+        : (_tab == 'live' ? (_pausedConnections ?? widget.snapshot.conns) : widget.snapshot.history).where((
             item,
           ) {
             if (_kind != 'all' && item.kind != _kind) return false;
@@ -216,7 +214,7 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
           }).toList();
     final dns = _tab != 'dns'
         ? <SkyDnsItem>[]
-        : _displayed.dnsList
+        : widget.snapshot.dnsList
               .where(
                 (item) =>
                     query.isEmpty ||
@@ -252,12 +250,11 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
                     SkyButton(
                       icon: SkyIcon(_paused ? SkyIcons.play : SkyIcons.pause),
                       onPressed: () => setState(() {
-                        _paused = !_paused;
-                        if (!_paused) _displayed = widget.snapshot;
+                        _pausedConnections = _paused ? null : List.of(widget.snapshot.conns);
                       }),
                       child: Text(_paused ? '继续刷新' : '暂停刷新'),
                     ),
-                  if (_paused)
+                  if (_tab == 'live' && _paused)
                     const SkyChip(label: '已暂停', tone: SkyChipTone.warn),
                   SkyButton(
                     icon: const SkyIcon(SkyIcons.terminal),
@@ -359,25 +356,21 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
                     final height = _tab == 'dns'
                         ? (narrow ? 104.0 : 72.0)
                         : (narrow ? 126.0 : 82.0);
+                    final isDns = _tab == 'dns';
                     return SizedBox(
                       height: math.min(count, 8) * height,
-                      child: CustomScrollView(
+                      child: _AnchoredActivityList(
                         key: ValueKey((_tab, query, _kind)),
-                        primary: false,
-                        semanticChildCount: count,
-                        slivers: [
-                          SliverFixedExtentList.builder(
-                            itemCount: count,
-                            itemExtent: height,
-                            itemBuilder: (_, index) => _tab == 'dns'
-                                ? _dnsRow(theme, dns[index], index, narrow)
-                                : _connectionRow(
-                                    theme,
-                                    connections[index],
-                                    narrow,
-                                  ),
-                          ),
-                        ],
+                        count: count,
+                        extent: height,
+                        idAt: (index) {
+                          if (!isDns) return connections[index].id;
+                          final item = dns[index];
+                          return (item.time, item.domain, item.qtype, item.answer, item.server, item.ms);
+                        },
+                        row: (_, index) => isDns
+                            ? _dnsRow(theme, dns[index], index, narrow)
+                            : _connectionRow(theme, connections[index], narrow),
                       ),
                     );
                   },
@@ -560,6 +553,67 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
   }
 }
 
+class _AnchoredActivityList extends StatefulWidget {
+  const _AnchoredActivityList({super.key, required this.count, required this.extent,
+    required this.idAt, required this.row});
+  final int count;
+  final double extent;
+  final Object Function(int) idAt;
+  final IndexedWidgetBuilder row;
+
+  @override
+  State<_AnchoredActivityList> createState() => _AnchoredActivityListState();
+}
+
+class _AnchoredActivityListState extends State<_AnchoredActivityList> {
+  final _scroll = ScrollController(keepScrollOffset: false);
+
+  @override
+  void didUpdateWidget(covariant _AnchoredActivityList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_scroll.hasClients || _scroll.offset <= 0) return;
+    final pixels = _scroll.offset;
+    final first = (pixels / oldWidget.extent).floor().clamp(0, oldWidget.count - 1).toInt();
+    final anchor = oldWidget.idAt(first);
+    if (first < widget.count && widget.idAt(first) == anchor && oldWidget.extent == widget.extent) return;
+    final indices = {for (var i = 0; i < widget.count; i++) widget.idAt(i): i};
+    double? targetFor(int oldIndex) {
+      final index = indices[oldWidget.idAt(oldIndex)];
+      if (index == null) return null;
+      return index * widget.extent + pixels - oldIndex * oldWidget.extent;
+    }
+    double? target = targetFor(first);
+    for (var n = 1; target == null && (first + n < oldWidget.count || first >= n); n++) {
+      if (first + n < oldWidget.count) target = targetFor(first + n);
+      if (target == null && first >= n) target = targetFor(first - n);
+    }
+    final desired = target;
+    if (desired == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final pos = _scroll.position;
+      final offset = desired.clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble();
+      if (pos.pixels != offset) _scroll.jumpTo(offset);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CustomScrollView(
+    primary: false,
+    controller: _scroll,
+    semanticChildCount: widget.count,
+    slivers: [
+      SliverFixedExtentList.builder(itemCount: widget.count, itemExtent: widget.extent, itemBuilder: widget.row),
+    ],
+  );
+}
+
 String _rate(int bytes) => '${fmtBytes(bytes)}/s';
 
 Widget _line(String value, TextStyle style) => Text(
@@ -689,9 +743,39 @@ class _LogsDrawerState extends State<_LogsDrawer> {
   final _search = TextEditingController();
   String _level = 'all';
   SkySnapshotData? _paused;
+  SkySnapshotData? _shown;
+  final _scroll = ScrollController(keepScrollOffset: false);
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_followAtTop);
+  }
+
+  void _followAtTop() {
+    if (_scroll.hasClients && _scroll.offset <= 0 && !identical(_shown, _paused ?? widget.snapshot.value)) {
+      setState(() {});
+    }
+  }
+
+  int _newCount(SkySnapshotData shown, SkySnapshotData latest) {
+    final before = shown.logs;
+    final after = latest.logs;
+    if (identical(before, after) || after.isEmpty) return 0;
+    if (before.isEmpty) return after.length;
+    final tail = before.last;
+    for (var i = math.min(before.length, after.length) - 1; i >= 0; i--) {
+      final item = after[i];
+      if (item.time == tail.time && item.level == tail.level && item.msg == tail.msg) {
+        return after.length - i - 1;
+      }
+    }
+    return after.length;
+  }
 
   @override
   void dispose() {
+    _scroll.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -702,7 +786,10 @@ class _LogsDrawerState extends State<_LogsDrawer> {
     return ValueListenableBuilder<SkySnapshotData>(
       valueListenable: widget.snapshot,
       builder: (context, current, _) {
-        final data = _paused ?? current;
+        final latest = _paused ?? current;
+        if (_shown == null || !_scroll.hasClients || _scroll.offset <= 0) _shown = latest;
+        final data = _shown!;
+        final added = _newCount(data, latest);
         final query = _search.text.trim().toLowerCase();
         final logs = data.logs
             .where(
@@ -734,7 +821,16 @@ class _LogsDrawerState extends State<_LogsDrawer> {
                           '内核日志',
                           style: theme.textStyle(size: 16, weight: 700),
                         ),
-                        SkyChip(label: '${logs.length}'),
+                        if (added == 0)
+                          SkyChip(label: '${logs.length}')
+                        else
+                          SkyButton(
+                            onPressed: () {
+                              if (_scroll.hasClients) _scroll.jumpTo(0);
+                              setState(() => _shown = latest);
+                            },
+                            child: Text('有 $added 条新日志'),
+                          ),
                       ],
                     ),
                     Wrap(
@@ -745,7 +841,7 @@ class _LogsDrawerState extends State<_LogsDrawer> {
                             _paused == null ? SkyIcons.pause : SkyIcons.play,
                           ),
                           onPressed: () => setState(
-                            () => _paused = _paused == null ? current : null,
+                            () => _paused = _paused == null ? data : null,
                           ),
                           child: Text(_paused == null ? '暂停刷新' : '继续刷新'),
                         ),
@@ -825,6 +921,8 @@ class _LogsDrawerState extends State<_LogsDrawer> {
                         ),
                       )
                     : ListView.builder(
+                        controller: _scroll,
+                        primary: false,
                         itemCount: logs.length,
                         itemBuilder: (context, index) {
                           final log = logs[logs.length - 1 - index];

@@ -36,7 +36,7 @@ class SkyProxiesPage extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 1104),
         child: _PinnedExitColumn(
           children: [
-            _exitBar(theme),
+            _exitBar(context, theme),
             if (group == null)
               const Padding(
                 padding: EdgeInsets.only(top: 18),
@@ -70,38 +70,67 @@ class SkyProxiesPage extends StatelessWidget {
     );
   }
 
-  Widget _exitBar(SkyThemeData theme) {
+  Widget _exitBar(BuildContext context, SkyThemeData theme) {
     final exit = currentExit(snapshot);
     final dim = theme.textStyle(size: 13, color: theme.ink3);
     final detailParts = exit.detail.split(' · ');
     final shortDetail = detailParts.length > 1
         ? detailParts.last.trim()
         : exit.detail;
+    final summary = Text.rich(
+      TextSpan(
+        style: dim,
+        children: [
+          TextSpan(
+            text: exit.name,
+            style: theme.textStyle(size: 14, weight: 700),
+          ),
+          if (shortDetail.isNotEmpty) ...[
+            const WidgetSpan(
+              alignment: PlaceholderAlignment.baseline,
+              baseline: TextBaseline.alphabetic,
+              child: SizedBox(width: 10),
+            ),
+            TextSpan(text: shortDetail),
+          ],
+        ],
+      ),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
+    final fullSummary = exit.detail.isEmpty
+        ? exit.name
+        : '${exit.name}\n${exit.detail}';
     final copy = Wrap(
       spacing: 10,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         SkyChip(label: exit.mode, tone: SkyChipTone.accent),
-        Text.rich(
-          TextSpan(
-            style: dim,
-            children: [
-              TextSpan(
-                text: exit.name,
-                style: theme.textStyle(size: 14, weight: 700),
-              ),
-              if (shortDetail.isNotEmpty) ...[
-                const WidgetSpan(
-                  alignment: PlaceholderAlignment.baseline,
-                  baseline: TextBaseline.alphabetic,
-                  child: SizedBox(width: 10),
+        if (Overlay.maybeOf(context) != null)
+          RawTooltip(
+            semanticsTooltip: fullSummary,
+            hoverDelay: const Duration(milliseconds: 500),
+            triggerMode: TooltipTriggerMode.longPress,
+            tooltipBuilder: (context, animation) => IgnorePointer(
+              child: FadeTransition(
+                opacity: animation,
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: theme.panel,
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: theme.shadowCard,
+                  ),
+                  child: Text(fullSummary, style: theme.textStyle(size: 13)),
                 ),
-                TextSpan(text: shortDetail),
-              ],
-            ],
-          ),
-        ),
+              ),
+            ),
+            child: summary,
+          )
+        else
+          Semantics(tooltip: fullSummary, child: summary),
       ],
     );
     final control = _exitIp(theme, exit.ip);
@@ -433,7 +462,7 @@ class _RenderPinnedExit extends RenderFlex {
     final start = viewport.getOffsetToReveal(this, 0).offset;
     return (position.pixels - start).clamp(
       0.0,
-      size.height - firstChild!.size.height,
+      math.max(0.0, size.height - firstChild!.size.height),
     );
   }
 

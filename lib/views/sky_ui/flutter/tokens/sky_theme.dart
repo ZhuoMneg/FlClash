@@ -1,6 +1,6 @@
 import 'package:fl_clash/common/preferences.dart';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
+    show defaultTargetPlatform, FlutterError, FlutterErrorDetails, TargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -417,7 +417,14 @@ class SkyAppearanceNotifier extends Notifier<SkyUiAppearance> {
   SkyUiAppearance build() {
     final pending = <SkyUiAppearance Function(SkyUiAppearance)>[];
     _beforeRestore = pending;
-    _writes = _restore(pending);
+    _writes = _restore(pending).catchError((Object error, StackTrace stack) {
+      if (identical(_beforeRestore, pending)) _beforeRestore = null;
+      FlutterError.reportError(FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        library: 'SkyAppearanceNotifier',
+      ));
+    });
     return const SkyUiAppearance();
   }
 
@@ -436,9 +443,11 @@ class SkyAppearanceNotifier extends Notifier<SkyUiAppearance> {
   Future<void> _change(SkyUiAppearance Function(SkyUiAppearance) change) {
     _beforeRestore?.add(change);
     state = change(state);
-    return _writes = _writes.then((_) async {
+    final write = _writes.then<void>((_) async {
       if (ref.mounted) await preferences.saveSkyUiAppearance(state);
     });
+    _writes = write.catchError((Object _) {});
+    return write;
   }
 
   Future<void> setTheme(SkyThemeMode theme) =>

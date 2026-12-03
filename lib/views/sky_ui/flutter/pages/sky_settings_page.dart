@@ -40,23 +40,14 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
   late final ValueNotifier<SkySnapshotData> _snapshotNotifier;
   final _pending = <String>{};
   String? _portError;
-  int? _deferredPort;
+  final _confirmations = <String, ({bool Function(SkySnapshotData) matches, Completer<void> done})>{};
+  bool get _portEnabled => _can('settings') && !_pending.contains('settings');
 
   @override
   void initState() {
     super.initState();
     _port = TextEditingController(text: '${widget.snapshot.mixedPort}');
     _snapshotNotifier = ValueNotifier(widget.snapshot);
-    _portFocus.addListener(_portFocusChanged);
-  }
-
-  void _portFocusChanged() {
-    if (!_portFocus.hasFocus && _deferredPort != null) {
-      final port = _deferredPort!;
-      _deferredPort = null;
-      _port.text = '$port';
-      if (mounted) setState(() => _portError = null);
-    }
   }
 
   @override
@@ -65,20 +56,31 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _snapshotNotifier.value = widget.snapshot;
     });
-    if (oldWidget.snapshot.mixedPort != widget.snapshot.mixedPort) {
-      if (_portFocus.hasFocus) {
-        _deferredPort = widget.snapshot.mixedPort;
-      } else {
-        _deferredPort = null;
-        _port.text = '${widget.snapshot.mixedPort}';
+    final previous = oldWidget.snapshot.mixedPort;
+    final effective = widget.snapshot.mixedPort;
+    if (previous != effective) {
+      if (_port.text == '$previous' || int.tryParse(_port.text.trim(), radix: 10) == effective) {
+        if (_port.text != '$effective') _port.text = '$effective';
         _portError = null;
+      } else {
+        _portError = '生效端口已变为 $effective，已保留输入。点击“应用”可提交当前输入。';
+      }
+    }
+    if (!identical(oldWidget.snapshot, widget.snapshot)) {
+      for (final confirmation in _confirmations.values) {
+        if (!confirmation.done.isCompleted && confirmation.matches(widget.snapshot)) {
+          confirmation.done.complete();
+        }
       }
     }
   }
 
   @override
   void dispose() {
-    _portFocus.removeListener(_portFocusChanged);
+    for (final confirmation in _confirmations.values) {
+      if (!confirmation.done.isCompleted) confirmation.done.complete();
+    }
+    _confirmations.clear();
     _portFocus.dispose();
     _port.dispose();
     _snapshotNotifier.dispose();
@@ -90,8 +92,14 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
   Future<void> _action(
     String action, [
     Map<String, Object?> args = const {},
+    bool Function(SkySnapshotData)? matches,
   ]) async {
     if (!_can(action) || _pending.contains(action)) return;
+    if (matches != null && matches(widget.snapshot)) return;
+    final done = matches == null ? null : Completer<void>();
+    if (matches != null && done != null) {
+      _confirmations[action] = (matches: matches, done: done);
+    }
     setState(() => _pending.add(action));
     try {
       final result = await widget.onDispatch(action, args);
@@ -108,6 +116,17 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
         },
       };
       if (message.isNotEmpty) SkyToastOverlay.show(context, message);
+      final failed = result == false || (result is Map && result['error'] != null);
+      if (!failed && done != null && !done.isCompleted) {
+        try {
+          await done.future.timeout(const Duration(seconds: 10));
+        } on TimeoutException {
+          if (!mounted) return;
+          SkyToastOverlay.show(context, '未确认目标状态，正在等待最新快照重新同步');
+          _confirmations[action] = (matches: (_) => true, done: done);
+          await done.future;
+        }
+      }
     } catch (error) {
       if (mounted) {
         final message = switch (error) {
@@ -118,6 +137,7 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
         SkyToastOverlay.show(context, message.isEmpty ? '操作失败' : message);
       }
     } finally {
+      _confirmations.remove(action);
       if (mounted) setState(() => _pending.remove(action));
     }
   }
@@ -130,7 +150,7 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
       return;
     }
     setState(() => _portError = null);
-    unawaited(_action('settings', {'key': 'mixedPort', 'value': port}));
+    unawaited(_action('settings', {'key': 'mixedPort', 'value': port}, (s) => s.mixedPort == port));
   }
 
   void _setting(String key, Object value) {
@@ -226,7 +246,7 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
                   '系统代理',
                   snapshot.sysProxy,
                   'toggleSysProxy',
-                  (_) => unawaited(_action('toggleSysProxy')),
+                  (enabled) => unawaited(_action('toggleSysProxy', {'enabled': enabled}, (s) => s.sysProxy == enabled)),
                 ),
                 subtitle: '与首页联动控制 127.0.0.1:${snapshot.mixedPort}',
               ),
@@ -236,7 +256,7 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
                   '虚拟网卡',
                   snapshot.tun,
                   'toggleTun',
-                  (_) => unawaited(_action('toggleTun')),
+                  (enabled) => unawaited(_action('toggleTun', {'enabled': enabled}, (s) => s.tun == enabled)),
                 ),
                 subtitle: 'FlClashWintun 全栈三层接管',
               ),
@@ -265,15 +285,15 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
                               return KeyEventResult.ignored;
                             },
                             child: ExcludeFocus(
-                              excluding: !_can('settings'),
+                              excluding: !_portEnabled,
                               child: IgnorePointer(
-                                ignoring: !_can('settings'),
+                                ignoring: !_portEnabled,
                                 child: SkyFormTextField(
                                   key: const ValueKey('sky-settings-port'),
                                   controller: _port,
                                   focusNode: _portFocus,
-                                  enabled: _can('settings'),
-                                  onSubmit: _can('settings')
+                                  enabled: _portEnabled,
+                                  onSubmit: _portEnabled
                                       ? _submitPort
                                       : null,
                                   label: '混合端口',

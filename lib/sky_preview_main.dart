@@ -17,22 +17,106 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SharedPreferencesStorePlatform.instance =
       InMemorySharedPreferencesStore.empty();
-  runApp(const ProviderScope(child: SkyPreviewApp()));
-  if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+  runApp(const ProviderScope(child: SkyPreviewApp(window: SkyPreviewWindow())));
+}
+
+enum _WindowPhase { unsupported, initializing, ready, failed }
+
+enum SkyPreviewWindowGesture { drag, minimize, toggleMaximize, close }
+
+class SkyPreviewWindow {
+  const SkyPreviewWindow();
+
+  bool get supported => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
+  Future<void> initializeRuntime() async {
+    await RustLib.init();
+  }
+
+  Future<void> initializeWindow() async {
+    await desktopWindow.ensureInitialized();
+  }
+
+  Future<void> setCustomFrame(bool custom) async {
+    await desktopWindow.setTitleBarStyle(
+      custom ? TitleBarStyle.hidden : TitleBarStyle.normal,
+    );
+  }
+
+  Future<void> setSize(Size size) async {
+    await desktopWindow.setSize(size);
+  }
+
+  Future<void> setMinimumSize(Size size) async {
+    await desktopWindow.setMinimumSize(size);
+  }
+
+  Future<void> show() async {
+    await desktopWindow.show();
+  }
+
+  Future<void> focus() async {
+    await desktopWindow.focus();
+  }
+
+  Future<void> perform(SkyPreviewWindowGesture gesture) async {
+    switch (gesture) {
+      case SkyPreviewWindowGesture.drag:
+        await desktopWindow.startDragging();
+      case SkyPreviewWindowGesture.minimize:
+        await desktopWindow.minimize();
+      case SkyPreviewWindowGesture.toggleMaximize:
+        if (await desktopWindow.isMaximized()) {
+          await desktopWindow.unmaximize();
+        } else {
+          await desktopWindow.maximize();
+        }
+      case SkyPreviewWindowGesture.close:
+        await desktopWindow.close();
+    }
+  }
+
+  Future<bool> _step(String name, Future<void> Function() operation) async {
     try {
-      await RustLib.init();
-      await desktopWindow.ensureInitialized();
-      await desktopWindow.setTitleBarStyle(TitleBarStyle.hidden);
-      await desktopWindow.setSize(const Size(1280, 820));
-      await desktopWindow.setMinimumSize(const Size(380, 400));
-      await desktopWindow.show();
-      await desktopWindow.focus();
-    } catch (_) {}
+      await operation();
+      return true;
+    } catch (error, stack) {
+      debugPrint('Sky preview window: $name failed: $error\n$stack');
+      return false;
+    }
+  }
+
+  Future<bool> _initialize() async {
+    final initialized = await _step('RustLib.init', initializeRuntime) &&
+        await _step('ensureInitialized', initializeWindow);
+    final custom = initialized &&
+        await _step('hide title bar', () => setCustomFrame(true)) &&
+        await _step('setSize', () => setSize(const Size(1280, 820))) &&
+        await _step('setMinimumSize', () => setMinimumSize(const Size(380, 400)));
+
+    Future<bool> restoreFrame() =>
+        _step('restore system title bar', () => setCustomFrame(false));
+    if (initialized && !custom) await restoreFrame();
+    final shown = await _step('show', show);
+    if (custom && shown && await _step('focus', focus)) return true;
+    if (custom) await restoreFrame();
+    if (!shown) await _step('show (fallback)', show);
+    return false;
+  }
+
+  Future<void> _gesture(SkyPreviewWindowGesture gesture) async {
+    await _step(gesture.name, () => perform(gesture));
   }
 }
 
+typedef _PreviewHandler = FutureOr<Object> Function(Map<String, Object?> args);
+
+/// 只模拟内存中的业务数据，不修改系统代理、真实配置或持久化业务数据。
+/// 用户主动操作的预览窗口和系统剪贴板不属于业务模拟范围。
 class SkyPreviewApp extends StatefulWidget {
-  const SkyPreviewApp({super.key});
+  const SkyPreviewApp({super.key, this.window});
+
+  final SkyPreviewWindow? window;
 
   @override
   State<SkyPreviewApp> createState() => _SkyPreviewAppState();
@@ -65,8 +149,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'US-West 03': 153,
   };
   final _testingNodes = <String>{};
-  final _updatingProfileIds = <String>{};
-  final _profileTimers = <Timer, Completer<void>>{};
+  final _profileUpdates = <String, Map<Timer, Completer<bool>>>{};
   final _disabledRuleIds = <String, Set<Object?>>{};
   int _nextRuleId = 1;
   final _connections = <Map<String, Object?>>[
@@ -366,9 +449,28 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       _tunnelProfileId != null &&
       _tunnelProfileId == _activeProfileId;
 
+  late final SkyPreviewWindow? _window;
+  _WindowPhase _windowPhase = _WindowPhase.unsupported;
+
+  Future<void> _initializeWindow(SkyPreviewWindow window) async {
+    final ready = await window._initialize();
+    if (!mounted) {
+      if (ready) {
+        await window._step('restore detached window', () => window.setCustomFrame(false));
+      }
+      return;
+    }
+    setState(() => _windowPhase = ready ? _WindowPhase.ready : _WindowPhase.failed);
+  }
+
   @override
   void initState() {
     super.initState();
+    final window = _window = widget.window;
+    if (window != null && window.supported) {
+      _windowPhase = _WindowPhase.initializing;
+      unawaited(_initializeWindow(window));
+    }
     _trafficTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!_running) return;
       setState(() {
@@ -398,53 +500,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
   }
 
   Map<String, Object?> _buildSnapshot() => {
-    'actions': const [
-      'closeConn',
-      'closeAll',
-      'power',
-      'refreshExit',
-      'takeover',
-      'toggleSysProxy',
-      'toggleTun',
-      'mode',
-      'tunnelToggle',
-      'selectGroup',
-      'selectNode',
-      'favoriteNode',
-      'testGroup',
-      'testNode',
-      'settings',
-      'tunnelStatus',
-      'tunnelBind',
-      'tunnelNic',
-      'tunnelRefresh',
-      'tunnelImport',
-      'tunnelDependency',
-      'flushDns',
-      'runGc',
-      'updateGeo',
-      'openBackup',
-      'openAbout',
-      'checkUpdate',
-      'profileSelect',
-      'profileUpdate',
-      'profileUpdateAll',
-      'profilePreview',
-      'profileImportUrl',
-      'profileImportFile',
-      'profileDetail',
-      'profileEdit',
-      'profileExtendDetail',
-      'profileSetScript',
-      'profileCopyLink',
-      'profileGetUrl',
-      'profileExport',
-      'profileDelete',
-      'ruleAdd',
-      'ruleToggle',
-      'ruleMove',
-      'ruleDelete',
-    ],
+    'actions': _handlers.keys.toList(growable: false),
     'version': '0.8.92-preview',
     'coreStatus': _running ? 'connected' : 'disconnected',
     'safeMode': false,
@@ -498,7 +554,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
         {
           for (final field in profile.entries)
             if (field.key != 'ageSecretKey') field.key: field.value,
-          'updating': _updatingProfileIds.contains(profile['id']),
+          'updating': _profileUpdates.containsKey(profile['id']),
         },
     ],
     'groups': [
@@ -546,168 +602,189 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     String action,
     Map<String, Object?> args,
   ) async {
-    final enabled = args['enabled'] == true;
-    switch (action) {
-      case 'closeConn':
-        final connection = _connections
-            .where((item) => item['id'] == args['id'])
-            .firstOrNull;
-        if (connection == null) return false;
+    final handler = _handlers[action];
+    if (!mounted || handler == null) return false;
+    return handler(args);
+  }
+
+  bool _change(VoidCallback commit) {
+    setState(commit);
+    return true;
+  }
+
+  bool _takeover(Object? key, Object? enabled) {
+    if (enabled is! bool) return false;
+    return switch (key) {
+      'sysProxy' => _change(() => _sysProxy = enabled),
+      'tun' => _change(() => _tun = enabled),
+      _ => false,
+    };
+  }
+
+  late final Map<String, _PreviewHandler> _handlers = {
+    'closeConn': (args) {
+      final connection = _connections.where((c) => c['id'] == args['id']).firstOrNull;
+      if (connection == null) return false;
+      return _change(() {
+        _connections.remove(connection);
+        _history.insert(0, _closedConnection(connection));
+      });
+    },
+    'closeAll': (_) => _change(() {
+      _history.insertAll(0, _connections.map(_closedConnection));
+      _connections.clear();
+    }),
+    'power': (args) {
+      final enabled = args['enabled'];
+      if (enabled is! bool) return false;
+      return _change(() {
+        _running = enabled;
+        _startedAt = enabled ? DateTime.now().millisecondsSinceEpoch : null;
+        if (!_running) {
+          _up = 0;
+          _down = 0;
+        }
+      });
+    },
+    'takeover': (args) => _takeover(args['key'], args['enabled']),
+    'toggleSysProxy': (args) => _takeover('sysProxy',
+        args.containsKey('enabled') ? args['enabled'] : !_sysProxy),
+    'toggleTun': (args) => _takeover('tun',
+        args.containsKey('enabled') ? args['enabled'] : !_tun),
+    'mode': (args) {
+      final mode = args['mode'];
+      if (mode is! String || !const {'rule', 'global', 'direct'}.contains(mode)) {
+        return false;
+      }
+      return _change(() => _mode = mode);
+    },
+    'refreshExit': (_) {
+      _probeTimer?.cancel();
+      setState(() => _exitPhase = 'probing');
+      _probeTimer = Timer(const Duration(milliseconds: 450), () {
+        if (!mounted) return;
         setState(() {
-          _connections.remove(connection);
-          _history.insert(0, _closedConnection(connection));
+          _exitIndex = (_exitIndex + 1) % _exitIps.length;
+          _exitPhase = 'fresh';
         });
-      case 'closeAll':
-        setState(() {
-          _history.insertAll(0, _connections.map(_closedConnection));
-          _connections.clear();
-        });
-      case 'power':
-        setState(() {
-          _running = enabled;
-          _startedAt = enabled ? DateTime.now().millisecondsSinceEpoch : null;
-          if (!_running) {
-            _up = 0;
-            _down = 0;
-          }
-        });
-      case 'takeover':
-        setState(() {
-          switch (args['key']) {
-            case 'sysProxy':
-              _sysProxy = enabled;
-            case 'tun':
-              _tun = enabled;
-          }
-        });
-      case 'mode':
-        if (args['mode'] case final String mode
-            when const {'rule', 'global', 'direct'}.contains(mode)) {
-          setState(() => _mode = mode);
-        }
-      case 'refreshExit':
-        _probeTimer?.cancel();
-        setState(() => _exitPhase = 'probing');
-        _probeTimer = Timer(const Duration(milliseconds: 450), () {
-          if (!mounted) return;
-          setState(() {
-            _exitIndex = (_exitIndex + 1) % _exitIps.length;
-            _exitPhase = 'fresh';
-          });
-        });
-      case 'tunnelToggle':
-        setState(() => _tunnelEnabled = enabled);
-      case 'tunnelStatus':
-        return true;
-      case 'tunnelDependency':
-        setState(() => _tunnelRoutes = enabled);
-      case 'tunnelBind':
-        final id = args['id'] as String?;
-        if (id != null && !_profiles.any((p) => p['id'] == id)) return false;
-        setState(() => _tunnelProfileId = id);
-      case 'tunnelNic':
-        final name = args['name'] as String;
-        if (name.isNotEmpty && !_interfaces.contains(name)) return false;
-        setState(() => _nic = name);
-      case 'tunnelRefresh':
-        if (!_tunnelRunning) return const {'error': '隧道尚未运行'};
-        setState(() => _lastReply = DateTime.now().millisecondsSinceEpoch);
-        return '已刷新对端';
-      case 'tunnelImport':
-        return _importTunnel(args['json'] as String);
-      case 'toggleSysProxy':
-        setState(() => _sysProxy = !_sysProxy);
-      case 'toggleTun':
-        setState(() => _tun = !_tun);
-      case 'selectGroup':
-        if (args['group'] case final String group
-            when _groupTypes.containsKey(group)) {
-          setState(() => _groupName = group);
-        }
-      case 'selectNode':
-        if (args case {'group': final String group, 'node': final String node}
-            when _groupTypes[group] == 'Selector' &&
-                (_nodeProtocols.containsKey(node) ||
-                    (group == 'Proxy' && node == 'Auto'))) {
-          setState(() => _proxySelection[group] = node);
-        }
-      case 'favoriteNode':
-        if (args['node'] case final String node) {
-          setState(() {
-            if (!_favorites.remove(node)) _favorites.add(node);
-          });
-        }
-      case 'testGroup':
-        if (_groupTypes.containsKey(args['group']) && _testingNodes.isEmpty) {
-          _testProxyGroup();
-        }
-      case 'settings':
-        setState(() {
-          switch (args['key']) {
-            case 'mixedPort':
-              _mixedPort = args['value'] as int;
-            case 'dnsMode':
-              _dnsMode = args['value'] as String;
-            case 'ipv6':
-              _ipv6 = args['value'] as bool;
-            case 'hideIp':
-              _hideIp = args['value'] as bool;
-            case 'openLogs':
-              _openLogs = args['value'] as bool;
-          }
-        });
-      case 'flushDns':
-        setState(_dnsList.clear);
-        return '预览 DNS 缓存已清空';
-      case 'runGc':
-        setState(() => _memMb = math.max(24, _memMb - 2.5));
-        return '已回收预览内核的闲置内存';
-      case 'updateGeo':
-        return '预览 Geo 数据库已是最新版本';
-      case 'openBackup':
-        return '请在完整应用中打开本地备份管理';
-      case 'openAbout':
-        return 'FlClash 0.8.92-preview · Sky UI 原生预览';
-      case 'checkUpdate':
-        return '当前为预览版本，请在完整应用中检查更新';
-      case 'profileSelect':
-        final id = args['id'];
-        if (id is! String || !_profiles.any((profile) => profile['id'] == id)) {
-          return false;
-        }
-        setState(() => _activeProfileId = id);
-      case 'profileUpdate':
-        final id = args['id'];
-        final profiles = _profiles.where(
-          (profile) => profile['id'] == id && profile['type'] == 'url',
-        );
-        if (profiles.isEmpty) return false;
-        await _updateProfiles(profiles.toList());
-        return '订阅更新完成';
-      case 'profileUpdateAll':
-        await _updateProfiles(
-          _profiles.where((profile) => profile['type'] == 'url').toList(),
-        );
-        return '全部订阅更新完成';
-      case 'profileDetail':
-      case 'profileEdit':
-      case 'profileExtendDetail':
-      case 'profileSetScript':
-      case 'profileCopyLink':
-      case 'profileGetUrl':
-      case 'profileExport':
-      case 'profileDelete':
-        return _handleProfileAction(action, args);
-      case 'profilePreview':
-        final profiles = _profiles.where(
-          (profile) => profile['id'] == args['id'],
-        );
-        if (profiles.isEmpty) return false;
-        final profile = profiles.first;
-        return {
-          'id': profile['id'],
-          'name': profile['name'],
-          'yaml': '''# Sky UI preview configuration
+      });
+      return true;
+    },
+    'refresh': (args) {
+      if (!const {'overview', 'proxies', 'profiles', 'routing', 'activity',
+        'tunnel', 'settings'}.contains(args['page'])) {
+        return false;
+      }
+      // Polling republishes the current snapshot; it isn't a peer probe.
+      return _change(() {});
+    },
+    'tunnelStatus': (_) => true, // Status is already live in snapshotOverride.
+    'tunnelToggle': (args) {
+      final enabled = args['enabled'];
+      return enabled is bool && _change(() => _tunnelEnabled = enabled);
+    },
+    'tunnelDependency': (args) {
+      final enabled = args['enabled'];
+      return enabled is bool && _change(() => _tunnelRoutes = enabled);
+    },
+    'tunnelBind': (args) {
+      final id = args['id'];
+      if (!args.containsKey('id') || (id != null && id is! String)) return false;
+      if (id != null && !_profiles.any((p) => p['id'] == id)) return false;
+      return _change(() => _tunnelProfileId = id as String?);
+    },
+    'tunnelNic': (args) {
+      final name = args['name'];
+      if (name is! String || (name.isNotEmpty && !_interfaces.contains(name))) return false;
+      return _change(() => _nic = name);
+    },
+    'tunnelRefresh': (_) {
+      if (!_tunnelRunning) return const {'error': '隧道尚未运行'};
+      setState(() => _lastReply = DateTime.now().millisecondsSinceEpoch);
+      return '已刷新对端';
+    },
+    'tunnelImport': (args) {
+      final json = args['json'];
+      return json is String ? _importTunnel(json) : false;
+    },
+    'selectGroup': (args) {
+      final group = args['group'];
+      return group is String && _groupTypes.containsKey(group) &&
+          _change(() => _groupName = group);
+    },
+    'selectNode': (args) {
+      final group = args['group'];
+      final node = args['node'];
+      if (group is! String || node is! String || _groupTypes[group] != 'Selector' ||
+          !(_nodeProtocols.containsKey(node) || (group == 'Proxy' && node == 'Auto'))) {
+        return false;
+      }
+      return _change(() => _proxySelection[group] = node);
+    },
+    'favoriteNode': (args) {
+      final node = args['node'];
+      if (node is! String || (!_nodeProtocols.containsKey(node) && node != 'Auto')) return false;
+      return _change(() {
+        if (!_favorites.remove(node)) _favorites.add(node);
+      });
+    },
+    'testGroup': (args) => _groupTypes.containsKey(args['group']) &&
+        _testNodes(_nodeProtocols.keys),
+    'testNode': (args) {
+      final node = args['node'];
+      if (args.containsKey('group') && !_groupTypes.containsKey(args['group'])) return false;
+      return node is String && _nodeProtocols.containsKey(node) && _testNodes([node]);
+    },
+    'settings': (args) => switch ((args['key'], args['value'])) {
+      ('mixedPort', final int port) when port >= 1 && port <= 65535 =>
+        _change(() => _mixedPort = port),
+      ('dnsMode', final String mode) when const {'inherit', 'fake-ip', 'redir-host'}.contains(mode) =>
+        _change(() => _dnsMode = mode),
+      ('ipv6', final bool value) => _change(() => _ipv6 = value),
+      ('hideIp', final bool value) => _change(() => _hideIp = value),
+      ('openLogs', final bool value) => _change(() => _openLogs = value),
+      _ => false,
+    },
+    'flushDns': (_) {
+      setState(_dnsList.clear);
+      return '预览 DNS 缓存已清空';
+    },
+    'runGc': (_) {
+      setState(() => _memMb = math.max(24, _memMb - 2.5));
+      return '已回收预览内核的闲置内存';
+    },
+    'updateGeo': (_) => '预览 Geo 数据库已是最新版本',
+    'openBackup': (_) => '请在完整应用中打开本地备份管理',
+    'openAbout': (_) => 'FlClash 0.8.92-preview · 仅模拟业务数据；主动复制会写入系统剪贴板',
+    'checkUpdate': (_) => '当前为预览版本，请在完整应用中检查更新',
+    'profileSelect': (args) {
+      final id = args['id'];
+      if (id is! String || !_profiles.any((p) => p['id'] == id)) return false;
+      return _change(() => _activeProfileId = id);
+    },
+    'profileUpdate': (args) async {
+      final profile = _profiles.where((p) =>
+          p['id'] == args['id'] && p['type'] == 'url').firstOrNull;
+      if (profile == null) return false;
+      return await _updateProfile(profile) ? '订阅更新完成' : false;
+    },
+    'profileUpdateAll': (_) async {
+      final results = await Future.wait(
+        _profiles.where((p) => p['type'] == 'url').map(_updateProfile),
+      );
+      return results.isNotEmpty && results.every((ok) => ok) ? '全部订阅更新完成' : false;
+    },
+    for (final action in const ['profileDetail', 'profileEdit', 'profileExtendDetail',
+      'profileSetScript', 'profileCopyLink', 'profileGetUrl', 'profileExport', 'profileDelete'])
+      action: (args) => _handleProfileAction(action, args),
+    'profilePreview': (args) {
+      final profile = _profiles.where((p) => p['id'] == args['id']).firstOrNull;
+      if (profile == null) return false;
+      return {
+        'id': profile['id'],
+        'name': profile['name'],
+        'yaml': '''# Sky UI preview configuration
+# 预览不会写入配置文件；点击“复制 YAML”会写入系统剪贴板。
 mixed-port: 7890
 mode: rule
 proxies:
@@ -724,24 +801,25 @@ rules:
   - DOMAIN-SUFFIX,example.com,Proxy
   - MATCH,DIRECT
 ''',
-        };
-      case 'profileImportUrl':
-        final url = args['url'] as String? ?? '';
-        final parsed = skyProfileSubscriptionUri(url);
-        if (parsed == null) return false;
-        final name = (args['name'] as String? ?? '').trim();
-        _addProfile(name.isEmpty ? parsed.host : name, 'url', url);
-        return '已导入订阅配置';
-      case 'profileImportFile':
-        _addProfile('本地导入 · Custom.yaml', 'file', '');
-        return '已导入本地配置';
-      case 'ruleAdd' || 'ruleToggle' || 'ruleMove' || 'ruleDelete':
-        return _handleRuleAction(action, args);
-      default:
-        return '预览模式：已触发 $action';
-    }
-    return true;
-  }
+      };
+    },
+    'profileImportUrl': (args) {
+      final url = args['url'];
+      final rawName = args['name'];
+      if (url is! String || (rawName != null && rawName is! String)) return false;
+      final parsed = skyProfileSubscriptionUri(url);
+      if (parsed == null) return false;
+      final name = (rawName as String?)?.trim() ?? '';
+      _addProfile(name.isEmpty ? parsed.host : name, 'url', url);
+      return '已导入订阅配置';
+    },
+    'profileImportFile': (_) {
+      _addProfile('本地导入 · Custom.yaml', 'file', '');
+      return '已导入本地配置';
+    },
+    for (final action in const ['ruleAdd', 'ruleToggle', 'ruleMove', 'ruleDelete'])
+      action: (args) => _handleRuleAction(action, args),
+  };
 
   Object _importTunnel(String json) {
     if (_activeProfileId == null) return const {'error': '请先选择活动配置'};
@@ -822,6 +900,14 @@ rules:
       return false;
     }
     if (action == 'ruleAdd') {
+      final type = args['type'];
+      final payload = args['payload'];
+      final target = args['target'];
+      if (type is! String || type.trim().isEmpty ||
+          payload is! String || (type != 'MATCH' && payload.trim().isEmpty) ||
+          target is! String || target.trim().isEmpty) {
+        return false;
+      }
       setState(
         () => _rules.insert(0, {
           'id': 'preview-rule-${_nextRuleId++}',
@@ -878,17 +964,19 @@ rules:
   Object _handleProfileAction(String action, Map<String, Object?> args) {
     final id = args['id'];
     final profile = _profiles.where((item) => item['id'] == id).firstOrNull;
-    if (profile == null) return false;
+    if (id is! String || profile == null) return false;
     final isUrl = profile['type'] == 'url';
     switch (action) {
       case 'profileExtendDetail':
         return {'scriptId': profile['scriptId'], 'scripts': _scripts};
       case 'profileSetScript':
-        setState(() {
-          final value = args['scriptId']?.toString();
-          profile['scriptId'] = value == null || value.isEmpty ? null : value;
-        });
-        return true;
+        final value = args['scriptId'];
+        if (!args.containsKey('scriptId') ||
+            (value != null && value is! String) ||
+            (value != null && value != '' && !_scripts.any((s) => s['id'] == value))) {
+          return false;
+        }
+        return _change(() => profile['scriptId'] = value == '' ? null : value);
       case 'profileDetail':
         return <String, Object?>{
           'id': id,
@@ -905,21 +993,30 @@ rules:
       case 'profileExport':
         return profile['type'] == 'custom' ? false : '预览模式：已模拟导出配置文件';
       case 'profileEdit':
-        setState(() {
-          profile['name'] = args['name'];
-          profile['ageSecretKey'] = args['ageSecretKey'];
-          if (isUrl) {
-            profile['url'] = args['url'];
-            profile['autoUpdate'] = args['autoUpdate'];
-            if (args.containsKey('autoUpdateMinutes')) {
-              profile['autoUpdateMinutes'] = args['autoUpdateMinutes'];
-            }
-          }
-        });
-        return true;
+        final name = args['name'];
+        final url = args['url'];
+        final minutes = args['autoUpdateMinutes'];
+        if ((args.containsKey('name') && (name is! String || name.trim().isEmpty)) ||
+            (args.containsKey('ageSecretKey') && args['ageSecretKey'] is! String) ||
+            (isUrl && args.containsKey('url') &&
+                (url is! String || skyProfileSubscriptionUri(url) == null)) ||
+            (args.containsKey('autoUpdate') && args['autoUpdate'] is! bool) ||
+            (args.containsKey('autoUpdateMinutes') && (minutes is! int || minutes < 1))) {
+          return false;
+        }
+        return _change(() => profile.addAll({
+          if (args.containsKey('name')) 'name': name,
+          if (args.containsKey('ageSecretKey')) 'ageSecretKey': args['ageSecretKey'],
+          if (isUrl && args.containsKey('url')) 'url': url,
+          if (isUrl && args.containsKey('autoUpdate')) 'autoUpdate': args['autoUpdate'],
+          if (isUrl && args.containsKey('autoUpdateMinutes')) 'autoUpdateMinutes': minutes,
+        }));
       case 'profileDelete':
         setState(() {
+          _cancelProfileUpdates(id);
           _profiles.remove(profile);
+          _rules.removeWhere((rule) => rule['scope'] == 'profile' && rule['profileId'] == id);
+          _disabledRuleIds.remove(id);
           if (_tunnelProfileId == id) _tunnelProfileId = null;
           if (_activeProfileId == id) {
             _activeProfileId = _profiles.firstOrNull?['id'] as String?;
@@ -945,45 +1042,51 @@ rules:
     });
   }
 
-  Future<void> _updateProfiles(List<Map<String, Object?>> profiles) {
-    final ids = profiles.map((profile) => profile['id']! as String).toSet();
-    setState(() => _updatingProfileIds.addAll(ids));
-    final completer = Completer<void>();
+  Future<bool> _updateProfile(Map<String, Object?> profile) {
+    final id = profile['id']! as String;
+    final result = Completer<bool>();
     late final Timer timer;
     timer = Timer(const Duration(milliseconds: 450), () {
-      _profileTimers.remove(timer);
-      if (!mounted) {
-        completer.complete();
-        return;
-      }
       setState(() {
-        _updatingProfileIds.removeAll(ids);
-        final date = DateTime.now().toIso8601String().split('T').first;
-        for (final profile in profiles) {
-          profile['updated'] = date;
-        }
+        profile['updated'] = DateTime.now().toIso8601String().split('T').first;
+        final jobs = _profileUpdates[id]!;
+        jobs.remove(timer);
+        if (jobs.isEmpty) _profileUpdates.remove(id);
       });
-      completer.complete();
+      result.complete(true);
     });
-    _profileTimers[timer] = completer;
-    return completer.future;
+    setState(() => _profileUpdates.putIfAbsent(id, () => {})[timer] = result);
+    return result.future;
   }
 
-  void _testProxyGroup() {
-    // Each preview group contains the same four leaf nodes.
-    setState(() => _testingNodes.addAll(_nodeProtocols.keys));
+  void _cancelProfileUpdates(String id) {
+    final jobs = _profileUpdates.remove(id);
+    if (jobs == null) return;
+    for (final job in jobs.entries) {
+      job.key.cancel();
+      job.value.complete(false);
+    }
+  }
+
+  bool _testNodes(Iterable<String> nodes) {
+    if (_testingNodes.isNotEmpty) return false;
+    setState(() => _testingNodes.addAll(nodes));
     _testTimer = Timer(const Duration(milliseconds: 450), () {
       setState(() {
         final jitter = (++_testRound * 7) % 15;
-        _nodeDelays.addAll({
+        final delays = {
           'HK-01 专线': 42 + jitter,
           'JP-Tokyo 02': 69 + jitter,
           'SG-01 低延迟': 34 + jitter,
           'US-West 03': _testRound.isOdd ? 0 : 147 + jitter,
-        });
+        };
+        for (final node in _testingNodes) {
+          _nodeDelays[node] = delays[node]!;
+        }
         _testingNodes.clear();
       });
     });
+    return true;
   }
 
   @override
@@ -991,9 +1094,8 @@ rules:
     _trafficTimer.cancel();
     _probeTimer?.cancel();
     _testTimer?.cancel();
-    for (final entry in _profileTimers.entries) {
-      entry.key.cancel();
-      entry.value.complete();
+    for (final id in _profileUpdates.keys.toList()) {
+      _cancelProfileUpdates(id);
     }
     super.dispose();
   }
@@ -1009,23 +1111,25 @@ rules:
           ref.watch(skyAppearanceProvider),
         );
         final media = MediaQuery.of(context);
+        final ready = _windowPhase == _WindowPhase.ready;
         return Stack(
           fit: StackFit.expand,
           children: [
             MediaQuery(
-              data: media.copyWith(
-                padding: media.padding.copyWith(
-                  top: math.max(media.padding.top, 36),
-                ),
-              ),
+              data: ready
+                  ? media.copyWith(padding: media.padding.copyWith(
+                      top: math.max(media.padding.top, 36),
+                    ))
+                  : media,
               child: child!,
             ),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: _SkyPreviewTitleBar(theme: theme),
-            ),
+            if (ready)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: _SkyPreviewTitleBar(theme: theme, window: _window!),
+              ),
           ],
         );
       },
@@ -1038,17 +1142,12 @@ rules:
 }
 
 class _SkyPreviewTitleBar extends StatelessWidget {
-  const _SkyPreviewTitleBar({required this.theme});
+  const _SkyPreviewTitleBar({required this.theme, required this.window});
 
   final SkyThemeData theme;
+  final SkyPreviewWindow window;
 
-  Future<void> _toggleMaximize() async {
-    if (await desktopWindow.isMaximized()) {
-      await desktopWindow.unmaximize();
-    } else {
-      await desktopWindow.maximize();
-    }
-  }
+  void _send(SkyPreviewWindowGesture gesture) => unawaited(window._gesture(gesture));
 
   @override
   Widget build(BuildContext context) {
@@ -1059,26 +1158,35 @@ class _SkyPreviewTitleBar extends StatelessWidget {
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
-              onPanStart: (_) => unawaited(desktopWindow.startDragging()),
-              onDoubleTap: () => unawaited(_toggleMaximize()),
-              child: const SizedBox.expand(),
+              onPanStart: (_) => _send(SkyPreviewWindowGesture.drag),
+              onDoubleTap: () => _send(SkyPreviewWindowGesture.toggleMaximize),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('业务数据仅在内存中模拟 · 主动复制会写入系统剪贴板',
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: theme.ink2, fontSize: 11),
+                  ),
+                ),
+              ),
             ),
           ),
           _WindowControlButton(
             theme: theme,
             kind: _WindowCaptionKind.minimize,
-            onPressed: () => unawaited(desktopWindow.minimize()),
+            onPressed: () => _send(SkyPreviewWindowGesture.minimize),
           ),
           _WindowControlButton(
             theme: theme,
             kind: _WindowCaptionKind.maximize,
-            onPressed: () => unawaited(_toggleMaximize()),
+            onPressed: () => _send(SkyPreviewWindowGesture.toggleMaximize),
           ),
           _WindowControlButton(
             theme: theme,
             kind: _WindowCaptionKind.close,
             isClose: true,
-            onPressed: () => unawaited(desktopWindow.close()),
+            onPressed: () => _send(SkyPreviewWindowGesture.close),
           ),
         ],
       ),

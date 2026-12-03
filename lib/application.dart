@@ -61,6 +61,7 @@ class Application extends ConsumerStatefulWidget {
 
 class ApplicationState extends ConsumerState<Application> {
   Timer? _autoUpdateProfilesTaskTimer;
+  bool _startupFailed = false;
   bool _preHasVpn = false;
   // Windows can only watch SIGINT and SIGHUP.
   final _terminateSignals = system.isDesktop && !system.isWindows
@@ -71,22 +72,51 @@ class ApplicationState extends ConsumerState<Application> {
   void initState() {
     super.initState();
     SystemNavigator.setFrameworkHandlesBack(true);
-    WidgetsBinding.instance.addPostFrameCallback((timeStamp) async {
-      if (globalState.navigatorKey.currentContext != null) {
-        await bootstrap.attach();
-      } else {
-        exit(0);
+    _scheduleAttach();
+  }
+
+  void _scheduleAttach([int retriesLeft = 12]) {
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (globalState.navigatorKey.currentContext == null) {
+        if (retriesLeft > 0) {
+          _scheduleAttach(retriesLeft - 1);
+        } else {
+          _reportStartupFailure('Navigator not ready');
+        }
+        return;
       }
+      try {
+        await bootstrap.attach();
+      } catch (error) {
+        if (mounted) _reportStartupFailure('attach: ${error.runtimeType}');
+        return;
+      }
+      if (!mounted) return;
       _autoUpdateProfilesTask();
       _initLink();
       if (!safeModeBuild) {
         unawaited(app?.initShortcuts());
       }
     });
+    binding.scheduleFrame();
+  }
+
+  void _reportStartupFailure(String reason) {
+    commonPrint.log('Application startup: $reason', logLevel: LogLevel.warning);
+    setState(() => _startupFailed = true);
+  }
+
+  void _retryStartup() {
+    if (!_startupFailed) return;
+    setState(() => _startupFailed = false);
+    _scheduleAttach();
   }
 
   void _initLink() {
     linkManager.initAppLinksListen((url) async {
+      if (!mounted) return;
       unawaited(window?.show());
       final message = currentAppLocalizations.createProfileFromUrlTip(url);
       final parts = message.split(url);
@@ -107,7 +137,7 @@ class ApplicationState extends ConsumerState<Application> {
           ],
         ),
       );
-      if (res != true) return;
+      if (!mounted || res != true) return;
       unawaited(
         ref.read(profilesActionProvider.notifier).addProfileFromLink(url),
       );
@@ -116,13 +146,31 @@ class ApplicationState extends ConsumerState<Application> {
 
   void _autoUpdateProfilesTask() {
     _autoUpdateProfilesTaskTimer = Timer(const Duration(minutes: 20), () async {
-      await ref.read(profilesActionProvider.notifier).autoUpdateProfiles();
-      await ref.read(resourcesActionProvider.notifier).autoUpdate();
-      await ref.read(mitmModulesActionProvider.notifier).autoUpdate();
-      if (!mounted) {
-        return;
+      Future<void> step(String name, Future<void> Function() run) async {
+        if (!mounted) return;
+        try {
+          await run();
+        } catch (error) {
+          commonPrint.log(
+            'Auto-update $name failed: ${error.runtimeType}',
+            logLevel: LogLevel.warning,
+          );
+        }
       }
-      _autoUpdateProfilesTask();
+
+      try {
+        await step('profiles', () async {
+          await ref.read(profilesActionProvider.notifier).autoUpdateProfiles();
+        });
+        await step('resources', () async {
+          await ref.read(resourcesActionProvider.notifier).autoUpdate();
+        });
+        await step('modules', () async {
+          await ref.read(mitmModulesActionProvider.notifier).autoUpdate();
+        });
+      } finally {
+        if (mounted) _autoUpdateProfilesTask();
+      }
     });
   }
 
@@ -148,6 +196,29 @@ class ApplicationState extends ConsumerState<Application> {
 
   @override
   Widget build(context) {
+    if (_startupFailed) {
+      return Directionality(
+        textDirection: TextDirection.ltr,
+        child: ColoredBox(
+          color: const Color(0xff202124),
+          child: Center(
+            child: Semantics(
+              button: true,
+              child: GestureDetector(
+                onTap: _retryStartup,
+                child: const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    '应用启动失败，点击重试',
+                    style: TextStyle(color: Color(0xffffffff), fontSize: 16),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Consumer(
       builder: (_, ref, child) {
         final locale = ref.watch(

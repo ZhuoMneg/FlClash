@@ -63,7 +63,7 @@ class SkySnapshotData {
       coreStatus: data.string('coreStatus') ?? '',
       safeMode: data.flag('safeMode'),
       running: data.flag('running'),
-      startedAt: data.number('startedAt')?.toInt(),
+      startedAt: _epochMilliseconds(data.value('startedAt')),
       mode: SkyOutboundMode.values.firstWhere(
         (mode) => mode.name == data.string('mode'),
         orElse: () => SkyOutboundMode.rule,
@@ -320,32 +320,50 @@ SkyProxyGroup? activeProxyGroup(SkySnapshotData snapshot) =>
         .firstOrNull ??
     snapshot.groups.firstOrNull;
 
-SkyProxyNode resolveMeasuredNode(SkySnapshotData snapshot, SkyProxyNode node) {
-  if (!node.isGroup) return node;
-  var name = node.name;
-  SkyProxyGroup? selectedGroup;
-  for (var depth = 0; depth < 5; depth++) {
-    final group = snapshot.groups
-        .where((group) => group.name == name)
-        .firstOrNull;
-    if (group == null) break;
-    final next = group.now;
-    if (next == null) return node;
-    name = next;
-    selectedGroup = group;
+class _GroupResolver {
+  _GroupResolver(this.groups);
+
+  final List<SkyProxyGroup> groups;
+  late final byName = {for (final group in groups) group.name: group};
+
+  SkyProxyNode? selectedLeaf(String name) {
+    final visited = <String>{};
+    while (visited.add(name)) {
+      final group = byName[name];
+      if (group == null) return null;
+      final next = group.now;
+      if (next == null || next.isEmpty) return null;
+      if (byName.containsKey(next)) {
+        name = next;
+        continue;
+      }
+      final child = group.all.where((node) => node.name == next).firstOrNull;
+      if (child != null) return child.isGroup ? null : child;
+      // Some snapshots carry the leaf's measurements in another group's list.
+      return groups.expand((group) => group.all)
+          .where((node) => node.name == next && !node.isGroup)
+          .firstOrNull;
+    }
+    return null;
   }
-  if (selectedGroup == null) return node;
-  bool matches(SkyProxyNode child) => child.name == name && !child.isGroup;
-  return selectedGroup.all.where(matches).firstOrNull ??
-      snapshot.groups.expand((group) => group.all).where(matches).firstOrNull ??
-      node;
+
+  SkyProxyNode? measured(SkyProxyNode node) =>
+      node.isGroup ? selectedLeaf(node.name) : node;
 }
+
+final _unresolvedNode = SkyProxyNode._from(
+  const _SnapshotFields({'name': '无法解析', 'isGroup': true}),
+);
+
+SkyProxyNode resolveMeasuredNode(SkySnapshotData snapshot, SkyProxyNode node) =>
+    !node.isGroup ? node : _GroupResolver(snapshot.groups).measured(node) ?? _unresolvedNode;
 
 SkyProxyNode? lowestDelayNode(SkySnapshotData snapshot, SkyProxyGroup group) {
   SkyProxyNode? best;
   num bestDelay = double.infinity;
+  final resolver = _GroupResolver(snapshot.groups);
   for (final node in group.all) {
-    final delay = resolveMeasuredNode(snapshot, node).delay;
+    final delay = resolver.measured(node)?.delay;
     if (delay != null && delay > 0 && delay < bestDelay) {
       best = node;
       bestDelay = delay;
@@ -398,9 +416,8 @@ class SkyTunnelSnapshot {
       sent: status.number('sent') ?? 0,
       directoryIndex: status.number('directoryIndex')?.toInt(),
       errorCode: status.string('errorCode'),
-      lastQuery: status.number('lastQuery')?.toInt(),
-      lastReply: (status.number('lastReply') ?? data.number('lastReply'))
-          ?.toInt(),
+      lastQuery: _epochMilliseconds(status.value('lastQuery')),
+      lastReply: _epochMilliseconds(status.value('lastReply') ?? data.value('lastReply')),
     );
   }
 
@@ -421,6 +438,15 @@ class SkyTunnelSnapshot {
   final String? errorCode;
   final int? lastQuery;
   final int? lastReply;
+}
+
+int? _epochMilliseconds(Object? value) {
+  const limit = 8640000000000000;
+  if (value is! num || !value.isFinite || value < -limit || value > limit) {
+    return null;
+  }
+  final milliseconds = value.toInt();
+  return milliseconds == value ? milliseconds : null;
 }
 
 class _SnapshotFields {
@@ -523,21 +549,12 @@ SkyExit currentExit(SkySnapshotData snapshot) {
       ip: ip,
     );
   }
-  var name = group?.now;
-  for (var depth = 0; name != null && depth < 5; depth++) {
-    final nested = groups.where((group) => group.name == name).firstOrNull;
-    if (nested == null) break;
-    name = nested.now;
-  }
-  final node = groups
-      .expand((group) => group.all)
-      .where((node) => node.name == name)
-      .firstOrNull;
+  final node = group == null ? null : _GroupResolver(groups).selectedLeaf(group.name);
   final delay = node?.delay;
   return (
     group: group,
     mode: mode.label,
-    name: name == null || name.isEmpty ? '暂无出站' : name,
+    name: node?.name ?? ((group?.now?.isNotEmpty ?? false) ? '无法解析' : '暂无出站'),
     detail: [
       if (group != null) group.name,
       if (delay != null && delay > 0) '$delay ms',
@@ -671,7 +688,7 @@ String tunnelDisplay(SkyTunnelStatus wg) {
       : current != null
       ? '未发现对端 · 当前目录 $current'
       : '未发现对端 · 无活动目录';
-  final time = wg.lastReply;
+  final time = _epochMilliseconds(wg.lastReply);
   final reply = time == null || time == 0
       ? null
       : DateTime.fromMillisecondsSinceEpoch(time);

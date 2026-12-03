@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -102,7 +103,9 @@ Future<void> showSkyContextMenu({
   required List<SkyContextMenuItem> items,
 }) async {
   if (items.isEmpty) return;
-  final box = Overlay.of(context).context.findRenderObject()! as RenderBox;
+  final overlay = Navigator.maybeOf(context, rootNavigator: true)?.overlay ??
+      Overlay.of(context, rootOverlay: true);
+  final box = overlay.context.findRenderObject()! as RenderBox;
   final anchor = box.globalToLocal(globalPosition);
   final selected = await _showSkyOverlay<SkyContextMenuItem>(
     context,
@@ -327,10 +330,12 @@ Future<T?> showSkyModal<T>({
             child: SkyFloatingSurface(
               theme: theme,
               borderRadius: radius,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
+              child: LayoutBuilder(
+                builder: (context, available) => SingleChildScrollView(
+                  primary: false,
+                  child: _ModalSections(
+                    viewportHeight: available.maxHeight,
+                    children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
                     child: Row(
@@ -370,15 +375,14 @@ Future<T?> showSkyModal<T>({
                     color: theme.line,
                     child: const SizedBox(height: 1),
                   ),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 18,
-                      ),
-                      child: Builder(
-                        builder: (context) => bodyBuilder(context, close),
-                      ),
+                  SingleChildScrollView(
+                    primary: false,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 18,
+                    ),
+                    child: Builder(
+                      builder: (context) => bodyBuilder(context, close),
                     ),
                   ),
                   if (footerBuilder != null) ...[
@@ -399,7 +403,9 @@ Future<T?> showSkyModal<T>({
                       ),
                     ),
                   ],
-                ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -409,52 +415,130 @@ Future<T?> showSkyModal<T>({
   );
 });
 
+class _ModalSections extends ListBody {
+  const _ModalSections({required this.viewportHeight, required super.children});
+
+  final double viewportHeight;
+
+  @override
+  RenderListBody createRenderObject(BuildContext context) =>
+      _RenderModalSections(viewportHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderListBody renderObject) {
+    (renderObject as _RenderModalSections).viewportHeight = viewportHeight;
+  }
+}
+
+class _RenderModalSections extends RenderListBody {
+  _RenderModalSections(this._viewportHeight);
+
+  double _viewportHeight;
+  set viewportHeight(double value) {
+    if (_viewportHeight == value) return;
+    _viewportHeight = value;
+    markNeedsLayout();
+  }
+
+  Size _measure(BoxConstraints constraints, {required bool dry}) {
+    final fullWidth = BoxConstraints.tightFor(width: constraints.maxWidth);
+    // The first two children are the header and its divider.
+    final body = childAfter(childAfter(firstChild!)!)!;
+    Size measure(RenderBox child, BoxConstraints limits) {
+      if (dry) return child.getDryLayout(limits);
+      child.layout(limits, parentUsesSize: true);
+      return child.size;
+    }
+
+    var fixedHeight = 0.0;
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (child != body) fixedHeight += measure(child, fullWidth).height;
+    }
+    final remaining = _viewportHeight - fixedHeight;
+    final bodyHeight = measure(body, remaining >= 64
+        ? fullWidth.copyWith(maxHeight: remaining)
+        : fullWidth).height;
+    if (!dry) {
+      var y = 0.0;
+      for (var child = firstChild; child != null; child = childAfter(child)) {
+        (child.parentData! as ListBodyParentData).offset = Offset(0, y);
+        y += child.size.height;
+      }
+    }
+    return constraints.constrain(Size(constraints.maxWidth, fixedHeight + bodyHeight));
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => _measure(constraints, dry: true);
+
+  @override
+  void performLayout() {
+    size = _measure(constraints, dry: false);
+  }
+}
+
 Future<T?> _showSkyOverlay<T>(
   BuildContext context,
   _OverlaySurface<T> surface, {
   bool dimBackground = true,
   Duration duration = const Duration(milliseconds: 260),
 }) {
-  final overlay = Overlay.of(context);
-  final inheritedTheme = SkyTheme.of(context);
+  final navigator = Navigator.maybeOf(context, rootNavigator: true);
+  final theme = SkyTheme.of(context);
+  if (navigator != null) {
+    final route = _SkyOverlayRoute<T>(
+      theme: theme,
+      surface: surface,
+      dimBackground: dimBackground,
+      transitionDuration: duration,
+    );
+    navigator.push<T>(route);
+    return route.completed;
+  }
+
+  final overlay = Overlay.of(context, rootOverlay: true);
   final completer = Completer<T?>();
+  bool settled = false;
   late final OverlayEntry entry;
+  void settle(T? result) {
+    if (settled) return;
+    settled = true;
+    entry.remove();
+    entry.dispose();
+    if (!completer.isCompleted) completer.complete(result);
+  }
+
   entry = OverlayEntry(
-    builder: (context) => SkyTheme(
-      data: inheritedTheme,
-      child: _SkyOverlayLayer<T>(
-        surface: surface,
-        dimBackground: dimBackground,
-        duration: duration,
-        onClosed: (result) {
-          entry.remove();
-          entry.dispose();
-          completer.complete(result);
-        },
-        onDisposed: () {
-          if (!completer.isCompleted) completer.complete();
-        },
-      ),
+    maintainState: true,
+    builder: (_) => _SkyOverlayLayer<T>(
+      theme: theme,
+      surface: surface,
+      dimBackground: dimBackground,
+      duration: duration,
+      onFinished: settle,
     ),
   );
   overlay.insert(entry);
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!overlay.mounted) settle(null);
+  });
   return completer.future;
 }
 
 class _SkyOverlayLayer<T> extends StatefulWidget {
   const _SkyOverlayLayer({
+    required this.theme,
     required this.surface,
     required this.dimBackground,
     required this.duration,
-    required this.onClosed,
-    required this.onDisposed,
+    required this.onFinished,
   });
 
+  final SkyThemeData theme;
   final _OverlaySurface<T> surface;
   final bool dimBackground;
   final Duration duration;
-  final ValueChanged<T?> onClosed;
-  final VoidCallback onDisposed;
+  final ValueChanged<T?> onFinished;
 
   @override
   State<_SkyOverlayLayer<T>> createState() => _SkyOverlayLayerState<T>();
@@ -462,64 +546,117 @@ class _SkyOverlayLayer<T> extends StatefulWidget {
 
 class _SkyOverlayLayerState<T> extends State<_SkyOverlayLayer<T>>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: widget.duration,
-  );
-  late final Animation<double> _animation = _controller.drive(
-    CurveTween(curve: const Cubic(.2, .8, .2, 1)),
-  );
+  final _scope = FocusScopeNode(traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop);
+  late final AnimationController _controller;
+  late final Animation<double> _animation;
   bool _closing = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_controller.forward());
+    _controller = AnimationController(vsync: this, duration: widget.duration);
+    _animation = _controller.drive(CurveTween(curve: const Cubic(.2, .8, .2, 1)));
+    _controller.forward();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_closing) _scope.requestFocus();
+    });
   }
 
-  Future<void> _close([T? result]) async {
-    if (_closing) return;
-    setState(() => _closing = true);
-    await _controller.reverse();
-    if (mounted) widget.onClosed(result);
+  void _close([T? result]) {
+    if (!mounted || _closing) return;
+    _closing = true;
+    _controller.reverse().then<void>((_) {
+      if (mounted) widget.onFinished(result);
+    });
   }
 
   @override
   void dispose() {
+    _closing = true;
     _controller.dispose();
-    widget.onDisposed();
+    _scope.dispose();
+    widget.onFinished(null);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = SkyTheme.of(context);
-    return BlockSemantics(
+    final theme = widget.theme;
+    return SkyTheme(
+      data: theme,
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
         child: FocusScope(
-          autofocus: true,
-          child: DefaultTextStyle(
-            style: theme.textStyle(),
-            child: LayoutBuilder(
-              builder: (context, bounds) => Stack(
-                fit: StackFit.expand,
-                children: [
-                  FadeTransition(
-                    opacity: _animation,
-                    child: ModalBarrier(
-                      color: widget.dimBackground ? theme.scrim : null,
-                      onDismiss: _close,
-                      semanticsLabel: '关闭浮层',
-                    ),
-                  ),
-                  IgnorePointer(
-                    ignoring: _closing,
-                    child: widget.surface(context, _close, bounds, _animation),
-                  ),
-                ],
+          node: _scope,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              FadeTransition(
+                opacity: _animation,
+                child: ModalBarrier(
+                  color: widget.dimBackground ? theme.scrim : null,
+                  semanticsLabel: '关闭浮层',
+                  onDismiss: _close,
+                ),
               ),
-            ),
+              DefaultTextStyle(
+                style: theme.textStyle(),
+                child: LayoutBuilder(
+                  builder: (context, bounds) =>
+                      widget.surface(context, _close, bounds, _animation),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SkyOverlayRoute<T> extends PopupRoute<T> {
+  _SkyOverlayRoute({
+    required this.theme,
+    required this.surface,
+    required this.dimBackground,
+    required this.transitionDuration,
+  }) : super(requestFocus: true, traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop);
+
+  final SkyThemeData theme;
+  final _OverlaySurface<T> surface;
+  final bool dimBackground;
+
+  @override
+  final Duration transitionDuration;
+
+  @override
+  bool get barrierDismissible => true;
+
+  @override
+  Color? get barrierColor => dimBackground ? theme.scrim : null;
+
+  @override
+  String get barrierLabel => '关闭浮层';
+
+  void _close([T? result]) {
+    if (isCurrent) navigator!.pop<T>(result);
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final curved = animation.drive(CurveTween(curve: const Cubic(.2, .8, .2, 1)));
+    return SkyTheme(
+      data: theme,
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
+        child: DefaultTextStyle(
+          style: theme.textStyle(),
+          child: LayoutBuilder(
+            builder: (context, bounds) => surface(context, _close, bounds, curved),
           ),
         ),
       ),

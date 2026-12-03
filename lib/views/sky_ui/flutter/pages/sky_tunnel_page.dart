@@ -35,12 +35,19 @@ class SkyTunnelPage extends StatefulWidget {
 }
 
 class _SkyTunnelPageState extends State<SkyTunnelPage> {
-  bool _refreshing = false;
+  String? _busyAction;
+  bool get _refreshing => _busyAction == 'tunnelRefresh';
   ValueNotifier<bool>? _importCapability;
+  Completer<void>? _confirmation;
+  bool Function()? _atTarget;
 
   @override
   void didUpdateWidget(covariant SkyTunnelPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final confirmation = _confirmation;
+    if (confirmation != null && !confirmation.isCompleted && _atTarget!()) {
+      confirmation.complete();
+    }
     if (_importCapability != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _importCapability?.value = _can('tunnelImport');
@@ -48,15 +55,85 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
     }
   }
 
-  bool _can(String action) => widget.snapshot.actions.contains(action);
+  @override
+  void dispose() {
+    final confirmation = _confirmation;
+    if (confirmation != null && !confirmation.isCompleted) confirmation.complete();
+    super.dispose();
+  }
+
+  bool _can(String action) => _busyAction == null && widget.snapshot.actions.contains(action);
+
+  bool _bound(SkySnapshotData data) => data.tunnel.configured &&
+      data.tunnel.profileId != null && data.tunnel.profileId == data.activeProfileId;
+
+  Future<Object?> _dispatchExclusive(
+    SkySnapshotData source, String action, Map<String, Object?> args,
+  ) async {
+    if (!mounted || !_can(action)) return const {'error': '当前无法执行隧道操作'};
+    final data = widget.snapshot;
+    final tunnel = data.tunnel;
+    if (source.activeProfileId != data.activeProfileId ||
+        source.tunnel.profileId != tunnel.profileId) {
+      return const {'error': '绑定配置已变化，请按当前状态重试'};
+    }
+    final id = args['id'];
+    final name = args['name'];
+    final enabled = args['enabled'];
+    final allowed = switch (action) {
+      'tunnelBind' => tunnel.configured &&
+          (id == null || data.profiles.any((profile) => profile.id == id)),
+      'tunnelNic' => name is String && (name.isEmpty || tunnel.interfaces.contains(name)),
+      'tunnelDependency' || 'tunnelToggle' => _bound(data) && enabled is bool,
+      'tunnelRefresh' => data.running && _bound(data) && tunnel.enabled,
+      'tunnelImport' => true,
+      _ => false,
+    };
+    if (!allowed) return const {'error': '隧道状态已变化，请重试'};
+    final bool Function()? matches = switch (action) {
+      'tunnelBind' => () => widget.snapshot.tunnel.profileId == id,
+      'tunnelNic' => () => (widget.snapshot.tunnel.nic ?? '') == name,
+      'tunnelToggle' => () => _bound(widget.snapshot) &&
+          widget.snapshot.tunnel.profileId == tunnel.profileId && widget.snapshot.tunnel.enabled == enabled,
+      'tunnelDependency' => () => _bound(widget.snapshot) &&
+          widget.snapshot.tunnel.profileId == tunnel.profileId && widget.snapshot.tunnel.routes == enabled,
+      _ => null,
+    };
+    if (matches != null && matches()) return null;
+    final confirmation = matches == null ? null : Completer<void>();
+    _confirmation = confirmation;
+    _atTarget = matches;
+    setState(() => _busyAction = action);
+    _importCapability?.value = false;
+    try {
+      final result = await widget.onDispatch(action, args);
+      if (result == false || (result is Map && result['error'] != null)) return result;
+      if (mounted && confirmation != null && !confirmation.isCompleted) {
+        try {
+          await confirmation.future.timeout(const Duration(seconds: 10));
+        } on TimeoutException {
+          return const {'error': '未收到目标状态，请核对隧道配置后重试'};
+        }
+      }
+      return result;
+    } finally {
+      _confirmation = null;
+      _atTarget = null;
+      if (mounted) {
+        setState(() => _busyAction = null);
+        _importCapability?.value = _can('tunnelImport');
+      }
+    }
+  }
 
   Future<void> _action(
+    SkySnapshotData source,
     String action,
     Map<String, Object?> args, {
     String? success,
   }) async {
     try {
-      final result = await widget.onDispatch(action, args);
+      final result = await _dispatchExclusive(source, action, args);
       if (!mounted) return;
       if (result == false) {
         SkyToastOverlay.show(context, '操作失败，请重试');
@@ -73,18 +150,9 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
     }
   }
 
-  Future<void> _refresh() async {
-    if (_refreshing) return;
-    setState(() => _refreshing = true);
-    try {
-      await _action('tunnelRefresh', const {}, success: '已刷新对端');
-    } finally {
-      if (mounted) setState(() => _refreshing = false);
-    }
-  }
-
   Future<void> _import() async {
-    if (_importCapability != null) return;
+    if (_importCapability != null || !_can('tunnelImport')) return;
+    final source = widget.snapshot;
     final capability = ValueNotifier<bool>(_can('tunnelImport'));
     _importCapability = capability;
     try {
@@ -93,9 +161,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
         title: '导入 JSON 配置',
         subtitle: '粘贴 WireGuard 私有 JSON 配置',
         bodyBuilder: (_, close) => _TunnelImportForm(
-          onDispatch: (action, args) => mounted && _can(action)
-              ? widget.onDispatch(action, args)
-              : const {'error': '当前无法导入隧道配置'},
+          onDispatch: (action, args) => _dispatchExclusive(source, action, args),
           close: close,
           capability: capability,
         ),
@@ -112,10 +178,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
     final snapshot = widget.snapshot;
     final tunnel = snapshot.tunnel;
     final theme = SkyTheme.of(context);
-    final ready =
-        tunnel.configured &&
-        tunnel.profileId != null &&
-        tunnel.profileId == snapshot.activeProfileId;
+    final ready = _bound(snapshot);
     final activeDirectoryIndex =
         snapshot.running &&
             ready &&
@@ -125,25 +188,29 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
             tunnel.directoryIndex! < tunnel.directories.length
         ? tunnel.directoryIndex
         : null;
-    final hasPeer =
-        snapshot.running &&
-        ready &&
-        tunnel.enabled &&
-        (tunnel.peer?.isNotEmpty ?? false);
-    final hasReply =
-        hasPeer && tunnel.lastReply != null && tunnel.lastReply! > 0;
+    final error = tunnel.errorCode?.trim() ?? '';
+    final canDiscover = snapshot.running && ready && tunnel.enabled;
+    final hasPeer = canDiscover && tunnel.running && error.isEmpty &&
+        (tunnel.peer?.trim().isNotEmpty ?? false);
+    final hasReply = hasPeer && (tunnel.lastReply ?? 0) > 0;
     final blocked = ready && !tunnel.enabled && tunnel.routes;
-    final status = !tunnel.configured
-        ? '未配置隧道'
+    final (status, tone) = error.isNotEmpty
+        ? ('网卡错误 · $error', SkyChipTone.bad)
+        : !tunnel.configured
+        ? ('未配置隧道', SkyChipTone.neutral)
         : !ready
-        ? '未绑定配置'
+        ? ('未绑定配置', SkyChipTone.neutral)
         : blocked
-        ? '已阻断'
+        ? ('已阻断', SkyChipTone.bad)
+        : !canDiscover
+        ? ('待启用', SkyChipTone.neutral)
+        : !tunnel.running
+        ? ('网卡未运行', SkyChipTone.warn)
         : hasReply
-        ? '已连接'
-        : snapshot.running && tunnel.enabled
-        ? '发现中'
-        : '待启用';
+        ? ('已连接', SkyChipTone.good)
+        : hasPeer
+        ? ('等待回包', SkyChipTone.neutral)
+        : ('发现中', SkyChipTone.neutral);
     final stages = [ready, activeDirectoryIndex != null, hasPeer, hasReply];
     final nextStage = stages.indexOf(false);
     final profiles = {
@@ -164,7 +231,6 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
     final directories = tunnel.directories.indexed
         .where((entry) => entry.$2?.isNotEmpty ?? false)
         .toList();
-    final canDiscover = snapshot.running && ready && tunnel.enabled;
     final facts = [
       _Fact(label: '本机 WG 地址', value: tunnel.localIp ?? '未配置'),
       _Fact(label: '已发现对端', value: tunnel.peer ?? '未发现'),
@@ -176,32 +242,8 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
       ),
       _Fact(
         label: '网卡状态',
-        value: tunnel.running &&
-                hasPeer &&
-                !(tunnel.errorCode?.isNotEmpty ?? false)
-            ? '↓\u00a0${_nbsp(fmtBytes(tunnel.received))} · ↑\u00a0${_nbsp(fmtBytes(tunnel.sent))}'
-            : [
-                if (tunnel.running && hasPeer)
-                  '已就绪'
-                else if (activeDirectoryIndex != null)
-                  '等待回包'
-                else if (canDiscover)
-                  '等待目录'
-                else
-                  '待启用',
-                if (tunnel.errorCode?.isNotEmpty ?? false) tunnel.errorCode!,
-              ].join(' · '),
-        tabularFigures:
-            tunnel.running &&
-            hasPeer &&
-            !(tunnel.errorCode?.isNotEmpty ?? false),
-        detail:
-            !(tunnel.running &&
-                    hasPeer &&
-                    !(tunnel.errorCode?.isNotEmpty ?? false)) &&
-                (tunnel.received > 0 || tunnel.sent > 0)
-            ? '↓\u00a0${_nbsp(fmtBytes(tunnel.received))} · ↑\u00a0${_nbsp(fmtBytes(tunnel.sent))}'
-            : null,
+        value: status,
+        detail: '累计 ↓\u00a0${_nbsp(fmtBytes(tunnel.received))} · ↑\u00a0${_nbsp(fmtBytes(tunnel.sent))}',
       ),
     ];
     return Center(
@@ -254,11 +296,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                             ),
                             SkyChip(
                               label: status,
-                              tone: blocked
-                                  ? SkyChipTone.bad
-                                  : hasReply
-                                  ? SkyChipTone.good
-                                  : SkyChipTone.neutral,
+                              tone: tone,
                               showDot: true,
                             ),
                           ],
@@ -288,7 +326,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                                 onChanged:
                                     tunnel.configured && _can('tunnelBind')
                                     ? (value) => unawaited(
-                                        _action('tunnelBind', {
+                                        _action(snapshot, 'tunnelBind', {
                                           'id': value.isEmpty ? null : value,
                                         }),
                                       )
@@ -343,7 +381,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                           ready &&
                           tunnel.enabled &&
                           !_refreshing
-                      ? () => unawaited(_refresh())
+                      ? () => unawaited(_action(snapshot, 'tunnelRefresh', const {}, success: '已刷新对端'))
                       : null,
                   child: Text(_refreshing ? '刷新中…' : '刷新对端'),
                 ),
@@ -416,7 +454,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                       wide: width > 600,
                       onPressed: _can('tunnelDependency')
                           ? () => unawaited(
-                              _action('tunnelDependency', {'enabled': false}),
+                              _action(snapshot, 'tunnelDependency', {'enabled': false}),
                             )
                           : null,
                     ),
@@ -431,7 +469,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
               nic: nic,
               interfaces: interfaces,
               onNicChanged: _can('tunnelNic')
-                  ? (value) => unawaited(_action('tunnelNic', {'name': value}))
+                  ? (value) => unawaited(_action(snapshot, 'tunnelNic', {'name': value}))
                   : null,
             );
             final endpoints = _endpointPanel(
@@ -480,7 +518,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                         value: ready && tunnel.enabled,
                         onChanged: ready && _can('tunnelToggle')
                             ? (value) => unawaited(
-                                _action('tunnelToggle', {'enabled': value}),
+                                _action(snapshot, 'tunnelToggle', {'enabled': value}),
                               )
                             : null,
                       ),
@@ -491,7 +529,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                         value: ready && tunnel.routes,
                         onChanged: ready && _can('tunnelDependency')
                             ? (value) => unawaited(
-                                _action('tunnelDependency', {'enabled': value}),
+                                _action(snapshot, 'tunnelDependency', {'enabled': value}),
                               )
                             : null,
                       ),
@@ -782,12 +820,10 @@ class _Fact extends StatefulWidget {
     required this.label,
     required this.value,
     this.detail,
-    this.tabularFigures = false,
   });
   final String label;
   final String value;
   final String? detail;
-  final bool tabularFigures;
 
   @override
   State<_Fact> createState() => _FactState();
@@ -827,7 +863,7 @@ class _FactState extends State<_Fact> {
                   size: 14,
                   weight: 650,
                   color: theme.ink,
-                  tabularFigures: widget.tabularFigures,
+                  tabularFigures: false,
                 ),
               ),
             ),

@@ -28,13 +28,13 @@ class SkyOverviewPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 940),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final stacked = constraints.maxWidth <= 600;
+            final width = constraints.maxWidth;
+            final stacked = width <= 600;
             final traffic = _TrafficCard(
               key: const ValueKey('sky-overview-traffic'),
               snapshot: snapshot,
@@ -82,7 +82,7 @@ class SkyOverviewPage extends StatelessWidget {
                 ),
                 _TunnelBar(
                   snapshot: snapshot,
-                  mobile: width <= 600,
+                  mobile: stacked,
                   onOpen: onOpenTunnel,
                   onToggle: (enabled) =>
                       onDispatch('tunnelToggle', {'enabled': enabled}),
@@ -186,7 +186,7 @@ class _HeroState extends State<_Hero> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
     final snapshot = widget.snapshot;
-    final mobile = widget.width <= 600;
+    final mobile = widget.stacked;
     final visible = snapshot.running || !_opacity.isDismissed;
     final edge = theme.compact
         ? 16.0
@@ -194,6 +194,11 @@ class _HeroState extends State<_Hero> with TickerProviderStateMixin {
         ? 14.0
         : 30.0;
     final disc = mobile ? 58.0 : 78.0;
+    final gap = mobile ? 8.0 : 24.0;
+    final actionWidth = mobile ? 132.0 : 152.0;
+    final infoWidth = widget.width - 2 * (edge + 1) - gap - actionWidth;
+    final vertical = infoWidth < 120;
+    final information = _information(theme, mobile);
     final shape = _shape(SkyThemeData.radius, BorderSide(color: theme.line));
     return DecoratedBox(
       decoration: ShapeDecoration(
@@ -254,12 +259,17 @@ class _HeroState extends State<_Hero> with TickerProviderStateMixin {
                         : 15) +
                     1,
               ),
-              child: Row(
+              child: Flex(
+                direction: vertical ? Axis.vertical : Axis.horizontal,
+                mainAxisSize: vertical ? MainAxisSize.min : MainAxisSize.max,
+                crossAxisAlignment: vertical
+                    ? CrossAxisAlignment.stretch
+                    : CrossAxisAlignment.center,
+                spacing: gap,
                 children: [
-                  Expanded(child: _information(theme, mobile)),
-                  SizedBox(width: mobile ? 8 : 24),
+                  if (vertical) information else Expanded(child: information),
                   SizedBox(
-                    width: mobile ? 132 : 152,
+                    width: actionWidth,
                     child: Stack(
                       alignment: Alignment.center,
                       clipBehavior: Clip.none,
@@ -372,6 +382,8 @@ class _HeroState extends State<_Hero> with TickerProviderStateMixin {
         const SizedBox(height: 6),
         Text(
           exit.name,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: theme.textStyle(
             size: nameSize,
             weight: 750,
@@ -382,6 +394,8 @@ class _HeroState extends State<_Hero> with TickerProviderStateMixin {
         const SizedBox(height: 3),
         Text(
           exit.detail,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: theme.textStyle(size: 13, color: theme.ink2, height: 1.5),
         ),
         const SizedBox(height: 6),

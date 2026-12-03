@@ -50,6 +50,7 @@ class SkyToastOverlay extends StatefulWidget {
     String message, {
     Duration duration = const Duration(milliseconds: 2300),
   }) {
+    if (!context.mounted) return;
     final state = context.findAncestorStateOfType<_SkyToastOverlayState>();
     state?._show(message, duration);
   }

@@ -212,27 +212,34 @@ void main() {
     await _text(tester, '实时连接');
   });
 
-  testWidgets('pause freezes activity snapshots until resumed', (tester) async {
+  testWidgets('pause freezes only live connections until resumed', (tester) async {
     _size(tester);
     await tester.pumpWidget(_app(_data(), dispatch));
     await _text(tester, '暂停刷新');
-    final updated = _data(conns: const []);
-    updated['history'] = const [];
-    updated['dnsList'] = const [];
+    final updated = _data(conns: [
+      {..._connections.first, 'host': 'new-live.example'},
+    ]);
+    updated['history'] = [
+      {..._connections.first, 'host': 'new-history.example'},
+    ];
+    updated['dnsList'] = const [
+      {'domain': 'new-dns.example', 'qtype': 'A', 'answer': '192.0.2.2'},
+    ];
     await tester.pumpWidget(_app(updated, dispatch));
     await tester.pump();
     expect(find.text('proxy.example'), findsOneWidget);
+    expect(find.text('new-live.example'), findsNothing);
     await _text(tester, '连接历史');
-    expect(find.text('old.example'), findsOneWidget);
-    await _text(tester, 'DNS 查询');
-    expect(find.text('dns.example'), findsOneWidget);
-    await _text(tester, '实时连接');
-    await _text(tester, '继续刷新');
-    expect(find.text('proxy.example'), findsNothing);
-    await _text(tester, '连接历史');
+    expect(find.text('new-history.example'), findsOneWidget);
     expect(find.text('old.example'), findsNothing);
     await _text(tester, 'DNS 查询');
+    expect(find.text('new-dns.example'), findsOneWidget);
     expect(find.text('dns.example'), findsNothing);
+    await _text(tester, '实时连接');
+    expect(find.text('proxy.example'), findsOneWidget);
+    await _text(tester, '继续刷新');
+    expect(find.text('new-live.example'), findsOneWidget);
+    expect(find.text('proxy.example'), findsNothing);
   });
 
   testWidgets('paused stale connections cannot be disconnected', (

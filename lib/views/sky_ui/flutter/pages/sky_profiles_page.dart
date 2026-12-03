@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fl_clash/ui/qr_matrix.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -97,7 +98,13 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
       final result = await widget.onDispatch('profilePreview', {
         'id': profile.id,
       });
-      if (!mounted || result is! Map || result['yaml'] is! String) return;
+      if (!mounted) return;
+      final outcome = skyPageActionResult(result, '无法读取配置内容');
+      if (outcome.cancelled) return;
+      if (outcome.error != null || result is! Map || result['yaml'] is! String) {
+        SkyToastOverlay.show(context, outcome.error ?? '无法读取配置内容');
+        return;
+      }
       final name = result['name'];
       await showSkyDrawer<void>(
         context: context,
@@ -116,8 +123,45 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
     }
   }
 
-  void _dispatch(String action, [Map<String, Object?> args = const {}]) {
-    unawaited(widget.onDispatch(action, args));
+  void _notify(String message) {
+    if (mounted) SkyToastOverlay.show(context, message);
+  }
+
+  Future<void> _dispatch(String action, [Map<String, Object?> args = const {}]) async {
+    if (!mounted) return;
+    if (!widget.snapshot.actions.contains(action) ||
+        (action == 'profileUpdateAll' && widget.snapshot.profiles.any((p) => p.updating))) {
+      _notify('操作条件已改变，请重试。');
+      return;
+    }
+    final outcome = await skyRunPageAction(widget.onDispatch, action, args,
+        action == 'profileImportFile' ? '本地配置导入失败，请检查文件。' : '操作失败，请重试。');
+    if (outcome.cancelled) return;
+    if (outcome.error case final message?) {
+      _notify(message);
+    } else if (action == 'profileImportFile') {
+      _notify('已导入配置');
+    }
+  }
+
+  String? _profileProblem(SkyProfileItem opened, String? action) {
+    if (!mounted) return '配置页面已关闭。';
+    final snapshot = widget.snapshot;
+    final current = snapshot.profiles.where((p) => p.id == opened.id).firstOrNull;
+    if (current == null) return '配置已不存在。';
+    if (current.updating) return '配置正在更新，请稍后重试。';
+    if (action != null && !snapshot.actions.contains(action)) return '该操作已不可用。';
+    if (!mapEquals(_profileStamp(current), _profileStamp(opened))) {
+      return '配置已改变，请重新打开。';
+    }
+    return null;
+  }
+
+  bool _allow(SkyProfileItem profile, String? action) {
+    final problem = _profileProblem(profile, action);
+    if (problem == null) return true;
+    _notify(problem);
+    return false;
   }
 
   void _openMenu(SkyProfileItem profile, Offset position) {
@@ -133,30 +177,40 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
             SkyContextMenuItem(
               label: '编辑配置',
               icon: SkyIcons.edit,
-              onSelected: () => unawaited(_edit(profile)),
+              onSelected: () {
+                if (_allow(profile, 'profileEdit')) unawaited(_edit(profile));
+              },
             ),
           SkyContextMenuItem(
             label: '扩展',
             icon: SkyIcons.split,
-            onSelected: () => _extend(profile),
+            onSelected: () {
+              if (_allow(profile, null)) _extend(profile);
+            },
           ),
           if (isUrl && actions.contains('profileCopyLink'))
             SkyContextMenuItem(
               label: '复制订阅链接',
               icon: SkyIcons.copy,
-              onSelected: () => unawaited(_copyLink(args)),
+              onSelected: () {
+                if (_allow(profile, 'profileCopyLink')) unawaited(_copyLink(args));
+              },
             ),
           if (isUrl && actions.contains('profileGetUrl'))
             SkyContextMenuItem(
               label: '二维码',
               icon: SkyIcons.qrCode,
-              onSelected: () => unawaited(_showQrCode(profile)),
+              onSelected: () {
+                if (_allow(profile, 'profileGetUrl')) unawaited(_showQrCode(profile));
+              },
             ),
           if (profile.type != 'custom' && actions.contains('profileExport'))
             SkyContextMenuItem(
               label: '导出文件',
               icon: SkyIcons.arrowDown,
-              onSelected: () => _dispatch('profileExport', args),
+              onSelected: () {
+                if (_allow(profile, 'profileExport')) unawaited(_dispatch('profileExport', args));
+              },
             ),
           if (actions.contains('profileDelete'))
             SkyContextMenuItem(
@@ -164,7 +218,9 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
               icon: SkyIcons.trash,
               danger: true,
               dividerBefore: true,
-              onSelected: () => unawaited(_delete(profile)),
+              onSelected: () {
+                if (_allow(profile, 'profileDelete')) unawaited(_delete(profile));
+              },
             ),
         ],
       ),
@@ -179,18 +235,29 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
       detail = null;
     }
     if (!mounted) return;
-    final data = detail;
-    if (data is! Map<String, Object?>) {
-      SkyToastOverlay.show(context, '无法读取配置详情');
+    if (!_allow(profile, 'profileEdit')) return;
+    final outcome = skyPageActionResult(detail, '无法读取配置详情');
+    if (outcome.cancelled) return;
+    final data = _decodeDetail(detail, profile);
+    if (outcome.error != null || data == null) {
+      SkyToastOverlay.show(context, outcome.error ?? '无法读取配置详情');
       return;
     }
     final saved = await showSkyModal<bool>(
       context: context,
       title: '编辑配置',
       bodyBuilder: (_, close) => _ProfileEditForm(
-        profile: profile,
         detail: data,
-        onDispatch: widget.onDispatch,
+        onSave: (changes) async {
+          final problem = _profileProblem(profile, 'profileEdit');
+          if (problem != null || changes.isEmpty) return problem;
+          return _profileActionError(widget.onDispatch, 'profileEdit', {
+            'id': profile.id,
+            'expectedProfile': _profileStamp(profile),
+            if (data.version != null) 'expectedVersion': data.version,
+            ...changes,
+          }, '保存配置失败，请重试。');
+        },
         close: close,
       ),
     );
@@ -201,6 +268,8 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
 
   Future<String?> _readLink(String action, Map<String, Object?> args) async {
     final result = await widget.onDispatch(action, args);
+    final outcome = skyPageActionResult(result, '无法读取订阅链接');
+    if (outcome.error != null || outcome.cancelled) return null;
     return switch (result) {
       {'url': final String url} || final String url when url.isNotEmpty => url,
       _ => null,
@@ -281,12 +350,14 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
         close: close,
         label: '删除',
         variant: SkyButtonVariant.danger,
-        onSubmit: () => _profileActionError(
-          widget.onDispatch,
-          'profileDelete',
-          {'id': profile.id},
-          '删除配置失败，请重试。',
-        ),
+        onSubmit: () async {
+          final problem = _profileProblem(profile, 'profileDelete');
+          if (problem != null) return problem;
+          return _profileActionError(widget.onDispatch, 'profileDelete', {
+            'id': profile.id,
+            'expectedProfile': _profileStamp(profile),
+          }, '删除配置失败，请重试。');
+        },
         child: Text('确定删除「${profile.name}」吗？'),
       ),
     );
@@ -305,6 +376,7 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
       _ProfileImport(
         onDispatch: widget.onDispatch,
         canImportFile: actions.contains('profileImportFile'),
+        notify: _notify,
       ).show(context),
     );
   }
@@ -445,7 +517,9 @@ class _SkyProfilesPageState extends State<SkyProfilesPage> {
           profile.type == 'url' &&
               !profile.updating &&
               snapshot.actions.contains('profileUpdate')
-          ? () => _dispatch('profileUpdate', args)
+          ? () {
+              if (_allow(profile, 'profileUpdate')) unawaited(_dispatch('profileUpdate', args));
+            }
           : null,
       onPreview:
           _previewing == null && snapshot.actions.contains('profilePreview')
@@ -834,9 +908,8 @@ class _ProfileCardState extends State<_ProfileCard> {
                         style: theme.textStyle(size: 15, weight: 650),
                       ),
                       Text(
-                        profile.url.isNotEmpty
-                            ? profile.url
-                            : (isFile ? '本地文件' : '—'),
+                        isFile ? '本地文件' :
+                            skyProfileSubscriptionUri(profile.url)?.host ?? '—',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: muted,
@@ -961,17 +1034,50 @@ class _ProfileCardState extends State<_ProfileCard> {
   }
 }
 
+Map<String, Object?> _profileStamp(SkyProfileItem p) => {
+  'type': p.type, 'name': p.name, 'url': p.url,
+  'updated': p.updated, 'ageEncrypted': p.ageEncrypted,
+};
+
+typedef _ProfileDetail = ({String name, String type, String url,
+  bool autoUpdate, int? minutes, String? secret, Object? version});
+
+_ProfileDetail? _decodeDetail(Object? raw, SkyProfileItem profile) {
+  if (raw is! Map || raw.containsKey('error') ||
+      (raw.containsKey('id') && raw['id'] != profile.id)) {
+    return null;
+  }
+  final name = raw['name'];
+  final type = raw['type'];
+  final url = raw['url'];
+  final auto = raw['autoUpdate'];
+  final minutes = raw['autoUpdateMinutes'];
+  final secret = raw['ageSecretKey'];
+  final version = raw['version'];
+  if (name is! String || type is! String || type != profile.type ||
+      (url != null && url is! String) || (auto != null && auto is! bool) ||
+      (minutes != null && minutes is! int) || (secret != null && secret is! String) ||
+      (version != null && version is! String && version is! int)) {
+    return null;
+  }
+  if (type == 'url' && (url is! String || auto is! bool ||
+      (auto && minutes is! int))) {
+    return null;
+  }
+  return (name: name, type: type, url: url is String ? url : '',
+    autoUpdate: auto == true, minutes: minutes is int ? minutes : null,
+    secret: secret is String ? secret : null, version: version);
+}
+
 class _ProfileEditForm extends StatefulWidget {
   const _ProfileEditForm({
-    required this.profile,
     required this.detail,
-    required this.onDispatch,
+    required this.onSave,
     required this.close,
   });
 
-  final SkyProfileItem profile;
-  final Map<String, Object?> detail;
-  final SkyProfilesDispatch onDispatch;
+  final _ProfileDetail detail;
+  final Future<String?> Function(Map<String, Object?> changes) onSave;
   final ValueChanged<bool> close;
 
   @override
@@ -979,20 +1085,13 @@ class _ProfileEditForm extends StatefulWidget {
 }
 
 class _ProfileEditFormState extends State<_ProfileEditForm> {
-  late final _name = TextEditingController(
-    text: widget.detail['name'] as String? ?? widget.profile.name,
-  );
-  late final _url = TextEditingController(
-    text: widget.detail['url'] as String?,
-  );
-  late final _minutes = TextEditingController(
-    text: widget.detail['autoUpdateMinutes']?.toString(),
-  );
-  late final _ageSecretKey = TextEditingController(
-    text: widget.detail['ageSecretKey'] as String?,
-  );
-  late bool _autoUpdate = widget.detail['autoUpdate'] == true;
-  bool get _isUrl => (widget.detail['type'] ?? widget.profile.type) == 'url';
+  late final _name = TextEditingController(text: widget.detail.name);
+  late final _url = TextEditingController(text: widget.detail.url);
+  late final _minutes = TextEditingController(text: widget.detail.minutes?.toString());
+  final _ageSecretKey = TextEditingController();
+  bool _clearKey = false;
+  late bool _autoUpdate = widget.detail.autoUpdate;
+  bool get _isUrl => widget.detail.type == 'url';
 
   @override
   void dispose() {
@@ -1014,16 +1113,16 @@ class _ProfileEditFormState extends State<_ProfileEditForm> {
     if (_isUrl && _autoUpdate && (minutes == null || minutes <= 0)) {
       return '自动更新间隔必须为正整数。';
     }
-    return _profileActionError(widget.onDispatch, 'profileEdit', {
-      'id': widget.profile.id,
-      'name': name,
-      if (_isUrl) ...{
-        'url': url,
-        'autoUpdate': _autoUpdate,
-        if (_autoUpdate) 'autoUpdateMinutes': minutes,
-      },
-      'ageSecretKey': _ageSecretKey.text.trim(),
-    }, '保存配置失败，请重试。');
+    final original = widget.detail;
+    final key = _ageSecretKey.text.trim();
+    return widget.onSave({
+      if (name != original.name.trim()) 'name': name,
+      if (_isUrl && url != original.url.trim()) 'url': url,
+      if (_isUrl && _autoUpdate != original.autoUpdate) 'autoUpdate': _autoUpdate,
+      if (_isUrl && _autoUpdate && minutes != original.minutes) 'autoUpdateMinutes': minutes,
+      if (_clearKey) 'ageSecretKey': ''
+      else if (key.isNotEmpty && key != original.secret) 'ageSecretKey': key,
+    });
   }
 
   Widget _field(String label, String key, TextEditingController controller) =>
@@ -1065,7 +1164,13 @@ class _ProfileEditFormState extends State<_ProfileEditForm> {
           ),
           if (_autoUpdate) _field('自动更新间隔（分钟）', 'sky-edit-minutes', _minutes),
         ],
-        _field('Age 私钥（可选）', 'sky-edit-age-key', _ageSecretKey),
+        if (!_clearKey)
+          _field('替换 Age 私钥（留空保持原值）', 'sky-edit-age-key', _ageSecretKey),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          const Text('清除现有 Age 私钥'),
+          SkySwitch(label: '清除现有 Age 私钥', value: _clearKey,
+            onChanged: (value) => setState(() => _clearKey = value)),
+        ]),
       ],
     ),
   );
@@ -1077,15 +1182,8 @@ Future<String?> _profileActionError(
   Map<String, Object?> args,
   String fallback,
 ) async {
-  try {
-    return switch (await dispatch(action, args)) {
-      false => fallback,
-      {'error': final String message} => message.isEmpty ? fallback : message,
-      _ => null,
-    };
-  } catch (_) {
-    return fallback;
-  }
+  final result = await skyRunPageAction(dispatch, action, args, fallback);
+  return result.cancelled ? '操作已取消。' : result.error;
 }
 
 class _ProfileModalAction extends StatefulWidget {
@@ -1204,7 +1302,9 @@ class _ProfileQrPainter extends CustomPainter {
 }
 
 class _ProfileImport {
-  _ProfileImport({required this.onDispatch, required this.canImportFile});
+  _ProfileImport({required this.onDispatch, required this.canImportFile, required this.notify});
+
+  final ValueChanged<String> notify;
 
   final SkyProfilesDispatch onDispatch;
   final bool canImportFile;
@@ -1248,29 +1348,27 @@ class _ProfileImport {
     VoidCallback close,
   ) async {
     if (_status.value.$1) return;
-    _status.value = (true, '');
-    var error = action == 'profileImportUrl'
-        ? '订阅导入失败，请检查链接或网络。'
-        : '本地配置导入失败，请检查文件。';
-    try {
-      final result = await onDispatch(action, args);
-      if (_closed) return;
-      if (result case {'error': final String message} when message.isNotEmpty) {
-        error = message;
-      } else if (result != false) {
-        close();
-        return;
-      }
-    } catch (_) {
-      if (_closed) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    _status.value = (true, '导入中，关闭窗口后将在后台继续。');
+    final result = await skyRunPageAction(onDispatch, action, args,
+        action == 'profileImportUrl' ? '订阅导入失败，请检查链接或网络。' : '本地配置导入失败，请检查文件。');
+    final message = result.cancelled ? '导入已取消。' : result.error;
+    if (_closed) {
+      notify(message ?? '已导入配置');
+    } else if (message != null) {
+      _status.value = (false, message);
+    } else {
+      notify('已导入配置');
+      close();
     }
-    _status.value = (false, error);
   }
 
   Widget _body(SkyThemeData theme, VoidCallback close) =>
       ValueListenableBuilder(
         valueListenable: _status,
-        builder: (context, status, _) => Column(
+        builder: (context, status, _) => ExcludeFocus(
+          excluding: status.$1,
+          child: IgnorePointer(ignoring: status.$1, child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 14,
           children: [
@@ -1316,6 +1414,7 @@ class _ProfileImport {
                 ),
               ),
           ],
+        )),
         ),
       );
 
@@ -1338,7 +1437,7 @@ class _ProfileImport {
       spacing: 8,
       runSpacing: 8,
       children: [
-        SkyButton(onPressed: close, child: const Text('取消')),
+        SkyButton(onPressed: close, child: Text(status.$1 ? '后台继续' : '取消')),
         SkyButton(
           key: const ValueKey('sky-import-submit'),
           variant: SkyButtonVariant.primary,
@@ -1392,9 +1491,42 @@ class _YamlDrawerState extends State<_YamlDrawer> {
   final _vertical = ScrollController();
   final _horizontal = ScrollController();
   final _tokens = <int, List<_YamlToken>>{};
-  late final _lines = widget.yaml.isEmpty
-      ? const <String>[]
-      : widget.yaml.split(RegExp(r'\r\n?|\n'));
+  final _lines = <String>[];
+  late final _breaks = RegExp(r'\r\n?|\n').allMatches(widget.yaml).iterator;
+  int _lineStart = 0;
+  bool _indexed = false;
+  Timer? _indexTimer;
+  Timer? _debounce;
+  int _generation = 0;
+  bool _truncated = false;
+  bool _widthScheduled = false;
+  double _requestedWidth = 0;
+  static const _hitLimit = 1000;
+
+  @override
+  void initState() {
+    super.initState();
+    _indexBatch();
+  }
+
+  void _indexBatch() {
+    for (var i = 0; i < 512; i++) {
+      if (!_breaks.moveNext()) {
+        if (widget.yaml.isNotEmpty) _lines.add(widget.yaml.substring(_lineStart));
+        _indexed = true;
+        if (_query.text.isNotEmpty) _search(_query.text);
+        return;
+      }
+      final boundary = _breaks.current;
+      _lines.add(widget.yaml.substring(_lineStart, boundary.start));
+      _lineStart = boundary.end;
+    }
+    _indexTimer = Timer(const Duration(milliseconds: 1), () {
+      if (!mounted) return;
+      _indexBatch();
+      setState(() {});
+    });
+  }
   List<_YamlHit> _hits = [];
   Map<int, List<_YamlHit>> _hitsByLine = {};
   int _current = -1;
@@ -1419,17 +1551,31 @@ class _YamlDrawerState extends State<_YamlDrawer> {
     painter.layout();
     _rowHeight = painter.height;
     _gutterWidth = painter.width + 12;
-    _codeWidth = 0;
-    for (final line in _lines) {
-      painter.text = TextSpan(text: line, style: _yamlStyle);
-      painter.layout();
-      _codeWidth = math.max(_codeWidth, painter.width);
-    }
+    _requestedWidth = _codeWidth = 0;
+    _tokens.clear();
     painter.dispose();
+  }
+
+  void _measureVisible(String line) {
+    final painter = TextPainter(text: TextSpan(text: line, style: _yamlStyle),
+      textDirection: TextDirection.ltr, textScaler: _textScaler!)..layout();
+    _requestedWidth = math.max(_requestedWidth, painter.width);
+    painter.dispose();
+    if (_widthScheduled || _requestedWidth <= _codeWidth) return;
+    _widthScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _widthScheduled = false;
+      if (mounted && _requestedWidth > _codeWidth) {
+        setState(() => _codeWidth = _requestedWidth);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _indexTimer?.cancel();
+    _debounce?.cancel();
+    _generation++;
     _query.dispose();
     _horizontal.dispose();
     _vertical.dispose();
@@ -1437,16 +1583,38 @@ class _YamlDrawerState extends State<_YamlDrawer> {
   }
 
   void _search(String value) {
+    final generation = ++_generation;
+    _debounce?.cancel();
+    setState(() {
+      _hits = []; _hitsByLine = {}; _current = -1; _truncated = false;
+    });
+    if (value.isEmpty || !_indexed) return;
+    if (widget.yaml.length < 32768) {
+      unawaited(_scan(value, generation));
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 160), () => unawaited(_scan(value, generation)));
+    }
+  }
+
+  Future<void> _scan(String value, int generation) async {
     final hits = <_YamlHit>[];
     final grouped = <int, List<_YamlHit>>{};
-    if (value.isNotEmpty) {
+    var truncated = false;
+    {
       final query = RegExp(
         RegExp.escape(value),
         caseSensitive: false,
         unicode: true,
       );
-      for (var line = 0; line < _lines.length; line++) {
+      final budget = Stopwatch()..start();
+      scan: for (var line = 0; line < _lines.length; line++) {
+        if (budget.elapsedMilliseconds >= 4) {
+          await Future<void>.delayed(Duration.zero);
+          if (!mounted || generation != _generation) return;
+          budget.reset();
+        }
         for (final match in query.allMatches(_lines[line])) {
+          if (hits.length == _hitLimit) { truncated = true; break scan; }
           final hit = (
             line: line,
             start: match.start,
@@ -1459,6 +1627,7 @@ class _YamlDrawerState extends State<_YamlDrawer> {
       }
     }
     setState(() {
+      _truncated = truncated;
       _hits = hits;
       _hitsByLine = grouped;
       _current = hits.isEmpty ? -1 : 0;
@@ -1485,12 +1654,20 @@ class _YamlDrawerState extends State<_YamlDrawer> {
     _vertical.jumpTo(target.clamp(0.0, vertical.maxScrollExtent));
 
     final horizontal = _horizontal.position;
-    if (horizontal.maxScrollExtent == 0) return;
     final painter = TextPainter(
       text: TextSpan(text: _lines[hit.line], style: _yamlStyle),
       textDirection: TextDirection.ltr,
       textScaler: _textScaler!,
     )..layout();
+    if (painter.width > _codeWidth) {
+      _requestedWidth = math.max(_requestedWidth, painter.width);
+      painter.dispose();
+      setState(() => _codeWidth = _requestedWidth);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollToCurrent();
+      });
+      return;
+    }
     final start =
         12 +
         _gutterWidth +
@@ -1524,6 +1701,10 @@ class _YamlDrawerState extends State<_YamlDrawer> {
 
   List<TextSpan> _highlight(int index, SkyThemeData theme) {
     final line = _lines[index];
+    if (!_tokens.containsKey(index)) {
+      _measureVisible(line);
+      if (_tokens.length >= 256) _tokens.remove(_tokens.keys.first);
+    }
     final tokens = _tokens.putIfAbsent(
       index,
       () => [
@@ -1741,7 +1922,7 @@ class _YamlDrawerState extends State<_YamlDrawer> {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  '${_current + 1} / $count',
+                  _truncated ? '${_current + 1} / 前 $count 处' : '${_current + 1} / $count',
                   key: const ValueKey('sky-yaml-matches'),
                   textAlign: TextAlign.center,
                   style: theme.textStyle(

@@ -241,6 +241,12 @@ void _expectDispatch(
   expect(call.$2, args);
 }
 
+List<Map<String, Object?>> get _suffixFirst => [
+  _rules[1],
+  _rules[0],
+  ..._rules.skip(2),
+];
+
 Future<void> _testHost(
   WidgetTester tester,
   String host, {
@@ -382,9 +388,19 @@ void main() {
       for (final label in ['上移', '下移', '删除']) {
         expect(_icon(tester, label, 'imported').onPressed, isNull);
       }
+      Future<void> confirm(List<Map<String, Object?>> rules) async {
+        await _pumpPage(tester, dispatch: dispatch, data: _snapshot(rules: rules));
+        await tester.pumpAndSettle();
+      }
+
       await _tap(tester, _key('sky-rule-下移-exact'));
-      await _tap(tester, _key('sky-rule-上移-suffix'));
+      await confirm(_suffixFirst);
+      await _tap(tester, _key('sky-rule-上移-exact'));
+      await confirm(_rules);
       await _tap(tester, _key('sky-rule-删除-suffix'));
+      final remaining = _rules.where((rule) => rule['id'] != 'suffix').toList();
+      await confirm(remaining);
+      expect(_row('suffix'), findsNothing);
       await _tapText(tester, '全局规则');
       expect(_switch(tester, 'cidr').onChanged, isNull);
       await _tap(
@@ -394,29 +410,33 @@ void main() {
           matching: find.byType(SkySwitch),
         ),
       );
-      expect(calls, hasLength(4));
-      _expectDispatch(calls[0], 'ruleMove', {
-        'scope': 'profile',
-        'profileId': 'one',
-        'id': 'exact',
-        'direction': 1,
-      });
-      _expectDispatch(calls[1], 'ruleMove', {
-        'scope': 'profile',
-        'profileId': 'one',
-        'id': 'suffix',
-        'direction': -1,
-      });
-      _expectDispatch(calls[2], 'ruleDelete', {
-        'scope': 'profile',
-        'profileId': 'one',
-        'id': 'suffix',
-      });
-      _expectDispatch(calls[3], 'ruleToggle', {
-        'scope': 'global',
-        'profileId': 'one',
-        'id': 'keyword',
-      });
+      expect(calls.map((call) => call.$1), [
+        'ruleMove', 'ruleMove', 'ruleDelete', 'ruleToggle',
+      ]);
+      for (var i = 0; i < 2; i++) {
+        final args = calls[i].$2;
+        expect(args['scope'], 'profile');
+        expect(args['profileId'], 'one');
+        expect(args['id'], 'exact');
+        expect(args['direction'], i == 0 ? 1 : -1);
+        expect(args['expectedOrder'], isNotEmpty);
+        expect(args['expectedMovableOrder'], isNotEmpty);
+      }
+      final deletion = calls[2].$2;
+      expect(deletion['scope'], 'profile');
+      expect(deletion['profileId'], 'one');
+      expect(deletion['id'], 'suffix');
+      expect(deletion['expectedRule'], isNotNull);
+      final toggle = calls[3].$2;
+      expect(toggle['scope'], 'global');
+      expect(toggle['profileId'], 'one');
+      expect(toggle['id'], 'keyword');
+      expect(toggle['enabled'], false);
+      await confirm([
+        for (final rule in remaining)
+          if (rule['id'] == 'keyword') {...rule, 'enabled': false} else rule,
+      ]);
+      expect(_switch(tester, 'keyword').value, isFalse);
     },
   );
 
@@ -495,16 +515,28 @@ void main() {
       await tester.pump();
       expect(copied, _longPayload);
       await _tapText(tester, '关闭');
+      expect(find.byType(SelectableRegion), findsNothing);
       await _tapText(tester, 'example.net');
       expect(find.text('已启用'), findsOneWidget);
       await _tapText(tester, '上移');
+      final (action, args) = calls.single;
+      expect(action, 'ruleMove');
+      expect(args['scope'], 'profile');
+      expect(args['profileId'], 'one');
+      expect(args['id'], 'suffix');
+      expect(args['direction'], -1);
+      await _pumpPage(
+        tester,
+        dispatch: dispatch,
+        data: _snapshot(rules: _suffixFirst),
+        size: const Size(400, 720),
+        compact: true,
+      );
+      await tester.pumpAndSettle();
+      if (find.text('关闭').evaluate().isNotEmpty) {
+        await _tapText(tester, '关闭');
+      }
       expect(find.byType(SelectableRegion), findsNothing);
-      _expectDispatch(calls.single, 'ruleMove', {
-        'scope': 'profile',
-        'profileId': 'one',
-        'id': 'suffix',
-        'direction': -1,
-      });
       expect(tester.takeException(), isNull);
     },
   );
@@ -646,7 +678,15 @@ void main() {
   testWidgets(
     'tester focuses the input and resolves rule priority, IP prefixes and exits',
     (tester) async {
-      await _pumpPage(tester, dispatch: dispatch);
+      final catchall = _rules.singleWhere((rule) => rule['id'] == 'catchall');
+      final lan = _rules.singleWhere((rule) => rule['id'] == 'lan');
+      final rules = [
+        for (final rule in _rules)
+          if (rule != catchall && rule != lan) rule,
+        {...catchall, 'scope': 'global'},
+        lan,
+      ];
+      await _pumpPage(tester, dispatch: dispatch, data: _snapshot(rules: rules));
       await _tapText(tester, '规则测试');
       final editor = find.byWidgetPredicate(
         (widget) => widget is EditableText && widget.focusNode.hasFocus,
@@ -660,11 +700,11 @@ void main() {
         ('203.0.113.207', 'IP-CIDR,203.0.113.0/24', '直连'),
         ('198.51.100.7', 'IP-CIDR,198.51.100.7/32', '拦截'),
         ('2001:db8:1::1', 'IP-CIDR6,2001:db8::/32', '直连'),
-        ('192.168.2.100', 'GEOIP,LAN', '直连'),
+        ('192.168.2.100', 'MATCH', 'HK-01'),
         ('198.51.100.8', 'MATCH', 'HK-01'),
-        ('blocked.org', 'MATCH', 'HK-01'),
-        ('other.org', 'MATCH', 'HK-01'),
-        ('notexample.net', 'MATCH', 'HK-01'),
+        ('blocked.org', 'IP-CIDR：本地无法确定', '需由规则引擎判断'),
+        ('other.org', 'IP-CIDR：本地无法确定', '需由规则引擎判断'),
+        ('notexample.net', 'IP-CIDR：本地无法确定', '需由规则引擎判断'),
       ]) {
         await _testHost(tester, host, enter: true);
         expect(find.text('命中规则'), findsOneWidget, reason: host);
@@ -818,7 +858,8 @@ void main() {
     expect(find.text('DOMAIN-SUFFIX,preview.test'), findsNothing);
     await _tap(tester, toggle);
     expect(_switch(tester, id).value, isTrue);
-    expect(find.text('DOMAIN-SUFFIX,preview.test'), findsOneWidget);
+    await _testHost(tester, 'www.preview.test');
+    expect(find.text('DOMAIN-SUFFIX,preview.test'), findsNothing);
     await _tap(tester, _key('sky-rule-删除-$id'));
     expect(rule, findsNothing);
     expect(find.text('DOMAIN-SUFFIX,preview.test'), findsNothing);

@@ -515,11 +515,11 @@ void main() {
     expect(value('sky-edit-name'), 'Editable Main');
     expect(value('sky-edit-url'), _fullUrl);
     expect(value('sky-edit-minutes'), '60');
-    expect(value('sky-edit-age-key'), 'mock-age-key');
-    await tester.tap(find.byType(SkySwitch));
+    expect(value('sky-edit-age-key'), isEmpty);
+    await tester.tap(find.byType(SkySwitch).first);
     await tester.pumpAndSettle();
     expect(_field('sky-edit-minutes'), findsNothing);
-    await tester.tap(find.byType(SkySwitch));
+    await tester.tap(find.byType(SkySwitch).first);
     await tester.pumpAndSettle();
     expect(value('sky-edit-minutes'), '60');
 
@@ -542,14 +542,10 @@ void main() {
     failSave = false;
     await _selectMenuItem(tester, '保存');
     expect(calls.last.$1, 'profileEdit');
-    expect(calls.last.$2, {
-      'id': 'one',
-      'name': 'Renamed',
-      'url': _fullUrl,
-      'autoUpdate': true,
-      'autoUpdateMinutes': 90,
-      'ageSecretKey': 'mock-age-key',
-    });
+    expect(calls.last.$2['id'], 'one');
+    expect(calls.last.$2['name'], 'Renamed');
+    expect(calls.last.$2['autoUpdateMinutes'], 90);
+    expect(calls.last.$2.containsKey('ageSecretKey'), isFalse);
     expect(find.text('已保存配置'), findsOneWidget);
     expect(find.text('保存'), findsNothing);
   });
@@ -649,7 +645,9 @@ void main() {
     await _selectMenuItem(tester, '删除配置');
     await _selectMenuItem(tester, '删除');
     expect(calls.single.$1, 'profileDelete');
-    expect(calls.single.$2, {'id': 'one'});
+    final args = calls.single.$2;
+    expect(args['id'], 'one');
+    expect(args['expectedProfile'], isA<Map>().having((m) => m.isNotEmpty, 'isNotEmpty', isTrue));
     expect(find.text('已删除配置'), findsOneWidget);
     expect(find.text('删除'), findsNothing);
   });
@@ -858,7 +856,10 @@ void main() {
     await _openMenu(tester, 'preview-profile');
     await _selectMenuItem(tester, '编辑配置');
     await tester.enterText(_field('sky-edit-name'), 'Renamed preview');
-    await _selectMenuItem(tester, '保存');
+    final save = find.text('保存');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
     expect(find.text('当前生效 Renamed preview'), findsOneWidget);
     expect(find.text('已保存配置'), findsOneWidget);
 

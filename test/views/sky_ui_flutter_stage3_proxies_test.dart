@@ -149,36 +149,49 @@ void main() {
   });
 
   test(
-    'bounds group resolution at five selections and preserves unresolved nodes',
+    'resolves deep selections to a leaf but not cycles or missing groups',
     () {
-      SkySnapshotData chain(int length, {bool loop = false}) =>
-          SkySnapshotData.fromMap({
-            'groups': [
+      SkySnapshotData chain(String end) {
+        const depth = 8;
+        return SkySnapshotData.fromMap({
+          'groups': [
+            {
+              'name': 'Proxy',
+              'all': [
+                {'name': 'Group 0', 'isGroup': true},
+              ],
+            },
+            for (var index = 0; index < depth; index++)
               {
-                'name': 'Proxy',
+                'name': 'Group $index',
+                'now': index + 1 < depth ? 'Group ${index + 1}' : end,
                 'all': [
-                  {'name': 'Group 0', 'isGroup': true},
-                  {'name': 'Leaf', 'delay': 20},
+                  if (index + 1 < depth)
+                    {'name': 'Group ${index + 1}', 'isGroup': true}
+                  else if (end == 'Leaf')
+                    {'name': 'Leaf', 'delay': 20}
+                  else
+                    {'name': end, 'isGroup': true},
                 ],
               },
-              for (var index = 0; index < length; index++)
-                {
-                  'name': 'Group $index',
-                  'now': index + 1 < length
-                      ? 'Group ${index + 1}'
-                      : (loop ? 'Group 0' : 'Leaf'),
-                },
-            ],
-          });
+          ],
+        });
+      }
 
-      final withinLimit = chain(5);
+      final deep = chain('Leaf');
       expect(
-        resolveMeasuredNode(withinLimit, withinLimit.groups.first.all.first),
-        same(withinLimit.groups.first.all.last),
+        resolveMeasuredNode(deep, deep.groups.first.all.single),
+        same(deep.groups.last.all.single),
       );
-      for (final data in [chain(0), chain(6), chain(2, loop: true)]) {
-        final unresolved = data.groups.first.all.first;
-        expect(resolveMeasuredNode(data, unresolved), same(unresolved));
+      for (final end in ['Group 0', 'Missing']) {
+        final data = chain(end);
+        final resolved = resolveMeasuredNode(data, data.groups.first.all.single);
+        expect(
+          resolved.name,
+          '无法解析',
+          reason: 'No leaf is reachable through $end',
+        );
+        expect(resolved.delay, isNull);
       }
     },
   );

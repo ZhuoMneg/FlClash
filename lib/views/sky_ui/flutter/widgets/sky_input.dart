@@ -163,7 +163,12 @@ class SkySelect<T> extends StatefulWidget {
   State<SkySelect<T>> createState() => _SkySelectState<T>();
 }
 
-class _SkySelectState<T> extends State<SkySelect<T>> {
+class _SkySelectState<T> extends State<SkySelect<T>> with WidgetsBindingObserver {
+  @override
+  void didChangeMetrics() {
+    _entry?.markNeedsBuild();
+  }
+
   final LayerLink _link = LayerLink();
   final GlobalKey _targetKey = GlobalKey();
   final FocusNode _focusNode = FocusNode();
@@ -171,6 +176,58 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
   bool _hovering = false;
   int _activeIndex = 0;
   List<MapEntry<T, String>> _openOptions = [];
+  List<GlobalKey> _rowKeys = [];
+  final Set<ScrollPosition> _ancestorPositions = {};
+  bool _closePending = false;
+
+  bool get _enabled => widget.onChanged != null && widget.options.isNotEmpty;
+
+  void _closeAfterLayout() {
+    final entry = _entry;
+    if (entry == null || _closePending) return;
+    _closePending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && identical(_entry, entry)) _close();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _watchAncestorScroll() {
+    WidgetsBinding.instance.addObserver(this);
+    context.visitAncestorElements((element) {
+      if (element is StatefulElement && element.state is ScrollableState) {
+        final position = (element.state as ScrollableState).position;
+        if (_ancestorPositions.add(position)) {
+          position.addListener(_closeAfterLayout);
+        }
+      }
+      return true;
+    });
+  }
+
+  void _stopWatchingScroll() {
+    WidgetsBinding.instance.removeObserver(this);
+    for (final position in _ancestorPositions) {
+      position.removeListener(_closeAfterLayout);
+    }
+    _ancestorPositions.clear();
+  }
+
+  void _revealActive() {
+    final entry = _entry;
+    final index = _activeIndex;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(_entry, entry) || index != _activeIndex ||
+          _closePending) {
+        return;
+      }
+      final row = _rowKeys[index].currentContext;
+      final box = row?.findRenderObject();
+      if (row != null && box is RenderBox && box.attached && box.hasSize) {
+        Scrollable.of(row).position.ensureVisible(box, alignment: .5);
+      }
+    });
+  }
 
   @override
   void didUpdateWidget(covariant SkySelect<T> oldWidget) {
@@ -188,6 +245,7 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
 
   @override
   void dispose() {
+    _stopWatchingScroll();
     _entry?.remove();
     _entry?.dispose();
     _focusNode.dispose();
@@ -196,6 +254,9 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
 
   void _close() {
     if (_entry == null) return;
+    _stopWatchingScroll();
+    _rowKeys = [];
+    _closePending = false;
     _entry!.remove();
     _entry!.dispose();
     _entry = null;
@@ -210,23 +271,30 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
     if (overlay == null) return;
     final theme = SkyTheme.of(context);
     _openOptions = widget.options.entries.toList();
+    _rowKeys = List.generate(_openOptions.length, (_) => GlobalKey());
     _activeIndex = math.max(
       0,
       _openOptions.indexWhere((option) => option.key == widget.value),
     );
     _entry = OverlayEntry(
       builder: (context) {
-        final inset = MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0;
-        final keyboardTop = inset > 0
-            ? MediaQuery.sizeOf(context).height - inset
-            : null;
+        final view = View.of(context);
+        final metrics = MediaQueryData.fromView(view);
+        final insets = metrics.viewInsets;
+        final windowRect = Rect.fromLTRB(
+          insets.left, insets.top,
+          metrics.size.width - insets.right,
+          metrics.size.height - insets.bottom,
+        );
         return LayoutBuilder(
           builder: (_, constraints) =>
-              _buildMenu(overlay, theme, constraints.biggest, keyboardTop),
+              _buildMenu(overlay, theme, constraints.biggest, windowRect),
         );
       },
     );
     overlay.insert(_entry!);
+    _watchAncestorScroll();
+    _revealActive();
     setState(() {});
   }
 
@@ -234,7 +302,7 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
     OverlayState overlay,
     SkyThemeData theme,
     Size overlaySize,
-    double? keyboardTop,
+    Rect windowRect,
   ) {
     final target = _targetKey.currentContext?.findRenderObject() as RenderBox?;
     final overlayBox = overlay.context.findRenderObject() as RenderBox?;
@@ -242,45 +310,49 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
         overlayBox == null ||
         !target.hasSize ||
         !overlayBox.hasSize) {
+      _closeAfterLayout();
       return const SizedBox.shrink();
     }
+    final entry = _entry;
     final origin = target.localToGlobal(Offset.zero, ancestor: overlayBox);
     // A keyboard resize can lay out the modal after the menu in the same frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
-          _entry != null &&
+          identical(_entry, entry) &&
           target.attached &&
           overlayBox.attached &&
           target.localToGlobal(Offset.zero, ancestor: overlayBox) != origin) {
         _entry?.markNeedsBuild();
       }
     });
-    final visibleBottom = keyboardTop == null
-        ? overlaySize.height
-        : overlayBox
-              .globalToLocal(Offset(0, keyboardTop))
-              .dy
-              .clamp(0.0, overlaySize.height);
+    final visible = (Offset.zero & overlaySize).intersect(Rect.fromPoints(
+      overlayBox.globalToLocal(windowRect.topLeft),
+      overlayBox.globalToLocal(windowRect.bottomRight),
+    ));
+    final anchor = origin & target.size;
+    final bounds = visible.deflate(8);
+    if (bounds.isEmpty || !visible.overlaps(anchor)) {
+      _closeAfterLayout();
+      return const SizedBox.shrink();
+    }
     const menuGap = 6.0;
-    final below = math.max(
-      0.0,
-      visibleBottom - origin.dy - target.size.height - 8 - menuGap,
-    );
-    final above = math.max(0.0, origin.dy - 8 - menuGap);
+    final lowerTop = math.max(bounds.top, anchor.bottom + menuGap);
+    final upperBottom = math.min(bounds.bottom, anchor.top - menuGap);
+    final below = math.max(0.0, bounds.bottom - lowerTop);
+    final above = math.max(0.0, upperBottom - bounds.top);
     final desiredHeight = math.min(
       _openOptions.length * 36.0 + 14,
       math.min(280.0, overlaySize.height * .45),
     );
     final openAbove = desiredHeight > below && above > below;
     final menuHeight = math.min(desiredHeight, openAbove ? above : below);
-    if (menuHeight <= 14) return const SizedBox.shrink();
-    final width = math.min(
-      math.max(target.size.width, 180.0),
-      math.max(0.0, overlaySize.width - 16),
-    );
-    final horizontalOffset = (origin.dx + width + 8 > overlaySize.width)
-        ? overlaySize.width - 8 - origin.dx - width
-        : math.max(0.0, 8 - origin.dx);
+    if (menuHeight < 36 + 14 || bounds.width <= 14) {
+      _closeAfterLayout();
+      return const SizedBox.shrink();
+    }
+    final width = math.min(math.max(target.size.width, 180.0), bounds.width);
+    final left = math.max(bounds.left, math.min(origin.dx, bounds.right - width));
+    final top = openAbove ? upperBottom - menuHeight : lowerTop;
     return Stack(
       children: [
         Positioned.fill(
@@ -292,12 +364,9 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
         CompositedTransformFollower(
           link: _link,
           showWhenUnlinked: false,
-          targetAnchor: openAbove ? Alignment.topLeft : Alignment.bottomLeft,
+          targetAnchor: Alignment.topLeft,
           followerAnchor: Alignment.topLeft,
-          offset: Offset(
-            horizontalOffset,
-            openAbove ? -menuHeight - menuGap : menuGap,
-          ),
+          offset: Offset(left - origin.dx, top - origin.dy),
           child: Align(
             alignment: Alignment.topLeft,
             child: SizedBox(
@@ -311,11 +380,13 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
                   child: Padding(
                     padding: const EdgeInsets.all(6),
                     child: SingleChildScrollView(
+                      primary: false,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           for (final (index, option) in _openOptions.indexed)
                             _SkySelectOption(
+                              key: _rowKeys[index],
                               label: option.value,
                               selected: option.key == widget.value,
                               active: index == _activeIndex,
@@ -339,7 +410,11 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (!_enabled || event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.tab) {
+      _close();
+      return KeyEventResult.ignored;
+    }
     if (event.logicalKey == LogicalKeyboardKey.escape && _entry != null) {
       _close();
       return KeyEventResult.handled;
@@ -368,6 +443,7 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
             (_activeIndex + direction + _openOptions.length) %
             _openOptions.length;
         _entry?.markNeedsBuild();
+        _revealActive();
       }
       return KeyEventResult.handled;
     }
@@ -378,11 +454,21 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
     final isOpen = _entry != null;
-    final enabled = widget.onChanged != null;
+    final enabled = _enabled;
+    final focused = enabled && _focusNode.hasFocus;
     return CompositedTransformTarget(
       link: _link,
       child: Focus(
         focusNode: _focusNode,
+        canRequestFocus: enabled,
+        onFocusChange: (hasFocus) {
+          if (!mounted) return;
+          if (!hasFocus && _entry != null) {
+            _close();
+          } else {
+            setState(() {});
+          }
+        },
         onKeyEvent: _onKey,
         child: MouseRegion(
           cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
@@ -418,11 +504,11 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
                         : theme.panel,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: isOpen || (_hovering && enabled)
+                      color: focused || isOpen || (_hovering && enabled)
                           ? theme.accentInk
                           : theme.lineStrong,
                     ),
-                    boxShadow: isOpen
+                    boxShadow: focused || isOpen
                         ? [BoxShadow(color: theme.focusRing, spreadRadius: 3)]
                         : const [],
                   ),
@@ -466,6 +552,7 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
 
 class _SkySelectOption extends StatefulWidget {
   const _SkySelectOption({
+    super.key,
     required this.label,
     required this.selected,
     required this.active,

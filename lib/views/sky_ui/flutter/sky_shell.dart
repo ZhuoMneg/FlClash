@@ -116,26 +116,25 @@ class SkyShell extends StatelessWidget {
                     math.min(610, constraints.maxHeight - 40 - topExtra),
                   ),
                 );
-                if (narrow) {
-                  return Column(
-                    children: [
-                      Expanded(child: content),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                        child: dock,
-                      ),
-                    ],
-                  );
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(16, 24 + topExtra, 0, 0),
-                      child: dock,
-                    ),
-                    Expanded(child: content),
-                  ],
+                final contentSlot = Expanded(
+                  key: const ValueKey('sky-content-slot'),
+                  child: content,
+                );
+                final dockSlot = Padding(
+                  key: const ValueKey('sky-dock-slot'),
+                  padding: narrow
+                      ? const EdgeInsets.fromLTRB(8, 0, 8, 8)
+                      : EdgeInsets.fromLTRB(16, 24 + topExtra, 0, 0),
+                  child: dock,
+                );
+                return Flex(
+                  direction: narrow ? Axis.vertical : Axis.horizontal,
+                  crossAxisAlignment: narrow
+                      ? CrossAxisAlignment.center
+                      : CrossAxisAlignment.start,
+                  children: narrow
+                      ? [contentSlot, dockSlot]
+                      : [dockSlot, contentSlot],
                 );
               },
             ),

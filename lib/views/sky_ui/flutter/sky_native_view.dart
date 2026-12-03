@@ -42,6 +42,8 @@ class SkyNativeView extends ConsumerStatefulWidget {
   ConsumerState<SkyNativeView> createState() => _SkyNativeViewState();
 }
 
+enum _SnapshotState { waiting, ready, stale }
+
 class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   static const _profileActions = {
     'profileDetail',
@@ -69,19 +71,23 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   final _scriptChanges = ValueNotifier<int>(0);
   late final _bridge = SkyUiBridge(ref, context);
   late SkyDestination _destination;
-  late SkySnapshotData _snapshot;
+  SkySnapshotData _snapshot = SkySnapshotData.empty;
   late final Timer _timer;
-  bool _hasBridgeSnapshot = false;
-  final _pollsInFlight = <SkyDestination>{};
+  _SnapshotState _snapshotState = _SnapshotState.waiting;
+  String? _lastSnapshotWarning;
+  bool get _hasBridgeSnapshot =>
+      _snapshotState == _SnapshotState.ready && widget.snapshotOverride == null;
+
+  int _pageVisit = 0;
+  final _pendingWrites = <SkyDestination, int>{};
+  final _slowPolls = <SkyDestination>{};
   bool _refreshScheduled = false;
 
   @override
   void initState() {
     super.initState();
     _destination = widget.initialDestination;
-    _snapshot = _readSnapshot();
-    _loadProxyFavorites();
-    _loadImportedRules();
+    _syncSnapshot(enterPage: true, rebuild: false);
     scheduleMicrotask(_pollCurrentPage);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
@@ -90,7 +96,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   void didUpdateWidget(SkyNativeView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.snapshotOverride != widget.snapshotOverride) {
-      _snapshot = _readSnapshot();
+      _syncSnapshot(enterPage: true, rebuild: false);
     }
   }
 
@@ -102,45 +108,77 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     }
   }
 
-  SkySnapshotData _readSnapshot() {
-    _hasBridgeSnapshot = false;
+  void _warnSnapshot(String warning) {
+    if (_lastSnapshotWarning == warning) return;
+    _lastSnapshotWarning = warning;
+    debugPrint('Sky snapshot: $warning');
+  }
+
+  SkySnapshotData? _readSnapshot() {
     try {
-      if (widget.snapshotOverride case final snapshot?) {
-        return SkySnapshotData.fromMap(snapshot());
+      final override = widget.snapshotOverride;
+      if (override == null && !_bridgeReady) return null;
+      final data = override == null ? _bridge.snapshot() : override();
+      final raw = data['actions'];
+      if (raw is! List) {
+        if (data.containsKey('actions')) {
+          _warnSnapshot('actions expected List, got ${raw.runtimeType}');
+        }
+        return SkySnapshotData.fromMap(data);
       }
-      if (_bridgeReady) {
-        final data = _bridge.snapshot();
-        final actions = data['actions'] as List<String>;
-        final snapshot = SkySnapshotData.fromMap({
-          ...data,
-          'actions': [
-            ...actions,
-            ..._profileActions,
-            if (actions.contains('takeover')) ...[
-              'toggleSysProxy',
-              'toggleTun',
-            ],
-          ],
-        });
-        _hasBridgeSnapshot = true;
-        return snapshot;
+      for (final item in raw) {
+        if (item is! String) {
+          _warnSnapshot('actions element expected String, got ${item.runtimeType}');
+          break;
+        }
       }
-    } catch (_) {
-      return SkySnapshotData.empty;
+      if (override != null) return SkySnapshotData.fromMap(data);
+      final actions = raw.whereType<String>();
+      return SkySnapshotData.fromMap({
+        ...data,
+        'actions': [
+          ...actions,
+          ..._profileActions,
+          if (actions.contains('takeover')) ...['toggleSysProxy', 'toggleTun'],
+        ],
+      });
+    } catch (error) {
+      _warnSnapshot('read failed: ${error.runtimeType}');
+      return null;
     }
-    return SkySnapshotData.empty;
   }
 
   bool get _showsBridgeActivity =>
       _destination == SkyDestination.activity && _hasBridgeSnapshot;
 
-  void _refreshSnapshot() {
-    if (mounted) {
-      final previous = (_snapshot.activeProfileId, _snapshot.groupName);
-      setState(() => _snapshot = _readSnapshot());
-      if (previous != (_snapshot.activeProfileId, _snapshot.groupName)) {
-        _loadProxyFavorites();
+  void _refreshSnapshot() => _syncSnapshot();
+
+  void _syncSnapshot({bool enterPage = false, bool rebuild = true}) {
+    if (!mounted) return;
+    final wasReady = _hasBridgeSnapshot;
+    final previous = (_snapshot.activeProfileId, _snapshot.groupName);
+    final next = _readSnapshot();
+    if (next == null && _snapshotState != _SnapshotState.ready) return;
+    void apply() {
+      if (next != null) {
+        _snapshot = next;
+        _snapshotState = _SnapshotState.ready;
+      } else {
+        _snapshotState = _SnapshotState.stale;
       }
+    }
+
+    if (rebuild) {
+      setState(apply);
+    } else {
+      apply();
+    }
+    if (!_hasBridgeSnapshot) return;
+    if (enterPage || !wasReady) {
+      _loadProxyFavorites();
+      _loadImportedRules();
+    } else if (previous != (_snapshot.activeProfileId, _snapshot.groupName)) {
+      _loadProxyFavorites();
     }
   }
 
@@ -176,7 +214,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   }
 
   void _scheduleRefresh() {
-    if (_refreshScheduled) return;
+    if (!mounted || _refreshScheduled) return;
     _refreshScheduled = true;
     void refresh() {
       _refreshScheduled = false;
@@ -200,6 +238,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   }
 
   bool get _needsPoll =>
+      _snapshotState == _SnapshotState.ready &&
       (_hasBridgeSnapshot || widget.onDispatchOverride != null) &&
       _snapshot.actions.contains('refresh') &&
       switch (_destination) {
@@ -215,29 +254,43 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       };
 
   Future<void> _pollCurrentPage() async {
+    if (!mounted || !_needsPoll) return;
     final page = _destination;
-    if (!mounted || !_needsPoll || !_pollsInFlight.add(page)) {
+    final visit = _pageVisit;
+    if (_pendingWrites.containsKey(page)) {
+      _refreshSnapshot();
       return;
     }
+    _pendingWrites[page] = visit;
     try {
       final dispatch = widget.onDispatchOverride ?? _bridge.dispatch;
-      await dispatch('refresh', {'page': page.name});
+      final request = Future<Object?>.sync(
+        () => dispatch('refresh', {'page': page.name}),
+      );
+      // Release the writer fence on actual completion, NOT on timeout.
+      await request.whenComplete(() {
+        _pendingWrites.remove(page);
+        _slowPolls.remove(page);
+      }).timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      if (mounted && _pendingWrites[page] == visit) {
+        _slowPolls.add(page);
+        debugPrint('Sky refresh timed out: ${page.name} (visit $visit)');
+      }
     } catch (_) {
-      // Keep the last snapshot until the next poll when the core reconnects.
+      // A settled failure does not prevent the next poll.
     } finally {
-      _pollsInFlight.remove(page);
-      if (mounted && _destination == page) _scheduleRefresh();
+      if (mounted && _pageVisit == visit) _scheduleRefresh();
     }
   }
 
   void _open(SkyDestination destination) {
     if (destination == _destination) return;
     setState(() {
+      _pageVisit++;
       _destination = destination;
-      _snapshot = _readSnapshot();
     });
-    _loadProxyFavorites();
-    _loadImportedRules();
+    _syncSnapshot(enterPage: true, rebuild: false);
     unawaited(_pollCurrentPage());
   }
 
@@ -245,6 +298,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     String action,
     Map<String, Object?> args,
   ) async {
+    if (!mounted || _snapshotState == _SnapshotState.stale) return false;
     try {
       final override = widget.onDispatchOverride;
       if (override != null) return await override(action, args);
@@ -356,27 +410,43 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     Profile profile,
     Map<String, Object?> args,
   ) async {
-    final name = (args['name'] as String?)?.trim() ?? '';
-    if (name.isEmpty) return const {'error': '请输入配置名称。'};
+    var updated = profile;
+    if (args.containsKey('name')) {
+      final name = args['name'];
+      if (name is! String || name.trim().isEmpty) {
+        return const {'error': '请输入配置名称。'};
+      }
+      updated = updated.copyWith(label: name.trim());
+    }
     final isUrl = profile.type.name == 'url';
-    final url = isUrl ? (args['url'] as String?)?.trim() ?? '' : profile.url;
-    if (isUrl && skyProfileSubscriptionUri(url) == null) {
-      return const {'error': '请输入有效的 HTTP 或 HTTPS 订阅链接。'};
+    if (isUrl && args.containsKey('url')) {
+      final url = args['url'];
+      if (url is! String || skyProfileSubscriptionUri(url.trim()) == null) {
+        return const {'error': '请输入有效的 HTTP 或 HTTPS 订阅链接。'};
+      }
+      updated = updated.copyWith(url: url.trim());
     }
-    final autoUpdate = isUrl ? args['autoUpdate'] == true : profile.autoUpdate;
-    final minutes = args['autoUpdateMinutes'];
-    if (isUrl && autoUpdate && (minutes is! int || minutes <= 0)) {
-      return const {'error': '自动更新间隔必须为正整数。'};
+    if (isUrl && args.containsKey('autoUpdate')) {
+      final enabled = args['autoUpdate'];
+      if (enabled is! bool) return const {'error': '自动更新开关无效。'};
+      updated = updated.copyWith(autoUpdate: enabled);
     }
-    final updated = profile.copyWith(
-      label: name,
-      url: url,
-      autoUpdate: autoUpdate,
-      autoUpdateDuration: isUrl && autoUpdate && minutes is int
-          ? Duration(minutes: minutes)
-          : profile.autoUpdateDuration,
-      ageSecretKey: (args['ageSecretKey'] as String?)?.trim() ?? '',
-    );
+    if (isUrl && updated.autoUpdate) {
+      if (args.containsKey('autoUpdateMinutes')) {
+        final minutes = args['autoUpdateMinutes'];
+        if (minutes is! int || minutes <= 0) {
+          return const {'error': '自动更新间隔必须为正整数。'};
+        }
+        updated = updated.copyWith(autoUpdateDuration: Duration(minutes: minutes));
+      } else if (updated.autoUpdateDuration <= Duration.zero) {
+        return const {'error': '自动更新间隔必须为正整数。'};
+      }
+    }
+    if (args.containsKey('ageSecretKey')) {
+      final key = args['ageSecretKey'];
+      if (key != null && key is! String) return const {'error': 'Age 私钥格式无效。'};
+      updated = updated.copyWith(ageSecretKey: key is String ? key.trim() : '');
+    }
     final profiles = ref.read(profilesActionProvider.notifier);
     final setup = ref.read(setupActionProvider.notifier);
     final wasActive = ref.read(currentProfileIdProvider) == profile.id;
@@ -504,7 +574,10 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       child: SkyToastOverlay(
         child: Overlay.wrap(
           child: Builder(
-            builder: (context) => SkyShell(
+            builder: (context) => Stack(
+              fit: StackFit.expand,
+              children: [
+                SkyShell(
               destination: _destination,
               onDestinationChanged: _open,
               child: switch (_destination) {
@@ -541,6 +614,24 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
                   onOpenHome: widget.onOpenHome,
                 ),
               },
+                ),
+                if (_snapshotState == _SnapshotState.stale ||
+                    _slowPolls.contains(_destination))
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: IgnorePointer(
+                      child: ColoredBox(
+                        color: theme.bg,
+                        child: Text(
+                          _snapshotState == _SnapshotState.stale
+                              ? '桥接暂不可用，正在显示上次的数据'
+                              : '刷新超时，正在读取已有状态',
+                          style: theme.textStyle(color: theme.ink),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

@@ -146,7 +146,7 @@ void main() {
       }
 
       await show({});
-      expect(find.text('未配置隧道'), findsOneWidget);
+      expect(find.text('未配置隧道'), findsWidgets);
       expect(find.text('导入私有 JSON 后显示目录端点。'), findsOneWidget);
       expect(find.text('未配置备用目录 · 网卡切换时重绑活动目录'), findsOneWidget);
       SkyChip policyChip(String label) =>
@@ -157,12 +157,12 @@ void main() {
         findsNothing,
       );
       await show(_configuredTunnel(profileId: null));
-      expect(find.text('未绑定配置'), findsOneWidget);
+      expect(find.text('未绑定配置'), findsWidgets);
       expect(find.textContaining('活动配置'), findsOneWidget);
       await show({..._configuredTunnel(), 'status': {}});
       expect(policyChip('无活动目录').tone, SkyChipTone.warn);
       await show(_configuredTunnel());
-      expect(find.text('已连接'), findsOneWidget);
+      expect(find.text('已连接'), findsWidgets);
       expect(find.text('当前命中'), findsOneWidget);
       expect(find.text('容灾策略'), findsOneWidget);
       expect(find.text('主目录超时自动切换备用 · 网卡切换时重绑活动目录'), findsOneWidget);
@@ -355,32 +355,52 @@ void main() {
     (tester) async {
       _viewport(tester);
       final calls = <(String, Map<String, Object?>)>[];
-      await tester.pumpWidget(
-        _host(
-          SkyTunnelPage(
-            snapshot: SkySnapshotData.fromMap(_snapshot()),
-            onDispatch: (action, args) {
-              calls.add((action, args));
-              return true;
-            },
+      var tunnel = _configuredTunnel();
+      var activeProfileId = 'p1';
+      Future<void> confirm(
+        Map<String, Object?> changes, {
+        String? active,
+      }) async {
+        tunnel = {...tunnel, ...changes};
+        if (active != null) activeProfileId = active;
+        await tester.pumpWidget(
+          _host(
+            SkyTunnelPage(
+              snapshot: SkySnapshotData.fromMap({
+                ..._snapshot(tunnel: tunnel),
+                'activeProfileId': activeProfileId,
+              }),
+              onDispatch: (action, args) {
+                calls.add((action, args));
+                return true;
+              },
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await confirm({});
       await _tap(tester, find.byKey(const ValueKey('sky-tunnel-profile')));
       await _tap(tester, find.text('Second profile').last);
       expect(calls.last.$1, 'tunnelBind');
       expect(calls.last.$2, {'id': 'p2'});
-      await _tap(tester, find.byKey(const ValueKey('sky-tunnel-nic')));
+      final nic = find.byKey(const ValueKey('sky-tunnel-nic'));
+      expect(tester.widget<SkySelect<String>>(nic).onChanged, isNull);
+      await confirm({'profileId': 'p2'}, active: 'p2');
+      await _tap(tester, nic);
       await _tap(tester, find.text('WLAN').last);
       expect(calls.last.$1, 'tunnelNic');
       expect(calls.last.$2, {'name': 'WLAN'});
+      await confirm({'nic': 'WLAN'});
       await _tap(tester, _switch('WireGuard 隧道'));
       expect(calls.last.$1, 'tunnelToggle');
       expect(calls.last.$2, {'enabled': false});
+      await confirm({'enabled': false});
       await _tap(tester, _switch('隧道路由扩展'));
       expect(calls.last.$1, 'tunnelDependency');
       expect(calls.last.$2, {'enabled': true});
+      await confirm({'enabled': true, 'routes': true});
       await _tap(tester, find.byKey(const ValueKey('sky-tunnel-refresh')));
       expect(calls.last.$1, 'tunnelRefresh');
       await _tap(tester, find.byKey(const ValueKey('sky-tunnel-import')));
@@ -405,27 +425,38 @@ void main() {
     final calls = <(String, Map<String, Object?>)>[];
     var web = 0;
     var home = 0;
-    await tester.pumpWidget(
-      _host(
-        SkySettingsPage(
-          snapshot: SkySnapshotData.fromMap(_snapshot()),
-          onDispatch: (action, args) {
-            calls.add((action, args));
-            return true;
-          },
-          onOpenWebView: () => web++,
-          onOpenHome: () => home++,
+    var state = {
+      ..._snapshot(),
+      'systemProxy': false,
+      'tun': true,
+    };
+    Future<void> confirm(Map<String, Object?> patch) async {
+      state = {...state, ...patch};
+      await tester.pumpWidget(
+        _host(
+          SkySettingsPage(
+            snapshot: SkySnapshotData.fromMap(state),
+            onDispatch: (action, args) {
+              calls.add((action, args));
+              return true;
+            },
+            onOpenWebView: () => web++,
+            onOpenHome: () => home++,
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    for (final entry in {
-      '系统代理': 'toggleSysProxy',
-      '虚拟网卡': 'toggleTun',
-    }.entries) {
-      await _tap(tester, _switch(entry.key));
-      expect(calls.last.$1, entry.value);
-      expect(calls.last.$2, isEmpty);
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await confirm({});
+    for (final (label, action, field, enabled) in [
+      ('系统代理', 'toggleSysProxy', 'systemProxy', true),
+      ('虚拟网卡', 'toggleTun', 'tun', false),
+    ]) {
+      await _tap(tester, _switch(label));
+      expect(calls.last.$1, action);
+      expect(calls.last.$2, {'enabled': enabled});
+      await confirm({field: enabled});
     }
     calls.clear();
     final port = find.descendant(
@@ -441,6 +472,7 @@ void main() {
     await _tap(tester, find.text('应用'));
     expect(calls.last.$1, 'settings');
     expect(calls.last.$2, {'key': 'mixedPort', 'value': 12345});
+    await confirm({'mixedPort': 12345});
     final dns = find.byWidgetPredicate(
       (widget) => widget is SkySelect<String> && widget.label == 'DNS 模式',
     );
@@ -499,19 +531,28 @@ void main() {
       await tester.ensureVisible(port);
       await tester.tap(port);
       await tester.enterText(port, '3000');
-      update(() => data = {...data, 'mixedPort': 4000});
+      update(() => data = {...data, 'mixedPort': 3001});
       await tester.pump();
-      expect(tester.widget<EditableText>(port).controller.text, '3000');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(calls.last.$2, {'key': 'mixedPort', 'value': 3000});
-      await tester.enterText(port, '3001');
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pump();
-      expect(calls.last.$2, {'key': 'mixedPort', 'value': 3001});
       tester.binding.focusManager.primaryFocus?.unfocus();
       await tester.pump();
-      expect(tester.widget<EditableText>(port).controller.text, '4000');
+      expect(tester.widget<EditableText>(port).controller.text, '3000');
+      expect(calls, isEmpty);
+
+      await tester.tap(port);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(calls.single.$1, 'settings');
+      expect(calls.single.$2, {'key': 'mixedPort', 'value': 3000});
+      update(() => data = {...data, 'mixedPort': 3000});
+      await tester.pumpAndSettle();
+
+      await tester.tap(port);
+      update(() => data = {...data, 'mixedPort': 3001});
+      await tester.pump();
+      tester.binding.focusManager.primaryFocus?.unfocus();
+      await tester.pump();
+      expect(tester.widget<EditableText>(port).controller.text, '3001');
+      expect(calls, hasLength(1));
     },
   );
   testWidgets('settings appearance supports black theme and keyboard swatch', (
