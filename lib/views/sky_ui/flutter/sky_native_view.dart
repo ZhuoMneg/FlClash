@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../bridge.dart';
 import 'models/sky_snapshot.dart';
 import 'pages/sky_overview_page.dart';
+import 'pages/sky_profiles_page.dart';
 import 'pages/sky_proxies_page.dart';
 import 'sky_shell.dart';
 import 'tokens/sky_theme.dart';
@@ -103,7 +104,8 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
 
   bool get _usesSnapshot =>
       _destination == SkyDestination.overview ||
-      _destination == SkyDestination.proxies;
+      _destination == SkyDestination.proxies ||
+      _destination == SkyDestination.profiles;
 
   void _refreshSnapshot() {
     if (mounted && _usesSnapshot) {
@@ -189,33 +191,39 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     _loadProxyFavorites();
   }
 
-  Future<void> _dispatch(
+  Future<Object?> _dispatch(
     BuildContext toastContext,
     String action,
     Map<String, Object?> args,
   ) async {
     String? message;
+    Object? result;
     try {
       final override = widget.onDispatchOverride;
-      final result = override != null
+      result = override != null
           ? await override(action, args)
           : _hasBridgeSnapshot
           ? await _bridge.dispatch(action, args)
           : false;
-      message = switch (result) {
-        false => '操作失败',
-        final String text when text.isNotEmpty => text,
-        {'error': final String text} || {'message': final String text} => text,
-        _ => null,
-      };
+      message = action == 'profilePreview'
+          ? null
+          : switch (result) {
+              false => '操作失败',
+              final String text when text.isNotEmpty => text,
+              {'error': final String text} ||
+              {'message': final String text} => text,
+              _ => null,
+            };
     } catch (_) {
       message = '操作失败';
+      result = false;
     } finally {
       _refreshSnapshot();
     }
     if (toastContext.mounted && message != null && message.isNotEmpty) {
       SkyToastOverlay.show(toastContext, message);
     }
+    return result;
   }
 
   @override
@@ -268,10 +276,19 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       ref.listen(pendingDelayTestsProvider, (_, _) => _scheduleRefresh());
       ref.listen(currentProfileProvider, (_, _) => _scheduleRefresh());
     }
+    if (_destination == SkyDestination.profiles && _hasBridgeSnapshot) {
+      ref.listen(profilesProvider, (_, _) => _scheduleRefresh());
+      ref.listen(currentProfileIdProvider, (_, _) => _scheduleRefresh());
+      ref.listen(updatingKeysProvider, (_, _) => _scheduleRefresh());
+      ref.listen(
+        networkSettingProvider.select((value) => value.networkTunnel),
+        (_, _) => _scheduleRefresh(),
+      );
+    }
     return SkyTheme(
       data: theme,
-      child: Overlay.wrap(
-        child: SkyToastOverlay(
+      child: SkyToastOverlay(
+        child: Overlay.wrap(
           child: Builder(
             builder: (context) => SkyShell(
               destination: _destination,
@@ -280,13 +297,18 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
                 SkyDestination.overview => SkyOverviewPage(
                   snapshot: _snapshot,
                   onDispatch: (action, args) =>
-                      unawaited(_dispatch(context, action, args)),
+                      _dispatch(context, action, args).ignore(),
                   onOpenTunnel: () => _open(SkyDestination.tunnel),
                 ),
                 SkyDestination.proxies => SkyProxiesPage(
                   snapshot: _snapshot,
                   onDispatch: (action, args) =>
-                      unawaited(_dispatch(context, action, args)),
+                      _dispatch(context, action, args).ignore(),
+                ),
+                SkyDestination.profiles => SkyProfilesPage(
+                  snapshot: _snapshot,
+                  onDispatch: (action, args) =>
+                      _dispatch(context, action, args),
                 ),
                 _ => _workbench(context, theme),
               },

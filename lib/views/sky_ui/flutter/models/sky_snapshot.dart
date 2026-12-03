@@ -42,6 +42,7 @@ class SkySnapshotData {
     this.groupName,
     this.favorites = const [],
     this.groups = const [],
+    this.profiles = const [],
     this.activeProfileId,
     this.tunnel = const SkyTunnelSnapshot._(),
   });
@@ -82,6 +83,9 @@ class SkySnapshotData {
       groups: List.unmodifiable(
         data.objects('groups').map(SkyProxyGroup._from),
       ),
+      profiles: List.unmodifiable(
+        data.objects('profiles').map(SkyProfileItem._from),
+      ),
       activeProfileId: data.string('activeProfileId'),
       tunnel: SkyTunnelSnapshot._from(data.object('tunnel')),
     );
@@ -114,9 +118,41 @@ class SkySnapshotData {
   final String? groupName;
   final List<String> favorites;
   final List<SkyProxyGroup> groups;
+  final List<SkyProfileItem> profiles;
   final String? activeProfileId;
   final SkyTunnelSnapshot tunnel;
 }
+
+class SkyProfileItem {
+  SkyProfileItem._from(_SnapshotFields data)
+    : id = data.string('id') ?? '',
+      name = data.string('name') ?? '',
+      type = data.string('type') ?? '',
+      url = data.string('url') ?? '',
+      ageEncrypted = data.flag('ageEncrypted'),
+      used = data.number('used') ?? 0,
+      total = data.number('total') ?? 0,
+      expire = data.string('expire'),
+      updated = data.string('updated'),
+      updating = data.flag('updating'),
+      nodes = data.number('nodes')?.toInt();
+
+  final String id;
+  final String name;
+  final String type;
+  final String url;
+  final bool ageEncrypted;
+  final num used;
+  final num total;
+  final String? expire;
+  final String? updated;
+  final bool updating;
+  final int? nodes;
+}
+
+SkyProfileItem? activeProfile(SkySnapshotData snapshot) => snapshot.profiles
+    .where((profile) => profile.id == snapshot.activeProfileId)
+    .firstOrNull;
 
 class SkyProxyGroup {
   SkyProxyGroup._from(_SnapshotFields data)

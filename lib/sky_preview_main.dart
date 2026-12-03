@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -63,6 +63,46 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'US-West 03': 153,
   };
   final _testingNodes = <String>{};
+  final _updatingProfileIds = <String>{};
+  final _profileTimers = <Timer, Completer<void>>{};
+  String _activeProfileId = _profileId;
+  int _nextProfileId = 4;
+  final _profiles = <Map<String, Object?>>[
+    {
+      'id': _profileId,
+      'name': '主力机场 · Global',
+      'type': 'url',
+      'url': 'https://sub.example.net/api/v1/client/subscribe?token=sky',
+      'used': 186 * 1024 * 1024 * 1024,
+      'total': 500 * 1024 * 1024 * 1024,
+      'expire': '2027-03-18',
+      'updated': '2026-12-03',
+      'nodes': 42,
+    },
+    {
+      'id': 'preview-profile-2',
+      'name': '备用线路 · BGP',
+      'type': 'url',
+      'url': 'https://backup.example.org/clash/profile.yaml',
+      'used': 42 * 1024 * 1024 * 1024,
+      'total': 200 * 1024 * 1024 * 1024,
+      'expire': '2027-01-05',
+      'updated': '2026-12-01',
+      'nodes': 18,
+    },
+    {
+      'id': 'preview-profile-3',
+      'name': '家庭自建 · Custom 分流',
+      'type': 'file',
+      'url': '',
+      'ageEncrypted': true,
+      'used': 0,
+      'total': 0,
+      'expire': '本地自建',
+      'updated': '2026-12-02',
+      'nodes': 12,
+    },
+  ];
   String _groupName = 'Proxy';
   bool _hideIp = false;
   int _testRound = 0;
@@ -117,6 +157,12 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       'testNode',
       'settings',
       'tunnelStatus',
+      'profileSelect',
+      'profileUpdate',
+      'profileUpdateAll',
+      'profilePreview',
+      'profileImportUrl',
+      'profileImportFile',
     ],
     'version': '0.8.92-preview',
     'coreStatus': _running ? 'connected' : 'disconnected',
@@ -141,7 +187,11 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'exitPhase': _exitPhase,
     'groupName': _groupName,
     'favorites': _favorites.toList(),
-    'activeProfileId': _profileId,
+    'activeProfileId': _activeProfileId,
+    'profiles': [
+      for (final profile in _profiles)
+        {...profile, 'updating': _updatingProfileIds.contains(profile['id'])},
+    ],
     'groups': [
       for (final group in _groupTypes.entries)
         {
@@ -177,7 +227,10 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     },
   };
 
-  Object _handleDispatch(String action, Map<String, Object?> args) {
+  Future<Object> _handleDispatch(
+    String action,
+    Map<String, Object?> args,
+  ) async {
     final enabled = args['enabled'] == true;
     switch (action) {
       case 'power':
@@ -241,10 +294,113 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
         if (args['key'] == 'hideIp') {
           setState(() => _hideIp = args['value'] == true);
         }
+      case 'profileSelect':
+        final id = args['id'];
+        if (id is! String || !_profiles.any((profile) => profile['id'] == id)) {
+          return false;
+        }
+        setState(() => _activeProfileId = id);
+      case 'profileUpdate':
+        final id = args['id'];
+        final profiles = _profiles.where(
+          (profile) => profile['id'] == id && profile['type'] == 'url',
+        );
+        if (profiles.isEmpty) return false;
+        await _updateProfiles(profiles.toList());
+        return '订阅更新完成';
+      case 'profileUpdateAll':
+        await _updateProfiles(
+          _profiles.where((profile) => profile['type'] == 'url').toList(),
+        );
+        return '全部订阅更新完成';
+      case 'profilePreview':
+        final profiles = _profiles.where(
+          (profile) => profile['id'] == args['id'],
+        );
+        if (profiles.isEmpty) return false;
+        final profile = profiles.first;
+        return {
+          'id': profile['id'],
+          'name': profile['name'],
+          'yaml': '''# Sky UI preview configuration
+mixed-port: 7890
+mode: rule
+proxies:
+  - name: HK-01
+    type: ss
+    server: hk.example.net
+    port: 443
+    udp: true
+proxy-groups:
+  - name: Proxy
+    type: select
+    proxies: [HK-01, DIRECT]
+rules:
+  - DOMAIN-SUFFIX,example.com,Proxy
+  - MATCH,DIRECT
+''',
+        };
+      case 'profileImportUrl':
+        final url = args['url'] as String? ?? '';
+        final parsed = Uri.tryParse(url);
+        if (parsed == null ||
+            !{'http', 'https'}.contains(parsed.scheme) ||
+            RegExp(r'\s').hasMatch(url) ||
+            parsed.host.isEmpty) {
+          return false;
+        }
+        final name = (args['name'] as String? ?? '').trim();
+        setState(
+          () => _profiles.add({
+            'id': 'preview-profile-${_nextProfileId++}',
+            'name': name.isEmpty ? parsed.host : name,
+            'type': 'url',
+            'url': url,
+            'used': 0,
+            'total': 0,
+          }),
+        );
+        return '已导入订阅配置';
+      case 'profileImportFile':
+        setState(
+          () => _profiles.add({
+            'id': 'preview-profile-${_nextProfileId++}',
+            'name': '本地导入 · Custom.yaml',
+            'type': 'file',
+            'url': '',
+            'used': 0,
+            'total': 0,
+          }),
+        );
+        return '已导入本地配置';
       default:
         return '预览模式：已触发 $action';
     }
     return true;
+  }
+
+  Future<void> _updateProfiles(List<Map<String, Object?>> profiles) {
+    final ids = profiles.map((profile) => profile['id']! as String).toSet();
+    setState(() => _updatingProfileIds.addAll(ids));
+    final completer = Completer<void>();
+    late final Timer timer;
+    timer = Timer(const Duration(milliseconds: 450), () {
+      _profileTimers.remove(timer);
+      if (!mounted) {
+        completer.complete();
+        return;
+      }
+      setState(() {
+        _updatingProfileIds.removeAll(ids);
+        final date = DateTime.now().toIso8601String().split('T').first;
+        for (final profile in profiles) {
+          profile['updated'] = date;
+        }
+      });
+      completer.complete();
+    });
+    _profileTimers[timer] = completer;
+    return completer.future;
   }
 
   void _testProxyGroup() {
@@ -269,6 +425,10 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     _trafficTimer.cancel();
     _probeTimer?.cancel();
     _testTimer?.cancel();
+    for (final entry in _profileTimers.entries) {
+      entry.key.cancel();
+      entry.value.complete();
+    }
     super.dispose();
   }
 
@@ -432,7 +592,10 @@ class _WindowCaptionPainter extends CustomPainter {
           paint,
         );
       case _WindowCaptionKind.maximize:
-        canvas.drawRect(Rect.fromLTWH(0.5, 0.5, size.width - 1, size.height - 1), paint);
+        canvas.drawRect(
+          Rect.fromLTWH(0.5, 0.5, size.width - 1, size.height - 1),
+          paint,
+        );
       case _WindowCaptionKind.close:
         canvas.drawLine(Offset.zero, Offset(size.width, size.height), paint);
         canvas.drawLine(Offset(size.width, 0), Offset(0, size.height), paint);

@@ -23,6 +23,13 @@ enum SkyIcons {
   refresh,
   bolt,
   star,
+  plus,
+  link,
+  code,
+  copy,
+  search,
+  arrowUp,
+  trash,
 }
 
 class SkyIcon extends StatelessWidget {
@@ -68,6 +75,23 @@ class _SkyIconPainter extends CustomPainter {
   final bool filled;
 
   static final Map<SkyIcons, List<Path>> _paths = {
+    SkyIcons.plus: _parse(['M12 5v14M5 12h14']),
+    SkyIcons.link: _parse([
+      'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+    ]),
+    SkyIcons.code: _parse(['m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16']),
+    SkyIcons.copy: _parse([
+      'M10 8H18A2 2 0 0 1 20 10V18A2 2 0 0 1 18 20H10A2 2 0 0 1 8 18V10A2 2 0 0 1 10 8Z',
+      'M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3',
+    ]),
+    SkyIcons.search: _parse([
+      'M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0',
+      'm20 20-3.5-3.5',
+    ]),
+    SkyIcons.arrowUp: _parse(['m6 14 6-6 6 6']),
+    SkyIcons.trash: _parse([
+      'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+    ]),
     SkyIcons.home: _parse([
       'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
     ]),
