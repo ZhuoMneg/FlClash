@@ -1,17 +1,30 @@
 ﻿import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:rust_api/rust_api.dart';
+import 'package:rust_api/window.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'views/sky_ui/flutter/sky_native_view.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SharedPreferencesStorePlatform.instance =
       InMemorySharedPreferencesStore.empty();
   runApp(const ProviderScope(child: SkyPreviewApp()));
+  if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+    try {
+      await RustLib.init();
+      await desktopWindow.ensureInitialized();
+      await desktopWindow.setSize(const Size(1280, 820));
+      await desktopWindow.setMinimumSize(const Size(380, 400));
+      await desktopWindow.show();
+      await desktopWindow.focus();
+    } catch (_) {}
+  }
 }
 
 class SkyPreviewApp extends StatefulWidget {
