@@ -155,19 +155,19 @@ class SkyThemeData {
   };
   Color get panelSubtle => neutralBg;
   Color get glassSurface => switch (mode) {
-    SkyThemeMode.light => const Color(0xccffffff),
-    SkyThemeMode.dark => const Color(0xbf151a26),
-    SkyThemeMode.black => const Color(0xcc0a0d14),
+    SkyThemeMode.light => const Color(0xe3ffffff),
+    SkyThemeMode.dark => const Color(0xd4151a26),
+    SkyThemeMode.black => const Color(0xdc0a0d14),
   };
   Color get glassSurfaceHover => switch (mode) {
-    SkyThemeMode.light => mixSrgb(const Color(0xd9ffffff), accent, 0.04),
+    SkyThemeMode.light => mixSrgb(const Color(0xeeffffff), accent, 0.04),
     SkyThemeMode.dark => const Color(0xcc1c2232),
     SkyThemeMode.black => const Color(0xd9111520),
   };
   Color get glassFloating => switch (mode) {
-    SkyThemeMode.light => const Color(0xd9ffffff),
-    SkyThemeMode.dark => const Color(0xcc161b27),
-    SkyThemeMode.black => const Color(0xd90b0e16),
+    SkyThemeMode.light => const Color(0xebffffff),
+    SkyThemeMode.dark => const Color(0xe0161b27),
+    SkyThemeMode.black => const Color(0xe60b0e16),
   };
   Color get glassSpecularTop => switch (mode) {
     SkyThemeMode.light => const Color(0xf5ffffff),
@@ -185,8 +185,8 @@ class SkyThemeData {
     SkyThemeMode.black => const Color(0x24ffffff),
   };
   Color get ink => isLight ? const Color(0xff0f172a) : const Color(0xffe8ebf3);
-  Color get ink2 => isLight ? const Color(0xff334155) : const Color(0xffc0c6d4);
-  Color get ink3 => isLight ? const Color(0xff56667e) : const Color(0xffa0a8ba);
+  Color get ink2 => isLight ? const Color(0xff273549) : const Color(0xffcbd2e0);
+  Color get ink3 => isLight ? const Color(0xff475569) : const Color(0xffa9b2c5);
   Color get line => switch (mode) {
     SkyThemeMode.light => const Color(0xffdceafd),
     SkyThemeMode.dark => _white.withValues(alpha: 0.07),
@@ -326,17 +326,10 @@ class SkyThemeData {
   }) => TextStyle(
     inherit: false,
     color: color ?? ink,
-    fontFamily: 'SkyInter',
-    fontFamilyFallback: const ['PingFang SC', 'Microsoft YaHei UI', 'Segoe UI'],
+    fontFamily: 'Inter',
+    fontFamilyFallback: const ['Microsoft YaHei UI', 'PingFang SC', 'Segoe UI'],
     fontSize: size,
-    fontWeight: switch (weight) {
-      < 450 => FontWeight.w400,
-      < 550 => FontWeight.w500,
-      < 650 => FontWeight.w600,
-      < 750 => FontWeight.w700,
-      _ => FontWeight.w800,
-    },
-    fontVariations: [FontVariation('wght', weight)],
+    fontWeight: _fontWeight(weight),
     fontFeatures: tabularFigures
         ? const [FontFeature.tabularFigures(), FontFeature.liningFigures()]
         : null,
@@ -344,6 +337,31 @@ class SkyThemeData {
     height: height,
     leadingDistribution: leadingDistribution,
   );
+
+  TextStyle monoTextStyle({
+    double size = 12,
+    double weight = 400,
+    Color? color,
+    double height = 1.45,
+  }) => TextStyle(
+    inherit: false,
+    color: color ?? ink,
+    fontFamily: 'JetBrainsMono',
+    fontFamilyFallback: const [
+      'Cascadia Mono',
+      'Consolas',
+      'Microsoft YaHei UI',
+    ],
+    fontSize: size,
+    fontWeight: _fontWeight(weight),
+    height: height,
+  );
+
+  static FontWeight _fontWeight(double weight) => switch (weight) {
+    < 550 => FontWeight.w400,
+    < 675 => FontWeight.w600,
+    _ => FontWeight.w700,
+  };
 
   static Color mixSrgb(Color from, Color to, double weight) {
     // CSS interpolates premultiplied sRGB channels, including transparent stops.

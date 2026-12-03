@@ -1153,26 +1153,25 @@ class _WindowCaptionPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
+      ..isAntiAlias = true
       ..color = color
-      ..strokeWidth = 1.2
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.square;
+      ..strokeWidth = 1.25
+      ..style = PaintingStyle.stroke;
 
     switch (kind) {
       case _WindowCaptionKind.minimize:
-        canvas.drawLine(
-          Offset(0, size.height / 2),
-          Offset(size.width, size.height / 2),
-          paint,
-        );
+        final y = (size.height / 2).floorToDouble() + 0.5;
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
       case _WindowCaptionKind.maximize:
         canvas.drawRect(
           Rect.fromLTWH(0.5, 0.5, size.width - 1, size.height - 1),
           paint,
         );
       case _WindowCaptionKind.close:
-        canvas.drawLine(Offset.zero, Offset(size.width, size.height), paint);
-        canvas.drawLine(Offset(size.width, 0), Offset(0, size.height), paint);
+        paint.strokeCap = StrokeCap.round;
+        final bounds = (Offset.zero & size).deflate(paint.strokeWidth / 2);
+        canvas.drawLine(bounds.topLeft, bounds.bottomRight, paint);
+        canvas.drawLine(bounds.topRight, bounds.bottomLeft, paint);
     }
   }
 

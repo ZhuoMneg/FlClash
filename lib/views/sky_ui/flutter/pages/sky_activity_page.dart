@@ -859,13 +859,7 @@ class _LogsDrawerState extends State<_LogsDrawer> {
                                     ),
                                     child: Text(
                                       log.level,
-                                      style: theme
-                                          .textStyle(
-                                            size: 12,
-                                            weight: 600,
-                                            color: color,
-                                          )
-                                          .copyWith(fontFamily: 'monospace'),
+                                      style: theme.monoTextStyle(color: color),
                                     ),
                                   ),
                                 ),
@@ -875,12 +869,9 @@ class _LogsDrawerState extends State<_LogsDrawer> {
                                         emptyTextSelectionControls,
                                     child: Text(
                                       '${log.time}  ${log.msg}',
-                                      style: theme
-                                          .textStyle(
-                                            size: 12,
-                                            color: theme.ink2,
-                                          )
-                                          .copyWith(fontFamily: 'monospace'),
+                                      style: theme.monoTextStyle(
+                                        color: theme.ink2,
+                                      ),
                                     ),
                                   ),
                                 ),

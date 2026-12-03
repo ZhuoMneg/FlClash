@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:path_parsing/path_parsing.dart';
 
@@ -164,18 +166,25 @@ class _SkyIconPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final scale = math.min(size.width, size.height) / 24;
+    final effectiveStrokeWidth = scale < 1
+        ? (1.38 / scale).clamp(strokeWidth, strokeWidth * 1.35)
+        : strokeWidth;
     canvas.save();
     canvas.scale(size.width / 24, size.height / 24);
     final tunnelSilhouette = icon == SkyIcons.tunnelFilled;
     final fill = filled || tunnelSilhouette
         ? (Paint()
+            ..isAntiAlias = true
             ..color = color
             ..style = PaintingStyle.fill)
         : null;
     final stroke = Paint()
+      ..isAntiAlias = true
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
+      ..strokeWidth = effectiveStrokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     for (final path in _paths[icon]!) {

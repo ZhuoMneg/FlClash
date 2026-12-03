@@ -85,8 +85,16 @@ void main() {
         expect(
           [data.ink, data.ink2, data.ink3].map((color) => color.toARGB32()),
           light
-              ? [0xff0f172a, 0xff334155, 0xff56667e]
-              : [0xffe8ebf3, 0xffc0c6d4, 0xffa0a8ba],
+              ? [0xff0f172a, 0xff273549, 0xff475569]
+              : [0xffe8ebf3, 0xffcbd2e0, 0xffa9b2c5],
+        );
+        expect(
+          data.glassSurface.toARGB32(),
+          [0xe3ffffff, 0xd4151a26, 0xdc0a0d14][mode.index],
+        );
+        expect(
+          data.glassFloating.toARGB32(),
+          [0xebffffff, 0xe0161b27, 0xe60b0e16][mode.index],
         );
         expect(
           [
@@ -190,7 +198,7 @@ void main() {
     }
   }
 
-  test('compact spacing and variable font features follow Sky tokens', () {
+  test('compact spacing and font features follow Sky tokens', () {
     const normal = SkyThemeData();
     const compact = SkyThemeData(compact: true);
     expect(SkyThemeData.radius, 26);
@@ -215,13 +223,13 @@ void main() {
     );
     expect((normal.routingCellHeight, compact.routingCellHeight), (null, 37));
     final style = normal.textStyle(size: 15, weight: 650, tabularFigures: true);
-    expect(style.fontFamily, 'SkyInter');
+    expect(style.fontFamily, 'Inter');
     expect(style.fontFamilyFallback, [
-      'PingFang SC',
       'Microsoft YaHei UI',
+      'PingFang SC',
       'Segoe UI',
     ]);
-    expect(style.fontVariations, const [ui.FontVariation('wght', 650)]);
+    expect(style.fontVariations, isNull);
     expect(style.fontFeatures, const [
       ui.FontFeature.tabularFigures(),
       ui.FontFeature.liningFigures(),
@@ -229,21 +237,50 @@ void main() {
     expect(normal.textStyle().fontFeatures, isNull);
   });
 
-  test('variable and fallback fonts receive matching weights', () {
+  test('static fonts receive matching weights', () {
     const theme = SkyThemeData();
     for (final (weight, fallback) in const [
       (400.0, FontWeight.w400),
-      (450.0, FontWeight.w500),
+      (450.0, FontWeight.w400),
+      (549.0, FontWeight.w400),
       (550.0, FontWeight.w600),
       (600.0, FontWeight.w600),
-      (650.0, FontWeight.w700),
+      (650.0, FontWeight.w600),
+      (674.0, FontWeight.w600),
+      (675.0, FontWeight.w700),
       (700.0, FontWeight.w700),
-      (750.0, FontWeight.w800),
+      (750.0, FontWeight.w700),
     ]) {
       final style = theme.textStyle(weight: weight);
       expect(style.fontWeight, fallback);
-      expect(style.fontVariations, [ui.FontVariation('wght', weight)]);
+      expect(style.fontVariations, isNull);
     }
+  });
+
+  test('monospace text uses JetBrains Mono and platform fallbacks', () {
+    const theme = SkyThemeData();
+    final style = theme.monoTextStyle();
+    expect(style.fontFamily, 'JetBrainsMono');
+    expect(style.fontFamilyFallback, [
+      'Cascadia Mono',
+      'Consolas',
+      'Microsoft YaHei UI',
+    ]);
+    expect(style.fontVariations, isNull);
+    expect(style.fontSize, 12);
+    expect(style.fontWeight, FontWeight.w400);
+    expect(style.height, 1.45);
+    expect(style.color, theme.ink);
+    final custom = theme.monoTextStyle(
+      size: 14,
+      weight: 600,
+      color: theme.ink2,
+      height: 1.75,
+    );
+    expect(custom.fontSize, 14);
+    expect(custom.fontWeight, FontWeight.w600);
+    expect(custom.color, theme.ink2);
+    expect(custom.height, 1.75);
   });
 
   test(

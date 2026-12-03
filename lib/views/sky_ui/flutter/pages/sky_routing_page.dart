@@ -546,9 +546,7 @@ class _SkyRoutingPageState extends State<SkyRoutingPage> {
                   rule.type,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme
-                      .textStyle(size: 11, weight: 600, color: theme.good)
-                      .copyWith(fontFamily: 'monospace'),
+                  style: theme.monoTextStyle(size: 12, color: theme.good),
                 ),
               ),
             ),

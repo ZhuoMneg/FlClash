@@ -31,17 +31,24 @@ class SkyFloatingSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
+    return Container(
       decoration: ShapeDecoration(
         shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
         shadows: theme.glassFloatingShadow,
       ),
+      foregroundDecoration: ShapeDecoration(
+        shape: RoundedSuperellipseBorder(
+          borderRadius: borderRadius,
+          side: BorderSide(color: theme.glassBorder, width: 1),
+        ),
+      ),
       child: ClipRSuperellipse(
         borderRadius: borderRadius,
+        clipBehavior: Clip.antiAlias,
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: DecoratedBox(
-            decoration: ShapeDecoration(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
@@ -59,10 +66,6 @@ class SkyFloatingSurface extends StatelessWidget {
                   ),
                 ],
                 stops: const [0, .15, 1],
-              ),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: borderRadius,
-                side: BorderSide(color: theme.glassBorder),
               ),
             ),
             child: child,

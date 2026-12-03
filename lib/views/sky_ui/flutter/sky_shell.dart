@@ -216,7 +216,7 @@ class _Dock extends StatelessWidget {
                       style: theme.textStyle(
                         size: 19,
                         weight: 750,
-                        letterSpacing: -.035 * 19,
+                        letterSpacing: -.015 * 19,
                       ),
                     ),
                   ],
@@ -272,7 +272,7 @@ class _Dock extends StatelessWidget {
         ],
       );
     }
-    Widget surface = Container(
+    Widget surface = DecoratedBox(
       decoration: ShapeDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -288,28 +288,29 @@ class _Dock extends StatelessWidget {
         ),
         shape: RoundedSuperellipseBorder(borderRadius: radius),
       ),
-      foregroundDecoration: ShapeDecoration(
-        shape: RoundedSuperellipseBorder(
-          borderRadius: radius,
-          side: BorderSide(color: theme.glassBorder),
-        ),
-      ),
       child: Padding(padding: const EdgeInsets.all(1), child: content),
     );
     if (theme.dockBlur) {
       surface = ClipRSuperellipse(
         borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: surface,
         ),
       );
     }
-    surface = DecoratedBox(
+    surface = Container(
       key: ValueKey(narrow ? 'sky-bottom-dock' : 'sky-desktop-dock'),
       decoration: ShapeDecoration(
         shape: RoundedSuperellipseBorder(borderRadius: radius),
         shadows: theme.shadowCard,
+      ),
+      foregroundDecoration: ShapeDecoration(
+        shape: RoundedSuperellipseBorder(
+          borderRadius: radius,
+          side: BorderSide(color: theme.glassBorder, width: 1),
+        ),
       ),
       child: surface,
     );
