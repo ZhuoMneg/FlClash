@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../bridge.dart';
 import 'models/sky_snapshot.dart';
 import 'pages/sky_overview_page.dart';
+import 'pages/sky_proxies_page.dart';
 import 'sky_shell.dart';
 import 'tokens/sky_theme.dart';
 import 'widgets/sky_button.dart';
@@ -63,6 +64,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     super.initState();
     _destination = widget.initialDestination;
     _snapshot = _readSnapshot();
+    _loadProxyFavorites();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
 
@@ -99,9 +101,32 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     return SkySnapshotData.empty;
   }
 
+  bool get _usesSnapshot =>
+      _destination == SkyDestination.overview ||
+      _destination == SkyDestination.proxies;
+
   void _refreshSnapshot() {
-    if (mounted && _destination == SkyDestination.overview) {
+    if (mounted && _usesSnapshot) {
+      final previous = (_snapshot.activeProfileId, _snapshot.groupName);
       setState(() => _snapshot = _readSnapshot());
+      if (previous != (_snapshot.activeProfileId, _snapshot.groupName)) {
+        _loadProxyFavorites();
+      }
+    }
+  }
+
+  void _loadProxyFavorites() {
+    if (_destination == SkyDestination.proxies && _hasBridgeSnapshot) {
+      unawaited(_refreshProxyFavorites());
+    }
+  }
+
+  Future<void> _refreshProxyFavorites() async {
+    try {
+      await _bridge.dispatch('refresh', const {'page': 'proxies'});
+      _refreshSnapshot();
+    } catch (_) {
+      // Opening a strategy group can load its favorites again.
     }
   }
 
@@ -115,9 +140,10 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   }
 
   void _tick() {
-    if (_destination != SkyDestination.overview) return;
+    if (!_usesSnapshot) return;
     _refreshSnapshot();
-    if (widget.snapshotOverride == null &&
+    if (_destination == SkyDestination.overview &&
+        widget.snapshotOverride == null &&
         _snapshot.running &&
         _snapshot.tunnel.enabled &&
         _snapshot.activeProfileId != null &&
@@ -158,8 +184,9 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     }
     setState(() {
       _destination = destination;
-      if (destination == SkyDestination.overview) _snapshot = _readSnapshot();
+      if (_usesSnapshot) _snapshot = _readSnapshot();
     });
+    _loadProxyFavorites();
   }
 
   Future<void> _dispatch(
@@ -202,21 +229,11 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   Widget build(BuildContext context) {
     final appearance = ref.watch(skyAppearanceProvider);
     final theme = SkyThemeData.fromAppearance(appearance);
-    if (_destination == SkyDestination.overview && _hasBridgeSnapshot) {
+    if (_usesSnapshot && _hasBridgeSnapshot) {
       ref.listen(coreStatusProvider, (_, _) => _scheduleRefresh());
-      ref.listen(
-        runTimeProvider.select((value) => value != null),
-        (_, _) => _scheduleRefresh(),
-      );
       ref.listen(
         patchClashConfigProvider.select(
           (value) => (value.mode, value.tun.enable, value.mixedPort),
-        ),
-        (_, _) => _scheduleRefresh(),
-      );
-      ref.listen(
-        networkSettingProvider.select(
-          (value) => (value.systemProxy, value.networkTunnel),
         ),
         (_, _) => _scheduleRefresh(),
       );
@@ -231,6 +248,26 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
         (_, _) => _scheduleRefresh(),
       );
     }
+    if (_destination == SkyDestination.overview && _hasBridgeSnapshot) {
+      ref.listen(
+        runTimeProvider.select((value) => value != null),
+        (_, _) => _scheduleRefresh(),
+      );
+      ref.listen(
+        networkSettingProvider.select(
+          (value) => (value.systemProxy, value.networkTunnel),
+        ),
+        (_, _) => _scheduleRefresh(),
+      );
+    }
+    if (_destination == SkyDestination.proxies && _hasBridgeSnapshot) {
+      ref.listen(groupsProvider, (_, _) => _scheduleRefresh());
+      ref.listen(currentGroupsStateProvider, (_, _) => _scheduleRefresh());
+      ref.listen(selectedMapProvider, (_, _) => _scheduleRefresh());
+      ref.listen(delayDataSourceProvider, (_, _) => _scheduleRefresh());
+      ref.listen(pendingDelayTestsProvider, (_, _) => _scheduleRefresh());
+      ref.listen(currentProfileProvider, (_, _) => _scheduleRefresh());
+    }
     return SkyTheme(
       data: theme,
       child: Overlay.wrap(
@@ -239,14 +276,20 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
             builder: (context) => SkyShell(
               destination: _destination,
               onDestinationChanged: _open,
-              child: _destination == SkyDestination.overview
-                  ? SkyOverviewPage(
-                      snapshot: _snapshot,
-                      onDispatch: (action, args) =>
-                          unawaited(_dispatch(context, action, args)),
-                      onOpenTunnel: () => _open(SkyDestination.tunnel),
-                    )
-                  : _workbench(context, theme),
+              child: switch (_destination) {
+                SkyDestination.overview => SkyOverviewPage(
+                  snapshot: _snapshot,
+                  onDispatch: (action, args) =>
+                      unawaited(_dispatch(context, action, args)),
+                  onOpenTunnel: () => _open(SkyDestination.tunnel),
+                ),
+                SkyDestination.proxies => SkyProxiesPage(
+                  snapshot: _snapshot,
+                  onDispatch: (action, args) =>
+                      unawaited(_dispatch(context, action, args)),
+                ),
+                _ => _workbench(context, theme),
+              },
             ),
           ),
         ),

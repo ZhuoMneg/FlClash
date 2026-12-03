@@ -39,40 +39,37 @@ class SkyPreviewApp extends StatefulWidget {
 class _SkyPreviewAppState extends State<SkyPreviewApp> {
   static const _exitIps = ['104.28.210.42', '198.51.100.77', '203.0.113.19'];
   static const _profileId = 'preview-profile';
-  static const _groupName = 'Proxy';
-  static const _nodes = [
-    {
-      'name': 'HK-01 专线',
-      'proto': 'VLESS',
-      'delay': 48,
-      'isGroup': false,
-      'testing': false,
-    },
-    {
-      'name': 'JP-Tokyo 02',
-      'proto': 'Trojan',
-      'delay': 76,
-      'isGroup': false,
-      'testing': false,
-    },
-    {
-      'name': 'SG-01 低延迟',
-      'proto': 'Shadowsocks',
-      'delay': 39,
-      'isGroup': false,
-      'testing': false,
-    },
-    {
-      'name': 'US-West 03',
-      'proto': 'VLESS',
-      'delay': 153,
-      'isGroup': false,
-      'testing': false,
-    },
-  ];
+  static const _groupTypes = {
+    'Proxy': 'Selector',
+    'Auto': 'URLTest',
+    'GLOBAL': 'Selector',
+  };
+  static const _nodeProtocols = {
+    'HK-01 专线': 'VLESS',
+    'JP-Tokyo 02': 'Trojan',
+    'SG-01 低延迟': 'Shadowsocks',
+    'US-West 03': 'VLESS',
+  };
+  final _proxySelection = {
+    'Proxy': 'HK-01 专线',
+    'Auto': 'SG-01 低延迟',
+    'GLOBAL': 'JP-Tokyo 02',
+  };
+  final _favorites = {'HK-01 专线', 'JP-Tokyo 02'};
+  final _nodeDelays = {
+    'HK-01 专线': 48,
+    'JP-Tokyo 02': 76,
+    'SG-01 低延迟': 39,
+    'US-West 03': 153,
+  };
+  final _testingNodes = <String>{};
+  String _groupName = 'Proxy';
+  bool _hideIp = false;
+  int _testRound = 0;
 
   late final Timer _trafficTimer;
   Timer? _probeTimer;
+  Timer? _testTimer;
   bool _running = true;
   int? _startedAt = DateTime.now().millisecondsSinceEpoch - 3725000;
   String _mode = 'rule';
@@ -118,6 +115,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       'favoriteNode',
       'testGroup',
       'testNode',
+      'settings',
       'tunnelStatus',
     ],
     'version': '0.8.92-preview',
@@ -132,7 +130,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'dnsMode': 'inherit',
     'ipv6': true,
     'ipv6ForcedByTunnel': false,
-    'hideIp': false,
+    'hideIp': _hideIp,
     'openLogs': false,
     'up': _up,
     'down': _down,
@@ -142,30 +140,27 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'exitIp': _exitIps[_exitIndex],
     'exitPhase': _exitPhase,
     'groupName': _groupName,
-    'favorites': const ['HK-01 专线', 'JP-Tokyo 02'],
+    'favorites': _favorites.toList(),
     'activeProfileId': _profileId,
-    'groups': const [
-      {
-        'name': _groupName,
-        'type': 'Selector',
-        'now': 'HK-01 专线',
-        'all': [
-          {
-            'name': 'Auto',
-            'proto': 'URLTest',
-            'isGroup': true,
-            'testing': false,
-          },
-          ..._nodes,
-        ],
-      },
-      {'name': 'Auto', 'type': 'URLTest', 'now': 'SG-01 低延迟', 'all': _nodes},
-      {
-        'name': 'GLOBAL',
-        'type': 'Selector',
-        'now': 'JP-Tokyo 02',
-        'all': _nodes,
-      },
+    'groups': [
+      for (final group in _groupTypes.entries)
+        {
+          'name': group.key,
+          'type': group.value,
+          'now': _proxySelection[group.key],
+          'all': [
+            if (group.key == 'Proxy')
+              const {'name': 'Auto', 'proto': 'URLTest', 'isGroup': true},
+            for (final node in _nodeProtocols.entries)
+              {
+                'name': node.key,
+                'proto': node.value,
+                if (node.key == 'HK-01 专线') 'mult': '1×',
+                'delay': _nodeDelays[node.key],
+                'testing': _testingNodes.contains(node.key),
+              },
+          ],
+        },
     ],
     'tunnel': {
       'config': const {'localIp': '10.66.0.2/32'},
@@ -220,16 +215,60 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
         });
       case 'tunnelToggle':
         setState(() => _tunnelEnabled = enabled);
+      case 'selectGroup':
+        if (args['group'] case final String group
+            when _groupTypes.containsKey(group)) {
+          setState(() => _groupName = group);
+        }
+      case 'selectNode':
+        if (args case {'group': final String group, 'node': final String node}
+            when _groupTypes[group] == 'Selector' &&
+                (_nodeProtocols.containsKey(node) ||
+                    (group == 'Proxy' && node == 'Auto'))) {
+          setState(() => _proxySelection[group] = node);
+        }
+      case 'favoriteNode':
+        if (args['node'] case final String node) {
+          setState(() {
+            if (!_favorites.remove(node)) _favorites.add(node);
+          });
+        }
+      case 'testGroup':
+        if (_groupTypes.containsKey(args['group']) && _testingNodes.isEmpty) {
+          _testProxyGroup();
+        }
+      case 'settings':
+        if (args['key'] == 'hideIp') {
+          setState(() => _hideIp = args['value'] == true);
+        }
       default:
         return '预览模式：已触发 $action';
     }
     return true;
   }
 
+  void _testProxyGroup() {
+    // Each preview group contains the same four leaf nodes.
+    setState(() => _testingNodes.addAll(_nodeProtocols.keys));
+    _testTimer = Timer(const Duration(milliseconds: 450), () {
+      setState(() {
+        final jitter = (++_testRound * 7) % 15;
+        _nodeDelays.addAll({
+          'HK-01 专线': 42 + jitter,
+          'JP-Tokyo 02': 69 + jitter,
+          'SG-01 低延迟': 34 + jitter,
+          'US-West 03': _testRound.isOdd ? 0 : 147 + jitter,
+        });
+        _testingNodes.clear();
+      });
+    });
+  }
+
   @override
   void dispose() {
     _trafficTimer.cancel();
     _probeTimer?.cancel();
+    _testTimer?.cancel();
     super.dispose();
   }
 

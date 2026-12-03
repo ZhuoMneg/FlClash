@@ -21,6 +21,8 @@ enum SkyIcons {
   lan,
   power,
   refresh,
+  bolt,
+  star,
 }
 
 class SkyIcon extends StatelessWidget {
@@ -31,6 +33,7 @@ class SkyIcon extends StatelessWidget {
     this.color,
     this.quarterTurns = 0,
     this.strokeWidth = 1.8,
+    this.filled = false,
   });
 
   final SkyIcons icon;
@@ -38,6 +41,7 @@ class SkyIcon extends StatelessWidget {
   final Color? color;
   final int quarterTurns;
   final double strokeWidth;
+  final bool filled;
 
   @override
   Widget build(BuildContext context) {
@@ -49,18 +53,19 @@ class SkyIcon extends StatelessWidget {
       quarterTurns: quarterTurns,
       child: CustomPaint(
         size: Size.square(size),
-        painter: _SkyIconPainter(icon, ink, strokeWidth),
+        painter: _SkyIconPainter(icon, ink, strokeWidth, filled),
       ),
     );
   }
 }
 
 class _SkyIconPainter extends CustomPainter {
-  _SkyIconPainter(this.icon, this.color, this.strokeWidth);
+  _SkyIconPainter(this.icon, this.color, this.strokeWidth, this.filled);
 
   final SkyIcons icon;
   final Color color;
   final double strokeWidth;
+  final bool filled;
 
   static final Map<SkyIcons, List<Path>> _paths = {
     SkyIcons.home: _parse([
@@ -105,6 +110,10 @@ class _SkyIconPainter extends CustomPainter {
     SkyIcons.refresh: _parse([
       'M20 11a8 8 0 0 0-14.8-4M4 4v4h4M4 13a8 8 0 0 0 14.8 4M20 20v-4h-4',
     ]),
+    SkyIcons.bolt: _parse(['M13 2 4 14h7l-1 8 9-12h-7z']),
+    SkyIcons.star: _parse([
+      'm12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z',
+    ]),
   };
 
   static List<Path> _parse(List<String> paths) => paths.map((source) {
@@ -117,16 +126,22 @@ class _SkyIconPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(size.width / 24, size.height / 24);
-    final filled = icon == SkyIcons.tunnelFilled;
-    final paint = Paint()
+    final tunnelSilhouette = icon == SkyIcons.tunnelFilled;
+    final fill = filled || tunnelSilhouette
+        ? (Paint()
+            ..color = color
+            ..style = PaintingStyle.fill)
+        : null;
+    final stroke = Paint()
       ..color = color
-      ..style = filled ? PaintingStyle.fill : PaintingStyle.stroke
+      ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     for (final path in _paths[icon]!) {
-      if (filled) path.fillType = PathFillType.evenOdd;
-      canvas.drawPath(path, paint);
+      if (tunnelSilhouette) path.fillType = PathFillType.evenOdd;
+      if (fill != null) canvas.drawPath(path, fill);
+      if (!tunnelSilhouette) canvas.drawPath(path, stroke);
     }
     canvas.restore();
   }
@@ -135,7 +150,8 @@ class _SkyIconPainter extends CustomPainter {
   bool shouldRepaint(_SkyIconPainter oldDelegate) =>
       oldDelegate.icon != icon ||
       oldDelegate.color != color ||
-      oldDelegate.strokeWidth != strokeWidth;
+      oldDelegate.strokeWidth != strokeWidth ||
+      oldDelegate.filled != filled;
 }
 
 class _PathProxy implements PathProxy {

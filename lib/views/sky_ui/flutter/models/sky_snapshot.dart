@@ -13,6 +13,8 @@ enum SkyOutboundMode {
 
 enum SkyExitPhase { empty, probing, fresh, failed }
 
+enum SkyLatencyTone { good, warn, bad, none }
+
 class SkySnapshotData {
   const SkySnapshotData._({
     this.actions = const [],
@@ -133,15 +135,67 @@ class SkyProxyNode {
   SkyProxyNode._from(_SnapshotFields data)
     : name = data.string('name') ?? '',
       proto = data.string('proto') ?? '',
+      mult = data.string('mult'),
       isGroup = data.flag('isGroup'),
       delay = data.number('delay'),
       testing = data.flag('testing');
 
   final String name;
   final String proto;
+  final String? mult;
   final bool isGroup;
   final num? delay;
   final bool testing;
+}
+
+SkyLatencyTone latencyTone(num? delay) {
+  if (delay == null || delay <= 0) return SkyLatencyTone.none;
+  if (delay <= 120) return SkyLatencyTone.good;
+  if (delay <= 250) return SkyLatencyTone.warn;
+  return SkyLatencyTone.bad;
+}
+
+String fmtLatency(num? delay) =>
+    delay != null && delay > 0 ? '${delay.round()} ms' : '超时';
+
+SkyProxyGroup? activeProxyGroup(SkySnapshotData snapshot) =>
+    snapshot.groups
+        .where((group) => group.name == snapshot.groupName)
+        .firstOrNull ??
+    snapshot.groups.firstOrNull;
+
+SkyProxyNode resolveMeasuredNode(SkySnapshotData snapshot, SkyProxyNode node) {
+  if (!node.isGroup) return node;
+  var name = node.name;
+  SkyProxyGroup? selectedGroup;
+  for (var depth = 0; depth < 5; depth++) {
+    final group = snapshot.groups
+        .where((group) => group.name == name)
+        .firstOrNull;
+    if (group == null) break;
+    final next = group.now;
+    if (next == null) return node;
+    name = next;
+    selectedGroup = group;
+  }
+  if (selectedGroup == null) return node;
+  bool matches(SkyProxyNode child) => child.name == name && !child.isGroup;
+  return selectedGroup.all.where(matches).firstOrNull ??
+      snapshot.groups.expand((group) => group.all).where(matches).firstOrNull ??
+      node;
+}
+
+SkyProxyNode? lowestDelayNode(SkySnapshotData snapshot, SkyProxyGroup group) {
+  SkyProxyNode? best;
+  num bestDelay = double.infinity;
+  for (final node in group.all) {
+    final delay = resolveMeasuredNode(snapshot, node).delay;
+    if (delay != null && delay > 0 && delay < bestDelay) {
+      best = node;
+      bestDelay = delay;
+    }
+  }
+  return best;
 }
 
 class SkyTunnelSnapshot {
