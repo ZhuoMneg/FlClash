@@ -16,6 +16,8 @@ enum SkyExitPhase { empty, probing, fresh, failed }
 enum SkyLatencyTone { good, warn, bad, none }
 
 class SkySnapshotData {
+  static const _defaultRuleTargets = ['DIRECT', 'REJECT'];
+
   const SkySnapshotData._({
     this.actions = const [],
     this.version = '',
@@ -44,6 +46,8 @@ class SkySnapshotData {
     this.groups = const [],
     this.profiles = const [],
     this.activeProfileId,
+    this.rules = const [],
+    this.profileRuleTargets = _defaultRuleTargets,
     this.tunnel = const SkyTunnelSnapshot._(),
   });
 
@@ -87,6 +91,10 @@ class SkySnapshotData {
         data.objects('profiles').map(SkyProfileItem._from),
       ),
       activeProfileId: data.string('activeProfileId'),
+      rules: List.unmodifiable(data.objects('rules').map(SkyRuleItem._from)),
+      profileRuleTargets: data.value('profileRuleTargets') is List
+          ? data.strings('profileRuleTargets')
+          : _defaultRuleTargets,
       tunnel: SkyTunnelSnapshot._from(data.object('tunnel')),
     );
   }
@@ -120,7 +128,34 @@ class SkySnapshotData {
   final List<SkyProxyGroup> groups;
   final List<SkyProfileItem> profiles;
   final String? activeProfileId;
+  final List<SkyRuleItem> rules;
+  final List<String> profileRuleTargets;
   final SkyTunnelSnapshot tunnel;
+}
+
+class SkyRuleItem {
+  SkyRuleItem._from(_SnapshotFields data)
+    : id = data.string('id') ?? '',
+      scope = data.string('scope') ?? '',
+      profileId = data.string('profileId'),
+      type = data.string('type') ?? '',
+      payload = data.string('payload') ?? '',
+      target = data.string('target') ?? '',
+      enabled = data.value('enabled') != false,
+      canToggle = data.flag('canToggle'),
+      locked = data.flag('locked'),
+      count = data.number('count')?.toInt();
+
+  final String id;
+  final String scope;
+  final String? profileId;
+  final String type;
+  final String payload;
+  final String target;
+  final bool enabled;
+  final bool canToggle;
+  final bool locked;
+  final int? count;
 }
 
 class SkyProfileItem {

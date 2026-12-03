@@ -1,0 +1,698 @@
+import 'dart:async';
+
+import 'package:fl_clash/sky_preview_main.dart';
+import 'package:fl_clash/views/sky_ui/flutter/models/sky_snapshot.dart';
+import 'package:fl_clash/views/sky_ui/flutter/pages/sky_routing_page.dart';
+import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
+import 'package:fl_clash/views/sky_ui/flutter/tokens/sky_theme.dart';
+import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_button.dart';
+import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_input.dart';
+import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_switch.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+const _actions = ['ruleAdd', 'ruleToggle', 'ruleMove', 'ruleDelete'];
+const _longPayload =
+    'this.rule.keeps.the.complete.matching.content.available.for.copying.example.net';
+
+const _rules = <Map<String, Object?>>[
+  {
+    'id': 'exact',
+    'scope': 'profile',
+    'profileId': 'one',
+    'type': 'DOMAIN',
+    'payload': 'example.org',
+    'target': 'Proxy',
+  },
+  {
+    'id': 'suffix',
+    'scope': 'profile',
+    'profileId': 'one',
+    'type': 'DOMAIN-SUFFIX',
+    'payload': 'example.net',
+    'target': '__HOME_ROUTER_WG__',
+  },
+  {
+    'id': 'imported',
+    'scope': 'profile',
+    'profileId': 'one',
+    'type': 'DOMAIN',
+    'payload': _longPayload,
+    'target': 'Auto',
+    'locked': true,
+  },
+  {
+    'id': 'other',
+    'scope': 'profile',
+    'profileId': 'two',
+    'type': 'DOMAIN',
+    'payload': 'other.org',
+    'target': 'REJECT',
+  },
+  {
+    'id': 'disabled',
+    'scope': 'profile',
+    'profileId': 'one',
+    'type': 'DOMAIN',
+    'payload': 'blocked.org',
+    'target': 'REJECT',
+    'enabled': false,
+  },
+  {
+    'id': 'catchall',
+    'scope': 'profile',
+    'profileId': 'one',
+    'type': 'MATCH',
+    'target': 'Proxy',
+    'locked': true,
+  },
+  {
+    'id': 'global-exact',
+    'scope': 'global',
+    'type': 'DOMAIN',
+    'payload': 'example.org',
+    'target': 'REJECT',
+    'canToggle': true,
+  },
+  {
+    'id': 'keyword',
+    'scope': 'global',
+    'type': 'DOMAIN-KEYWORD',
+    'payload': 'telemetry',
+    'target': 'REJECT',
+    'canToggle': true,
+  },
+  {
+    'id': 'cidr',
+    'scope': 'global',
+    'type': 'IP-CIDR',
+    'payload': '203.0.113.0/24',
+    'target': 'DIRECT',
+  },
+  {
+    'id': 'host-cidr',
+    'scope': 'global',
+    'type': 'IP-CIDR',
+    'payload': '198.51.100.7/32',
+    'target': 'REJECT-DROP',
+  },
+  {
+    'id': 'ipv6',
+    'scope': 'global',
+    'type': 'IP-CIDR6',
+    'payload': '2001:db8::/32',
+    'target': 'DIRECT',
+  },
+  {
+    'id': 'lan',
+    'scope': 'global',
+    'type': 'GEOIP',
+    'payload': 'LAN',
+    'target': 'DIRECT',
+  },
+  {
+    'id': 'streaming',
+    'scope': 'sets',
+    'type': 'RULE-SET',
+    'payload': 'streaming',
+    'locked': true,
+    'count': 174,
+  },
+];
+
+Map<String, Object?> _snapshot({
+  String? activeId = 'one',
+  List<String> actions = _actions,
+  List<String> targets = const ['Proxy', 'Auto', 'DIRECT', 'REJECT'],
+  List<Map<String, Object?>> rules = _rules,
+}) => {
+  'actions': actions,
+  'profiles': const [
+    {'id': 'one', 'name': 'Main'},
+    {'id': 'two', 'name': 'Backup'},
+  ],
+  'activeProfileId': activeId,
+  'profileRuleTargets': targets,
+  'rules': rules,
+  'groups': const [
+    {'name': 'Proxy', 'now': 'Auto'},
+    {'name': 'Auto', 'now': 'HK-01'},
+    {'name': 'Loop A', 'now': 'Loop B'},
+    {'name': 'Loop B', 'now': 'Loop A'},
+  ],
+};
+
+Finder _key(String name) => find.byKey(ValueKey(name));
+
+Finder _row(String id, {String scope = 'profile'}) =>
+    _key('sky-rule-$scope-$id');
+
+Finder _field(String key) =>
+    find.descendant(of: _key(key), matching: find.byType(EditableText));
+
+SkyButton _button(WidgetTester tester, String label) =>
+    tester.widget<SkyButton>(
+      find
+          .ancestor(of: find.text(label), matching: find.byType(SkyButton))
+          .first,
+    );
+
+SkyIconButton _icon(WidgetTester tester, String label, String id) =>
+    tester.widget<SkyIconButton>(_key('sky-rule-$label-$id'));
+
+SkySwitch _switch(WidgetTester tester, String id, {String scope = 'global'}) =>
+    tester.widget<SkySwitch>(
+      find.descendant(
+        of: _row(id, scope: scope),
+        matching: find.byType(SkySwitch),
+      ),
+    );
+
+void _size(WidgetTester tester, [Size size = const Size(1280, 940)]) {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+}
+
+Future<void> _pumpPage(
+  WidgetTester tester, {
+  required SkyRoutingDispatch dispatch,
+  Map<String, Object?>? data,
+  Size size = const Size(1280, 940),
+  bool compact = false,
+}) async {
+  _size(tester, size);
+  await tester.pumpWidget(
+    WidgetsApp(
+      color: const Color(0xffffffff),
+      builder: (_, _) => SkyTheme(
+        data: SkyThemeData(compact: compact),
+        child: Overlay.wrap(
+          child: SingleChildScrollView(
+            child: SkyRoutingPage(
+              snapshot: SkySnapshotData.fromMap(data ?? _snapshot()),
+              onDispatch: dispatch,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tapText(WidgetTester tester, String label) =>
+    _tap(tester, find.text(label).first);
+
+void _expectDispatch(
+  (String, Map<String, Object?>) call,
+  String action,
+  Map<String, Object?> args,
+) {
+  expect(call.$1, action);
+  expect(call.$2, args);
+}
+
+Future<void> _testHost(
+  WidgetTester tester,
+  String host, {
+  bool enter = false,
+}) async {
+  final field = find.byWidgetPredicate(
+    (widget) => widget is SkyTextField && widget.label == '测试目的域名或 IP',
+  );
+  final editor = find.descendant(
+    of: field,
+    matching: find.byType(EditableText),
+  );
+  await tester.ensureVisible(editor);
+  await tester.enterText(editor, host);
+  if (enter) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+  } else {
+    await _tapText(tester, '测试匹配');
+  }
+}
+
+void main() {
+  late List<(String, Map<String, Object?>)> calls;
+  setUp(() {
+    calls = [];
+    final previousStore = SharedPreferencesStorePlatform.instance;
+    SharedPreferencesStorePlatform.instance =
+        InMemorySharedPreferencesStore.empty();
+    addTearDown(() => SharedPreferencesStorePlatform.instance = previousStore);
+  });
+
+  Object dispatch(String action, Map<String, Object?> args) {
+    calls.add((action, args));
+    return true;
+  }
+
+  test(
+    'snapshot reads rule fields, keeps defaults and exposes immutable lists',
+    () {
+      final snapshot = SkySnapshotData.fromMap(_snapshot());
+      final rule = snapshot.rules.first;
+      expect(rule.id, 'exact');
+      expect(rule.scope, 'profile');
+      expect(rule.profileId, 'one');
+      expect(rule.type, 'DOMAIN');
+      expect(rule.payload, 'example.org');
+      expect(rule.target, 'Proxy');
+      expect(rule.enabled, isTrue);
+      expect(rule.canToggle, isFalse);
+      expect(rule.locked, isFalse);
+      expect(rule.count, isNull);
+      expect(snapshot.rules.last.count, 174);
+      expect(snapshot.rules.last.locked, isTrue);
+      expect(snapshot.rules.last.profileId, isNull);
+      expect(() => snapshot.rules.clear(), throwsUnsupportedError);
+      expect(() => snapshot.profileRuleTargets.clear(), throwsUnsupportedError);
+      expect(SkySnapshotData.fromMap({}).profileRuleTargets, [
+        'DIRECT',
+        'REJECT',
+      ]);
+      expect(SkySnapshotData.fromMap({}).rules, isEmpty);
+    },
+  );
+
+  testWidgets('scopes show their notes, actions and active profile', (
+    tester,
+  ) async {
+    await _pumpPage(tester, dispatch: dispatch);
+    expect(find.text('仅适用于「Main」。配置追加规则先于全局追加规则匹配。'), findsOneWidget);
+    expect(_row('other'), findsNothing);
+    expect(find.text('共 5 条'), findsOneWidget);
+    await _tapText(tester, '全局规则');
+    expect(find.text('全局追加规则先于订阅规则匹配，可按配置排除。'), findsOneWidget);
+    expect(find.text('共 6 条'), findsOneWidget);
+    await _tapText(tester, '规则集');
+    expect(find.text('规则集按其 RULE-SET 引用所在位置匹配。'), findsOneWidget);
+    expect(find.text('streaming · 174 条'), findsOneWidget);
+    expect(find.text('新增规则'), findsNothing);
+    expect(_key('sky-rule-删除-streaming'), findsNothing);
+    await _tapText(tester, 'streaming · 174 条');
+    expect(find.text('规则集条数'), findsOneWidget);
+    expect(find.text('174 条'), findsOneWidget);
+    expect(find.text('删除'), findsNothing);
+  });
+
+  testWidgets('profile creation requires an active profile and the action', (
+    tester,
+  ) async {
+    await _pumpPage(
+      tester,
+      dispatch: dispatch,
+      data: _snapshot(activeId: null),
+    );
+    expect(find.text('仅适用于「未选择配置」。配置追加规则先于全局追加规则匹配。'), findsOneWidget);
+    expect(_button(tester, '新增规则').onPressed, isNull);
+    await _tapText(tester, '全局规则');
+    expect(_button(tester, '新增规则').onPressed, isNotNull);
+  });
+
+  testWidgets(
+    'search matches type, payload and target and preserves order numbers',
+    (tester) async {
+      await _pumpPage(tester, dispatch: dispatch);
+      final search = _field('sky-routing-search');
+      for (final (query, expected) in [
+        ('domain-suffix', 1),
+        ('EXAMPLE.ORG', 1),
+        ('proxy', 2),
+        ('no such rule', 0),
+      ]) {
+        await tester.enterText(search, query);
+        await tester.pump();
+        expect(find.text('共 $expected 条'), findsOneWidget);
+        if (query == 'domain-suffix') {
+          expect(
+            find.descendant(of: _row('suffix'), matching: find.text('2')),
+            findsOneWidget,
+          );
+          expect(_icon(tester, '上移', 'suffix').onPressed, isNotNull);
+        }
+      }
+      expect(find.text('没有匹配的规则'), findsOneWidget);
+      await _tap(tester, find.bySemanticsLabel('清除搜索'));
+      expect(find.text('共 5 条'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'switch, moves and delete honor permissions and dispatch bridge arguments',
+    (tester) async {
+      await _pumpPage(tester, dispatch: dispatch);
+      expect(_switch(tester, 'exact', scope: 'profile').onChanged, isNull);
+      expect(_icon(tester, '上移', 'exact').onPressed, isNull);
+      expect(_icon(tester, '下移', 'disabled').onPressed, isNull);
+      for (final label in ['上移', '下移', '删除']) {
+        expect(_icon(tester, label, 'imported').onPressed, isNull);
+      }
+      await _tap(tester, _key('sky-rule-下移-exact'));
+      await _tap(tester, _key('sky-rule-上移-suffix'));
+      await _tap(tester, _key('sky-rule-删除-suffix'));
+      await _tapText(tester, '全局规则');
+      expect(_switch(tester, 'cidr').onChanged, isNull);
+      await _tap(
+        tester,
+        find.descendant(
+          of: _row('keyword', scope: 'global'),
+          matching: find.byType(SkySwitch),
+        ),
+      );
+      expect(calls, hasLength(4));
+      _expectDispatch(calls[0], 'ruleMove', {
+        'scope': 'profile',
+        'profileId': 'one',
+        'id': 'exact',
+        'direction': 1,
+      });
+      _expectDispatch(calls[1], 'ruleMove', {
+        'scope': 'profile',
+        'profileId': 'one',
+        'id': 'suffix',
+        'direction': -1,
+      });
+      _expectDispatch(calls[2], 'ruleDelete', {
+        'scope': 'profile',
+        'profileId': 'one',
+        'id': 'suffix',
+      });
+      _expectDispatch(calls[3], 'ruleToggle', {
+        'scope': 'global',
+        'profileId': 'one',
+        'id': 'keyword',
+      });
+    },
+  );
+
+  testWidgets(
+    'missing action capabilities disable otherwise available controls',
+    (tester) async {
+      await _pumpPage(
+        tester,
+        dispatch: dispatch,
+        data: _snapshot(actions: []),
+      );
+      expect(_button(tester, '新增规则').onPressed, isNull);
+      expect(_icon(tester, '下移', 'exact').onPressed, isNull);
+      expect(_icon(tester, '删除', 'exact').onPressed, isNull);
+      await _tapText(tester, '全局规则');
+      expect(_switch(tester, 'keyword').onChanged, isNull);
+      expect(calls, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'compact detail keeps full text selectable and offers available actions',
+    (tester) async {
+      await _pumpPage(
+        tester,
+        dispatch: dispatch,
+        size: const Size(400, 720),
+        compact: true,
+      );
+      expect(tester.getSize(_row('imported')).height, 37);
+      expect(find.text('顺序'), findsNothing);
+      expect(find.text('策略'), findsNothing);
+      await _tap(
+        tester,
+        find.descendant(of: _row('imported'), matching: find.text('更多')),
+      );
+      final selectable = find.descendant(
+        of: find.byType(SelectableRegion),
+        matching: find.text(_longPayload),
+      );
+      expect(selectable, findsOneWidget);
+      expect(tester.widget<Text>(selectable).maxLines, isNull);
+      expect(find.text('只读锁定'), findsOneWidget);
+      expect(find.text('Auto'), findsOneWidget);
+      expect(find.text('删除'), findsNothing);
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final rect = tester.getRect(selectable);
+      final selection = await tester.startGesture(
+        rect.topLeft + const Offset(1, 8),
+        kind: PointerDeviceKind.mouse,
+      );
+      await selection.moveTo(rect.bottomRight - const Offset(1, 4));
+      await selection.up();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(copied, _longPayload);
+      await _tapText(tester, '关闭');
+      await _tapText(tester, 'example.net');
+      expect(find.text('已启用'), findsOneWidget);
+      await _tapText(tester, '上移');
+      expect(find.byType(SelectableRegion), findsNothing);
+      _expectDispatch(calls.single, 'ruleMove', {
+        'scope': 'profile',
+        'profileId': 'one',
+        'id': 'suffix',
+        'direction': -1,
+      });
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'draft validates payload, uses scoped targets and dispatches trimmed content',
+    (tester) async {
+      await _pumpPage(tester, dispatch: dispatch);
+      await _tapText(tester, '新增规则');
+      expect(find.text('保存至配置规则'), findsOneWidget);
+      expect(
+        tester.widget<SkySelect<String>>(_key('sky-rule-target')).options.keys,
+        ['Proxy', 'Auto', 'DIRECT', 'REJECT'],
+      );
+      await _tapText(tester, '添加规则');
+      expect(find.text('请输入匹配内容。'), findsOneWidget);
+      expect(calls, isEmpty);
+      await _tap(tester, _key('sky-rule-type'));
+      await _tap(tester, find.text('DOMAIN').hitTestable());
+      await tester.enterText(_field('sky-rule-payload'), '  new.example  ');
+      await _tapText(tester, '添加规则');
+      _expectDispatch(calls.single, 'ruleAdd', {
+        'scope': 'profile',
+        'profileId': 'one',
+        'type': 'DOMAIN',
+        'payload': 'new.example',
+        'target': 'Proxy',
+      });
+      expect(find.text('新增分流规则'), findsNothing);
+      await _tapText(tester, '全局规则');
+      await _tapText(tester, '新增规则');
+      expect(find.text('保存至全局规则'), findsOneWidget);
+      expect(
+        tester.widget<SkySelect<String>>(_key('sky-rule-target')).options.keys,
+        ['DIRECT', 'REJECT'],
+      );
+      await tester.enterText(_field('sky-rule-payload'), 'global.example');
+      await _tapText(tester, '添加规则');
+      _expectDispatch(calls.last, 'ruleAdd', {
+        'scope': 'global',
+        'profileId': null,
+        'type': 'DOMAIN-SUFFIX',
+        'payload': 'global.example',
+        'target': 'DIRECT',
+      });
+    },
+  );
+
+  testWidgets('draft blocks repeated submission and keeps errors inline', (
+    tester,
+  ) async {
+    final pending = Completer<Object?>();
+    var attempts = 0;
+    await _pumpPage(
+      tester,
+      data: _snapshot(targets: []),
+      dispatch: (_, _) => switch (++attempts) {
+        1 => pending.future,
+        2 => {'error': '策略已不可用'},
+        _ => throw StateError('request failed'),
+      },
+    );
+    await _tapText(tester, '新增规则');
+    expect(
+      tester.widget<SkySelect<String>>(_key('sky-rule-target')).options.keys,
+      ['DIRECT', 'REJECT'],
+    );
+    await tester.enterText(_field('sky-rule-payload'), 'retry.example');
+    await _tapText(tester, '添加规则');
+    expect(_button(tester, '添加规则').onPressed, isNull);
+    expect(attempts, 1);
+    pending.complete(false);
+    await tester.pumpAndSettle();
+    expect(find.text('操作失败，请重试。'), findsOneWidget);
+    await _tapText(tester, '添加规则');
+    expect(find.text('策略已不可用'), findsOneWidget);
+    await _tapText(tester, '添加规则');
+    expect(find.text('操作失败，请重试。'), findsOneWidget);
+    expect(find.text('新增分流规则'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(_field('sky-rule-payload')).controller.text,
+      'retry.example',
+    );
+  });
+
+  testWidgets(
+    'tester focuses the input and resolves rule priority, IP prefixes and exits',
+    (tester) async {
+      await _pumpPage(tester, dispatch: dispatch);
+      await _tapText(tester, '规则测试');
+      final editor = find.byWidgetPredicate(
+        (widget) => widget is EditableText && widget.focusNode.hasFocus,
+      );
+      expect(editor, findsOneWidget);
+      for (final (host, rule, exit) in [
+        (' EXAMPLE.ORG. ', 'DOMAIN,example.org', 'HK-01'),
+        ('EXAMPLE.NET', 'DOMAIN-SUFFIX,example.net', 'WireGuard 隧道'),
+        ('cdn.example.net', 'DOMAIN-SUFFIX,example.net', 'WireGuard 隧道'),
+        ('cdn.telemetry.example', 'DOMAIN-KEYWORD,telemetry', '拦截'),
+        ('203.0.113.207', 'IP-CIDR,203.0.113.0/24', '直连'),
+        ('198.51.100.7', 'IP-CIDR,198.51.100.7/32', '拦截'),
+        ('2001:db8:1::1', 'IP-CIDR6,2001:db8::/32', '直连'),
+        ('192.168.2.100', 'GEOIP,LAN', '直连'),
+        ('198.51.100.8', 'MATCH', 'HK-01'),
+        ('blocked.org', 'MATCH', 'HK-01'),
+        ('other.org', 'MATCH', 'HK-01'),
+        ('notexample.net', 'MATCH', 'HK-01'),
+      ]) {
+        await _testHost(tester, host, enter: true);
+        expect(find.text('命中规则'), findsOneWidget, reason: host);
+        expect(find.text(rule), findsWidgets, reason: host);
+        expect(find.text(exit), findsOneWidget, reason: host);
+      }
+      expect(calls, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'tester falls back to the main group and terminates group cycles',
+    (tester) async {
+      await _pumpPage(
+        tester,
+        dispatch: dispatch,
+        data: _snapshot(
+          rules: const [
+            {
+              'id': 'cycle',
+              'scope': 'global',
+              'type': 'DOMAIN',
+              'payload': 'loop.example',
+              'target': 'Loop A',
+            },
+          ],
+        ),
+      );
+      await _testHost(tester, 'unmatched.example');
+      expect(find.text('默认主策略组'), findsOneWidget);
+      expect(find.text('HK-01'), findsOneWidget);
+      await _testHost(tester, 'loop.example');
+      expect(find.text('Loop A'), findsOneWidget);
+      expect(find.text('暂无出站'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'SkyNativeView navigation mounts routing from a WidgetsApp builder',
+    (tester) async {
+      _size(tester);
+      await tester.pumpWidget(
+        WidgetsApp(
+          color: const Color(0xffffffff),
+          builder: (_, _) => ProviderScope(
+            child: SkyNativeView(
+              snapshotOverride: _snapshot,
+              onDispatchOverride: (action, args) => action == 'ruleAdd'
+                  ? {'error': '当前策略不可用'}
+                  : dispatch(action, args),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(SkyRoutingPage), findsNothing);
+      await _tap(tester, _key('sky-nav-routing'));
+      expect(find.byType(SkyRoutingPage), findsOneWidget);
+      expect(find.text('规则命中测试器'), findsOneWidget);
+      expect(find.text('共 5 条'), findsOneWidget);
+      await _tapText(tester, '新增规则');
+      await tester.enterText(_field('sky-rule-payload'), 'native.example');
+      await _tapText(tester, '添加规则');
+      expect(find.text('当前策略不可用'), findsOneWidget);
+      expect(find.text('新增分流规则'), findsOneWidget);
+    },
+  );
+
+  testWidgets('preview adds, toggles, reorders, deletes and tests a rule', (
+    tester,
+  ) async {
+    _size(tester);
+    await tester.pumpWidget(const ProviderScope(child: SkyPreviewApp()));
+    await _tap(tester, _key('sky-nav-routing'));
+    await _tapText(tester, '全局规则');
+    await _tapText(tester, '新增规则');
+    await tester.enterText(_field('sky-rule-payload'), 'preview.test');
+    await _tapText(tester, '添加规则');
+    const id = 'preview-rule-1';
+    final rule = _row(id, scope: 'global');
+    final existing = _row('private-net', scope: 'global');
+    expect(
+      tester.getTopLeft(rule).dy,
+      lessThan(tester.getTopLeft(existing).dy),
+    );
+    await _tap(tester, _key('sky-rule-下移-$id'));
+    expect(
+      tester.getTopLeft(rule).dy,
+      greaterThan(tester.getTopLeft(existing).dy),
+    );
+    await _tap(tester, _key('sky-rule-上移-$id'));
+    expect(
+      tester.getTopLeft(rule).dy,
+      lessThan(tester.getTopLeft(existing).dy),
+    );
+    final toggle = find.descendant(of: rule, matching: find.byType(SkySwitch));
+    await _tap(tester, toggle);
+    expect(_switch(tester, id).value, isFalse);
+    await _testHost(tester, 'www.preview.test');
+    expect(find.text('DOMAIN-SUFFIX,preview.test'), findsNothing);
+    await _tap(tester, toggle);
+    expect(_switch(tester, id).value, isTrue);
+    expect(find.text('DOMAIN-SUFFIX,preview.test'), findsOneWidget);
+    await _tap(tester, _key('sky-rule-删除-$id'));
+    expect(rule, findsNothing);
+    expect(find.text('DOMAIN-SUFFIX,preview.test'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+}

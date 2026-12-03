@@ -66,6 +66,67 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
   final _testingNodes = <String>{};
   final _updatingProfileIds = <String>{};
   final _profileTimers = <Timer, Completer<void>>{};
+  final _disabledRuleIds = <String, Set<Object?>>{};
+  int _nextRuleId = 1;
+  final _rules = <Map<String, Object?>>[
+    {
+      'id': 'docs',
+      'scope': 'profile',
+      'profileId': _profileId,
+      'type': 'DOMAIN-SUFFIX',
+      'payload': 'developer.mozilla.org',
+      'target': 'Proxy',
+    },
+    {
+      'id': 'nas',
+      'scope': 'profile',
+      'profileId': _profileId,
+      'type': 'DOMAIN',
+      'payload': 'nas.home.arpa',
+      'target': '__HOME_ROUTER_WG__',
+    },
+    {
+      'id': 'imported-0',
+      'scope': 'profile',
+      'profileId': _profileId,
+      'type': 'RULE-SET',
+      'payload': 'streaming',
+      'target': 'Auto',
+      'locked': true,
+    },
+    {
+      'id': 'imported-1',
+      'scope': 'profile',
+      'profileId': _profileId,
+      'type': 'MATCH',
+      'payload': '',
+      'target': 'Proxy',
+      'locked': true,
+    },
+    {
+      'id': 'private-net',
+      'scope': 'global',
+      'type': 'IP-CIDR',
+      'payload': '192.168.0.0/16',
+      'target': 'DIRECT',
+    },
+    {
+      'id': 'telemetry',
+      'scope': 'global',
+      'type': 'DOMAIN-KEYWORD',
+      'payload': 'telemetry',
+      'target': 'REJECT',
+    },
+    {
+      'id': 'streaming',
+      'scope': 'sets',
+      'type': 'RULE-SET',
+      'payload': 'streaming',
+      'target': '',
+      'locked': true,
+      'count': 174,
+    },
+  ];
   String? _activeProfileId = _profileId;
   int _nextProfileId = 4;
   final _profiles = <Map<String, Object?>>[
@@ -170,6 +231,10 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       'profileGetUrl',
       'profileExport',
       'profileDelete',
+      'ruleAdd',
+      'ruleToggle',
+      'ruleMove',
+      'ruleDelete',
     ],
     'version': '0.8.92-preview',
     'coreStatus': _running ? 'connected' : 'disconnected',
@@ -195,6 +260,26 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'groupName': _groupName,
     'favorites': _favorites.toList(),
     'activeProfileId': _activeProfileId,
+    'rules': [
+      for (final rule in _rules)
+        if (rule['scope'] != 'profile' || rule['profileId'] == _activeProfileId)
+          {
+            ...rule,
+            if (rule['scope'] == 'global') ...{
+              'canToggle': _activeProfileId != null,
+              'enabled':
+                  !(_disabledRuleIds[_activeProfileId]?.contains(rule['id']) ??
+                      false),
+            },
+          },
+    ],
+    'profileRuleTargets': const [
+      'Proxy',
+      'Auto',
+      '__HOME_ROUTER_WG__',
+      'DIRECT',
+      'REJECT',
+    ],
     'profiles': [
       for (final profile in _profiles)
         {
@@ -368,8 +453,72 @@ rules:
       case 'profileImportFile':
         _addProfile('本地导入 · Custom.yaml', 'file', '');
         return '已导入本地配置';
+      case 'ruleAdd' || 'ruleToggle' || 'ruleMove' || 'ruleDelete':
+        return _handleRuleAction(action, args);
       default:
         return '预览模式：已触发 $action';
+    }
+    return true;
+  }
+
+  bool _handleRuleAction(String action, Map<String, Object?> args) {
+    final scope = args['scope'];
+    final profileId = args['profileId'];
+    if (scope != 'profile' && scope != 'global') return false;
+    if ((scope == 'profile' || action == 'ruleToggle') &&
+        (profileId == null || profileId != _activeProfileId)) {
+      return false;
+    }
+    if (action == 'ruleAdd') {
+      setState(
+        () => _rules.insert(0, {
+          'id': 'preview-rule-${_nextRuleId++}',
+          'scope': scope,
+          'profileId': scope == 'profile' ? profileId : null,
+          'type': args['type'],
+          'payload': args['payload'],
+          'target': args['target'],
+        }),
+      );
+      return true;
+    }
+
+    final movable = [
+      for (final (index, rule) in _rules.indexed)
+        if (rule['scope'] == scope &&
+            rule['locked'] != true &&
+            (scope == 'global' || rule['profileId'] == profileId))
+          index,
+    ];
+    final id = args['id'];
+    final position = movable.indexWhere((index) => _rules[index]['id'] == id);
+    if (position < 0) return false;
+    final index = movable[position];
+    switch (action) {
+      case 'ruleToggle':
+        if (scope != 'global' || profileId is! String) return false;
+        setState(() {
+          final disabled = _disabledRuleIds.putIfAbsent(profileId, () => {});
+          if (!disabled.remove(id)) disabled.add(id);
+        });
+      case 'ruleMove':
+        final direction = args['direction'];
+        if (direction is! int || direction.abs() != 1) return false;
+        final next = position + direction;
+        if (next < 0 || next >= movable.length) return false;
+        final other = movable[next];
+        setState(() {
+          final rule = _rules[index];
+          _rules[index] = _rules[other];
+          _rules[other] = rule;
+        });
+      case 'ruleDelete':
+        setState(() {
+          _rules.removeAt(index);
+          for (final disabled in _disabledRuleIds.values) {
+            disabled.remove(id);
+          }
+        });
     }
     return true;
   }

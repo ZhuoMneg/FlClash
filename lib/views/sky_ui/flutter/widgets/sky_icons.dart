@@ -32,6 +32,8 @@ enum SkyIcons {
   trash,
   edit,
   qrCode,
+  filter,
+  play,
 }
 
 class SkyIcon extends StatelessWidget {
@@ -84,6 +86,8 @@ class _SkyIconPainter extends CustomPainter {
       'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h3M14 20h2M20 14v1M20 19v1',
     ]),
     SkyIcons.plus: _parse(['M12 5v14M5 12h14']),
+    SkyIcons.filter: _parse(['M3 4h18l-7 8v6l-4 2v-8z']),
+    SkyIcons.play: _parse(['M8 5l12 7-12 7z']),
     SkyIcons.link: _parse([
       'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
     ]),
