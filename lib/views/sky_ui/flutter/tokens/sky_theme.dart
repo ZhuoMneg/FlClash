@@ -276,6 +276,7 @@ class SkyThemeData {
     bool tabularFigures = false,
     double? letterSpacing,
     double height = 1.5,
+    TextLeadingDistribution leadingDistribution = TextLeadingDistribution.even,
   }) => TextStyle(
     inherit: false,
     color: color ?? ink,
@@ -288,6 +289,7 @@ class SkyThemeData {
         : null,
     letterSpacing: letterSpacing,
     height: height,
+    leadingDistribution: leadingDistribution,
   );
 
   static Color mixSrgb(Color from, Color to, double weight) {

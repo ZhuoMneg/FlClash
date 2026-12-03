@@ -30,6 +30,8 @@ enum SkyIcons {
   search,
   arrowUp,
   trash,
+  edit,
+  qrCode,
 }
 
 class SkyIcon extends StatelessWidget {
@@ -75,6 +77,12 @@ class _SkyIconPainter extends CustomPainter {
   final bool filled;
 
   static final Map<SkyIcons, List<Path>> _paths = {
+    SkyIcons.edit: _parse([
+      'M13.5 6.5l4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z',
+    ]),
+    SkyIcons.qrCode: _parse([
+      'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h3M14 20h2M20 14v1M20 19v1',
+    ]),
     SkyIcons.plus: _parse(['M12 5v14M5 12h14']),
     SkyIcons.link: _parse([
       'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',

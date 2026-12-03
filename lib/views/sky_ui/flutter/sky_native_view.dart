@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -47,6 +49,22 @@ class SkyNativeView extends ConsumerStatefulWidget {
 }
 
 class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
+  static const _profileActions = {
+    'profileDetail',
+    'profileEdit',
+    'profileCopyLink',
+    'profileGetUrl',
+    'profileExport',
+  };
+  static const _profilePageFeedback = {
+    'profilePreview',
+    'profileDetail',
+    'profileEdit',
+    'profileCopyLink',
+    'profileGetUrl',
+    'profileDelete',
+  };
+
   final _textController = TextEditingController();
   final _workbenchHeader = GlobalKey();
   late final _bridge = SkyUiBridge(ref, context);
@@ -92,7 +110,11 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
         return SkySnapshotData.fromMap(snapshot());
       }
       if (_bridgeReady) {
-        final snapshot = SkySnapshotData.fromMap(_bridge.snapshot());
+        final data = _bridge.snapshot();
+        final snapshot = SkySnapshotData.fromMap({
+          ...data,
+          'actions': [...data['actions'] as List<String>, ..._profileActions],
+        });
         _hasBridgeSnapshot = true;
         return snapshot;
       }
@@ -196,6 +218,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     String action,
     Map<String, Object?> args,
   ) async {
+    final showFeedback = !_profilePageFeedback.contains(action);
     String? message;
     Object? result;
     try {
@@ -203,9 +226,9 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       result = override != null
           ? await override(action, args)
           : _hasBridgeSnapshot
-          ? await _bridge.dispatch(action, args)
+          ? await _dispatchNative(action, args)
           : false;
-      message = action == 'profilePreview'
+      message = !showFeedback
           ? null
           : switch (result) {
               false => '操作失败',
@@ -215,7 +238,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
               _ => null,
             };
     } catch (_) {
-      message = '操作失败';
+      if (showFeedback) message = '操作失败';
       result = false;
     } finally {
       _refreshSnapshot();
@@ -224,6 +247,85 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       SkyToastOverlay.show(toastContext, message);
     }
     return result;
+  }
+
+  Future<Object?> _dispatchNative(
+    String action,
+    Map<String, Object?> args,
+  ) async {
+    if (!_profileActions.contains(action)) {
+      return _bridge.dispatch(action, args);
+    }
+    final id = int.tryParse(args['id'] as String? ?? '');
+    final profile = ref.read(profilesProvider).getProfile(id);
+    if (profile == null) return false;
+    switch (action) {
+      case 'profileDetail':
+        return {
+          'id': profile.id.toString(),
+          'name': profile.realLabel,
+          'type': profile.type.name,
+          'url': profile.url,
+          'autoUpdate': profile.autoUpdate,
+          'autoUpdateMinutes': profile.autoUpdateDuration.inMinutes,
+          'ageSecretKey': profile.ageSecretKey,
+        };
+      case 'profileCopyLink':
+      case 'profileGetUrl':
+        return profile.type.name == 'url' ? {'url': profile.url} : false;
+      case 'profileExport':
+        if (profile.type.name == 'custom') return false;
+        final file = await profile.file;
+        final saved = await FilePicker.saveFile(
+          fileName: profile.exportFileName,
+          bytes: await file.readAsBytes(),
+        );
+        return saved == null ? null : '已导出配置文件';
+      case 'profileEdit':
+        return _editProfile(profile, args);
+    }
+    return false;
+  }
+
+  Future<Object> _editProfile(
+    Profile profile,
+    Map<String, Object?> args,
+  ) async {
+    final name = (args['name'] as String?)?.trim() ?? '';
+    if (name.isEmpty) return const {'error': '请输入配置名称。'};
+    final isUrl = profile.type.name == 'url';
+    final url = isUrl ? (args['url'] as String?)?.trim() ?? '' : profile.url;
+    if (isUrl && skyProfileSubscriptionUri(url) == null) {
+      return const {'error': '请输入有效的 HTTP 或 HTTPS 订阅链接。'};
+    }
+    final autoUpdate = isUrl ? args['autoUpdate'] == true : profile.autoUpdate;
+    final minutes = args['autoUpdateMinutes'];
+    if (isUrl && autoUpdate && (minutes is! int || minutes <= 0)) {
+      return const {'error': '自动更新间隔必须为正整数。'};
+    }
+    final updated = profile.copyWith(
+      label: name,
+      url: url,
+      autoUpdate: autoUpdate,
+      autoUpdateDuration: isUrl && autoUpdate && minutes is int
+          ? Duration(minutes: minutes)
+          : profile.autoUpdateDuration,
+      ageSecretKey: (args['ageSecretKey'] as String?)?.trim() ?? '',
+    );
+    final profiles = ref.read(profilesActionProvider.notifier);
+    final setup = ref.read(setupActionProvider.notifier);
+    final wasActive = ref.read(currentProfileIdProvider) == profile.id;
+    profiles.putProfile(updated);
+    if (isUrl && !profile.hasSameSource(updated)) {
+      try {
+        await profiles.updateProfile(updated, showLoading: true);
+      } catch (_) {
+        return const {'error': '已保存配置，但订阅更新失败。请检查链接或 Age 私钥。'};
+      }
+    } else if (wasActive) {
+      setup.autoApplyProfile();
+    }
+    return true;
   }
 
   @override

@@ -13,6 +13,7 @@ class SkyButton extends StatefulWidget {
     this.variant = SkyButtonVariant.subtle,
     this.icon,
     this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    this.minWidth,
     this.radius = 999,
     this.iconOnly = false,
   });
@@ -22,6 +23,7 @@ class SkyButton extends StatefulWidget {
   final SkyButtonVariant variant;
   final Widget? icon;
   final EdgeInsetsGeometry padding;
+  final double? minWidth;
   final double radius;
   final bool iconOnly;
 
@@ -98,6 +100,9 @@ class _SkyButtonState extends State<SkyButton> {
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 150),
               padding: widget.padding,
+              constraints: widget.minWidth == null
+                  ? null
+                  : BoxConstraints(minWidth: widget.minWidth!),
               decoration: BoxDecoration(
                 color: background,
                 borderRadius: BorderRadius.circular(widget.radius),
@@ -121,9 +126,12 @@ class _SkyButtonState extends State<SkyButton> {
                         ? 600
                         : 500,
                     color: foreground,
+                    height: 1.2,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       if (widget.icon != null) ...[
                         widget.icon!,

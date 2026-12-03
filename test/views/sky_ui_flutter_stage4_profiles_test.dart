@@ -4,8 +4,11 @@ import 'package:fl_clash/views/sky_ui/flutter/pages/sky_profiles_page.dart';
 import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
 import 'package:fl_clash/views/sky_ui/flutter/tokens/sky_theme.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_button.dart';
+import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_overlay.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_progress.dart';
+import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_switch.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_toast.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +17,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 
 const _yaml =
     '# Example\nmixed-port: 7890\nmode: rule\nproxies:\n  - name: Proxy\n';
+const _fullUrl = 'https://example.org/main?token=entire%2Btoken&format=yaml';
 const _actions = [
   'profileSelect',
   'profileUpdate',
@@ -21,6 +25,12 @@ const _actions = [
   'profilePreview',
   'profileImportUrl',
   'profileImportFile',
+  'profileDetail',
+  'profileEdit',
+  'profileCopyLink',
+  'profileGetUrl',
+  'profileExport',
+  'profileDelete',
 ];
 
 Finder _key(String key) => find.byKey(ValueKey(key));
@@ -109,6 +119,20 @@ Future<void> _openImport(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _openMenu(WidgetTester tester, String id) async {
+  await tester.tap(
+    _key(id),
+    buttons: kSecondaryMouseButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _selectMenuItem(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   late List<(String, Map<String, Object?>)> calls;
 
@@ -122,10 +146,21 @@ void main() {
 
   Future<Object?> dispatch(String action, Map<String, Object?> args) async {
     calls.add((action, args));
-    if (action == 'profilePreview') {
-      return {'id': args['id'], 'name': 'Main', 'yaml': _yaml};
-    }
-    return true;
+    return switch (action) {
+      'profilePreview' => {'id': args['id'], 'name': 'Main', 'yaml': _yaml},
+      'profileDetail' => <String, Object?>{
+        'id': args['id'],
+        'name': 'Editable Main',
+        'type': 'url',
+        'url': _fullUrl,
+        'autoUpdate': true,
+        'autoUpdateMinutes': 60,
+        'ageSecretKey': 'mock-age-key',
+      },
+      'profileCopyLink' => _fullUrl,
+      'profileGetUrl' => {'url': _fullUrl},
+      _ => true,
+    };
   }
 
   testWidgets('renders empty, configured and updating states', (tester) async {
@@ -159,6 +194,28 @@ void main() {
 
   testWidgets('dispatches profile selection and updates', (tester) async {
     await _pumpPage(tester, _snapshot(), dispatch);
+    for (final (key, label) in [
+      ('sky-profile-use-two', '设为活动'),
+      ('sky-profile-update-two', '更新'),
+      ('sky-profile-yaml-two', '查看 YAML'),
+    ]) {
+      final button = _key(key);
+      final text = find.descendant(of: button, matching: find.text(label));
+      expect(tester.widget<SkyButton>(button).icon, isNull);
+      expect(tester.getSize(button).width, greaterThanOrEqualTo(64));
+      expect(tester.getCenter(text), tester.getCenter(button));
+      final style = DefaultTextStyle.of(tester.element(text)).style;
+      expect(style.height, 1.2);
+      expect(style.leadingDistribution, TextLeadingDistribution.even);
+    }
+    expect(
+      tester.widget<SkyButton>(_key('sky-profiles-update-all')).icon,
+      isNotNull,
+    );
+    expect(
+      tester.widget<SkyButton>(_key('sky-profiles-import')).icon,
+      isNotNull,
+    );
     await tester.tap(_key('sky-profile-use-two'));
     await tester.tap(_key('sky-profile-update-two'));
     await tester.tap(_key('sky-profiles-update-all'));
@@ -172,6 +229,237 @@ void main() {
       {'id': 'two'},
       {},
     ]);
+    await _openYaml(tester);
+    expect(calls.last.$1, 'profilePreview');
+    expect(calls.last.$2, {'id': 'one'});
+    final close = _key('sky-yaml-close');
+    expect(
+      tester.getCenter(
+        find.descendant(of: close, matching: find.byType(CustomPaint)),
+      ),
+      tester.getCenter(close),
+    );
+  });
+
+  testWidgets('offers only applicable secondary actions', (tester) async {
+    await _pumpPage(tester, _snapshot(updating: true), dispatch);
+    await _openMenu(tester, 'two');
+    expect(find.text('编辑配置'), findsNothing);
+
+    await _openMenu(tester, 'one');
+    final menu = find.ancestor(
+      of: find.text('编辑配置'),
+      matching: find.byType(CustomSingleChildLayout),
+    );
+    expect(
+      tester
+          .widgetList<Text>(
+            find.descendant(of: menu, matching: find.byType(Text)),
+          )
+          .map((item) => item.data),
+      ['编辑配置', '复制订阅链接', '二维码', '导出文件', '删除配置'],
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('编辑配置'), findsNothing);
+
+    await _openMenu(tester, 'local');
+    expect(find.text('编辑配置'), findsOneWidget);
+    expect(find.text('导出文件'), findsOneWidget);
+    expect(find.text('删除配置'), findsOneWidget);
+    expect(find.text('复制订阅链接'), findsNothing);
+    expect(find.text('二维码'), findsNothing);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑配置'), findsNothing);
+    expect(calls, isEmpty);
+  });
+
+  testWidgets('fits the context menu within the overlay edges', (tester) async {
+    var selected = false;
+    await _pumpPage(tester, _snapshot(), dispatch);
+    final context = tester.element(find.byType(SkyProfilesPage));
+    final menu = showSkyContextMenu(
+      context: context,
+      globalPosition: const Offset(1278, 958),
+      items: [
+        SkyContextMenuItem(
+          key: const ValueKey('disabled-menu-item'),
+          label: '不可用',
+          enabled: false,
+          onSelected: () => selected = true,
+        ),
+      ],
+    );
+    await tester.pumpAndSettle();
+    final item = _key('disabled-menu-item');
+    final rect = tester.getRect(item);
+    expect(rect.left, greaterThanOrEqualTo(8));
+    expect(rect.top, greaterThanOrEqualTo(8));
+    expect(rect.right, lessThanOrEqualTo(1272));
+    expect(rect.bottom, lessThanOrEqualTo(952));
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    expect(selected, isFalse);
+    expect(item, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await menu;
+  });
+
+  testWidgets('prefills profile edit, validates inputs and submits', (
+    tester,
+  ) async {
+    var failSave = true;
+    await _pumpPage(tester, _snapshot(), (action, args) async {
+      final result = await dispatch(action, args);
+      if (action == 'profileEdit' && failSave) return {'error': '保存失败'};
+      return result;
+    });
+    await _openMenu(tester, 'one');
+    await _selectMenuItem(tester, '编辑配置');
+    String value(String key) =>
+        tester.widget<EditableText>(_field(key)).controller.text;
+    expect(value('sky-edit-name'), 'Editable Main');
+    expect(value('sky-edit-url'), _fullUrl);
+    expect(value('sky-edit-minutes'), '60');
+    expect(value('sky-edit-age-key'), 'mock-age-key');
+    await tester.tap(find.byType(SkySwitch));
+    await tester.pumpAndSettle();
+    expect(_field('sky-edit-minutes'), findsNothing);
+    await tester.tap(find.byType(SkySwitch));
+    await tester.pumpAndSettle();
+    expect(value('sky-edit-minutes'), '60');
+
+    await tester.enterText(_field('sky-edit-name'), ' ');
+    await _selectMenuItem(tester, '保存');
+    expect(find.text('请输入配置名称。'), findsOneWidget);
+    await tester.enterText(_field('sky-edit-name'), 'Renamed');
+    await tester.enterText(_field('sky-edit-url'), 'file:///config.yaml');
+    await _selectMenuItem(tester, '保存');
+    expect(find.text('请输入有效的 HTTP 或 HTTPS 订阅链接。'), findsOneWidget);
+    await tester.enterText(_field('sky-edit-url'), _fullUrl);
+    await tester.enterText(_field('sky-edit-minutes'), '0');
+    await _selectMenuItem(tester, '保存');
+    expect(find.text('自动更新间隔必须为正整数。'), findsOneWidget);
+    expect(calls.map((call) => call.$1), ['profileDetail']);
+
+    await tester.enterText(_field('sky-edit-minutes'), '90');
+    await _selectMenuItem(tester, '保存');
+    expect(find.text('保存失败'), findsOneWidget);
+    failSave = false;
+    await _selectMenuItem(tester, '保存');
+    expect(calls.last.$1, 'profileEdit');
+    expect(calls.last.$2, {
+      'id': 'one',
+      'name': 'Renamed',
+      'url': _fullUrl,
+      'autoUpdate': true,
+      'autoUpdateMinutes': 90,
+      'ageSecretKey': 'mock-age-key',
+    });
+    expect(find.text('已保存配置'), findsOneWidget);
+    expect(find.text('保存'), findsNothing);
+  });
+
+  testWidgets('copies the full URL and confirms with a toast', (tester) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    _size(tester);
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xffffffff),
+        builder: (_, _) => ProviderScope(
+          child: SkyNativeView(
+            snapshotOverride: _snapshot,
+            onDispatchOverride: dispatch,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(_key('sky-nav-profiles'));
+    await tester.pumpAndSettle();
+    await _openMenu(tester, 'one');
+    await _selectMenuItem(tester, '复制订阅链接');
+    expect(calls.single.$1, 'profileCopyLink');
+    expect(calls.single.$2, {'id': 'one'});
+    expect(copied, _fullUrl);
+    expect(find.text('已复制订阅链接'), findsOneWidget);
+    expect(find.text(_fullUrl), findsNothing);
+  });
+
+  testWidgets('renders QR and dispatches export for the chosen profile', (
+    tester,
+  ) async {
+    await _pumpPage(tester, _snapshot(), dispatch);
+    await _openMenu(tester, 'one');
+    await _selectMenuItem(tester, '二维码');
+    expect(calls.single.$1, 'profileGetUrl');
+    expect(calls.single.$2, {'id': 'one'});
+    expect(
+      tester.widget<CustomPaint>(_key('sky-profile-qr')).painter,
+      isNotNull,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await _openMenu(tester, 'local');
+    await _selectMenuItem(tester, '导出文件');
+    expect(calls.last.$1, 'profileExport');
+    expect(calls.last.$2, {'id': 'local'});
+  });
+
+  testWidgets('explains when the subscription link cannot fit a QR code', (
+    tester,
+  ) async {
+    await _pumpPage(
+      tester,
+      _snapshot(),
+      (_, _) async => {'url': 'https://example.org/${'a' * 5000}'},
+    );
+    await _openMenu(tester, 'one');
+    await _selectMenuItem(tester, '二维码');
+    expect(find.text('订阅链接过长，无法生成二维码。'), findsOneWidget);
+    expect(_key('sky-profile-qr'), findsNothing);
+  });
+
+  testWidgets('requires confirmation before dispatching delete', (
+    tester,
+  ) async {
+    await _pumpPage(tester, _snapshot(), dispatch);
+    await _openMenu(tester, 'one');
+    await _selectMenuItem(tester, '删除配置');
+    expect(find.text('确定删除「Main」吗？'), findsOneWidget);
+    expect(calls, isEmpty);
+    final button = find.ancestor(
+      of: find.text('删除'),
+      matching: find.byType(SkyButton),
+    );
+    expect(tester.widget<SkyButton>(button).variant, SkyButtonVariant.danger);
+    await _selectMenuItem(tester, '取消');
+    expect(calls, isEmpty);
+    expect(find.text('确定删除「Main」吗？'), findsNothing);
+
+    await _openMenu(tester, 'one');
+    await _selectMenuItem(tester, '删除配置');
+    await _selectMenuItem(tester, '删除');
+    expect(calls.single.$1, 'profileDelete');
+    expect(calls.single.$2, {'id': 'one'});
+    expect(find.text('已删除配置'), findsOneWidget);
+    expect(find.text('删除'), findsNothing);
   });
 
   testWidgets('searches, navigates, copies and closes YAML', (tester) async {
@@ -365,6 +653,29 @@ void main() {
     await tester.tap(_key('sky-import-submit'));
     await tester.pumpAndSettle();
     expect(find.text('Imported'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('preview edits and deletes the active profile', (tester) async {
+    _size(tester);
+    await tester.pumpWidget(const ProviderScope(child: SkyPreviewApp()));
+    await tester.tap(_key('sky-nav-profiles'));
+    await tester.pumpAndSettle();
+
+    await _openMenu(tester, 'preview-profile');
+    await _selectMenuItem(tester, '编辑配置');
+    await tester.enterText(_field('sky-edit-name'), 'Renamed preview');
+    await _selectMenuItem(tester, '保存');
+    expect(find.text('当前生效 Renamed preview'), findsOneWidget);
+    expect(find.text('已保存配置'), findsOneWidget);
+
+    await _openMenu(tester, 'preview-profile');
+    await _selectMenuItem(tester, '删除配置');
+    await _selectMenuItem(tester, '删除');
+    expect(find.text('Renamed preview'), findsNothing);
+    expect(find.text('当前生效 备用线路 · BGP'), findsOneWidget);
+    expect(find.text('已删除配置'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     expect(tester.takeException(), isNull);
   });

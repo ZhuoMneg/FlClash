@@ -8,6 +8,7 @@ import 'package:rust_api/rust_api.dart';
 import 'package:rust_api/window.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
+import 'views/sky_ui/flutter/pages/sky_profiles_page.dart';
 import 'views/sky_ui/flutter/sky_native_view.dart';
 import 'views/sky_ui/flutter/tokens/sky_theme.dart';
 
@@ -65,7 +66,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
   final _testingNodes = <String>{};
   final _updatingProfileIds = <String>{};
   final _profileTimers = <Timer, Completer<void>>{};
-  String _activeProfileId = _profileId;
+  String? _activeProfileId = _profileId;
   int _nextProfileId = 4;
   final _profiles = <Map<String, Object?>>[
     {
@@ -163,6 +164,12 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       'profilePreview',
       'profileImportUrl',
       'profileImportFile',
+      'profileDetail',
+      'profileEdit',
+      'profileCopyLink',
+      'profileGetUrl',
+      'profileExport',
+      'profileDelete',
     ],
     'version': '0.8.92-preview',
     'coreStatus': _running ? 'connected' : 'disconnected',
@@ -190,7 +197,11 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'activeProfileId': _activeProfileId,
     'profiles': [
       for (final profile in _profiles)
-        {...profile, 'updating': _updatingProfileIds.contains(profile['id'])},
+        {
+          for (final field in profile.entries)
+            if (field.key != 'ageSecretKey') field.key: field.value,
+          'updating': _updatingProfileIds.contains(profile['id']),
+        },
     ],
     'groups': [
       for (final group in _groupTypes.entries)
@@ -313,6 +324,13 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
           _profiles.where((profile) => profile['type'] == 'url').toList(),
         );
         return '全部订阅更新完成';
+      case 'profileDetail':
+      case 'profileEdit':
+      case 'profileCopyLink':
+      case 'profileGetUrl':
+      case 'profileExport':
+      case 'profileDelete':
+        return _handleProfileAction(action, args);
       case 'profilePreview':
         final profiles = _profiles.where(
           (profile) => profile['id'] == args['id'],
@@ -342,41 +360,79 @@ rules:
         };
       case 'profileImportUrl':
         final url = args['url'] as String? ?? '';
-        final parsed = Uri.tryParse(url);
-        if (parsed == null ||
-            !{'http', 'https'}.contains(parsed.scheme) ||
-            RegExp(r'\s').hasMatch(url) ||
-            parsed.host.isEmpty) {
-          return false;
-        }
+        final parsed = skyProfileSubscriptionUri(url);
+        if (parsed == null) return false;
         final name = (args['name'] as String? ?? '').trim();
-        setState(
-          () => _profiles.add({
-            'id': 'preview-profile-${_nextProfileId++}',
-            'name': name.isEmpty ? parsed.host : name,
-            'type': 'url',
-            'url': url,
-            'used': 0,
-            'total': 0,
-          }),
-        );
+        _addProfile(name.isEmpty ? parsed.host : name, 'url', url);
         return '已导入订阅配置';
       case 'profileImportFile':
-        setState(
-          () => _profiles.add({
-            'id': 'preview-profile-${_nextProfileId++}',
-            'name': '本地导入 · Custom.yaml',
-            'type': 'file',
-            'url': '',
-            'used': 0,
-            'total': 0,
-          }),
-        );
+        _addProfile('本地导入 · Custom.yaml', 'file', '');
         return '已导入本地配置';
       default:
         return '预览模式：已触发 $action';
     }
     return true;
+  }
+
+  Object _handleProfileAction(String action, Map<String, Object?> args) {
+    final id = args['id'];
+    final profile = _profiles.where((item) => item['id'] == id).firstOrNull;
+    if (profile == null) return false;
+    final isUrl = profile['type'] == 'url';
+    switch (action) {
+      case 'profileDetail':
+        return <String, Object?>{
+          'id': id,
+          'name': profile['name'],
+          'type': profile['type'],
+          'url': profile['url'],
+          'autoUpdate': profile['autoUpdate'] ?? true,
+          'autoUpdateMinutes': profile['autoUpdateMinutes'] ?? 1440,
+          'ageSecretKey': profile['ageSecretKey'] ?? '',
+        };
+      case 'profileCopyLink':
+      case 'profileGetUrl':
+        return isUrl ? {'url': profile['url']} : false;
+      case 'profileExport':
+        return profile['type'] == 'custom' ? false : '预览模式：已模拟导出配置文件';
+      case 'profileEdit':
+        setState(() {
+          profile['name'] = args['name'];
+          profile['ageSecretKey'] = args['ageSecretKey'];
+          if (isUrl) {
+            profile['url'] = args['url'];
+            profile['autoUpdate'] = args['autoUpdate'];
+            if (args.containsKey('autoUpdateMinutes')) {
+              profile['autoUpdateMinutes'] = args['autoUpdateMinutes'];
+            }
+          }
+        });
+        return true;
+      case 'profileDelete':
+        setState(() {
+          _profiles.remove(profile);
+          if (_activeProfileId == id) {
+            _activeProfileId = _profiles.firstOrNull?['id'] as String?;
+          }
+        });
+        return true;
+    }
+    return false;
+  }
+
+  void _addProfile(String name, String type, String url) {
+    final id = 'preview-profile-${_nextProfileId++}';
+    setState(() {
+      _profiles.add({
+        'id': id,
+        'name': name,
+        'type': type,
+        'url': url,
+        'used': 0,
+        'total': 0,
+      });
+      _activeProfileId ??= id;
+    });
   }
 
   Future<void> _updateProfiles(List<Map<String, Object?>> profiles) {

@@ -16,6 +16,202 @@ typedef _OverlaySurface<T> =
       Animation<double> animation,
     );
 
+class SkyContextMenuItem {
+  const SkyContextMenuItem({
+    required this.label,
+    required this.onSelected,
+    this.icon,
+    this.danger = false,
+    this.enabled = true,
+    this.dividerBefore = false,
+    this.key,
+  });
+
+  final String label;
+  final SkyIcons? icon;
+  final VoidCallback onSelected;
+  final bool danger;
+  final bool enabled;
+  final bool dividerBefore;
+  final Key? key;
+}
+
+Future<void> showSkyContextMenu({
+  required BuildContext context,
+  required Offset globalPosition,
+  required List<SkyContextMenuItem> items,
+}) async {
+  if (items.isEmpty) return;
+  final box = Overlay.of(context).context.findRenderObject()! as RenderBox;
+  final anchor = box.globalToLocal(globalPosition);
+  final selected = await _showSkyOverlay<SkyContextMenuItem>(
+    context,
+    (context, close, _, animation) {
+      final theme = SkyTheme.of(context);
+      const radius = BorderRadius.all(Radius.circular(16));
+      return CustomSingleChildLayout(
+        delegate: _ContextMenuLayout(anchor),
+        child: FadeTransition(
+          opacity: animation,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: theme.panel,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: radius,
+                side: BorderSide(color: theme.line),
+              ),
+              shadows: theme.selectShadow,
+            ),
+            child: ClipRSuperellipse(
+              borderRadius: radius,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (index, item) in items.indexed) ...[
+                      if (index > 0 && item.dividerBefore)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: ColoredBox(
+                            color: theme.line,
+                            child: const SizedBox(height: 1),
+                          ),
+                        ),
+                      _ContextMenuRow(
+                        key: item.key,
+                        item: item,
+                        onTap: item.enabled ? () => close(item) : null,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+    dimBackground: false,
+    duration: const Duration(milliseconds: 120),
+  );
+  if (context.mounted) selected?.onSelected();
+}
+
+class _ContextMenuLayout extends SingleChildLayoutDelegate {
+  const _ContextMenuLayout(this.anchor);
+
+  static const _margin = 8.0;
+  final Offset anchor;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final width = (constraints.maxWidth - 2 * _margin).clamp(0.0, 220.0);
+    return BoxConstraints(
+      minWidth: width,
+      maxWidth: width,
+      maxHeight: math.max(0.0, constraints.maxHeight - 2 * _margin),
+    );
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+    _position(anchor.dx, size.width, childSize.width),
+    _position(anchor.dy, size.height, childSize.height),
+  );
+
+  double _position(double point, double extent, double childExtent) {
+    final end = extent - _margin - childExtent;
+    final start = math.min(_margin, math.max(0.0, end));
+    final preferred = point <= end ? point : point - childExtent;
+    return preferred.clamp(start, math.max(start, end));
+  }
+
+  @override
+  bool shouldRelayout(_ContextMenuLayout oldDelegate) =>
+      anchor != oldDelegate.anchor;
+}
+
+class _ContextMenuRow extends StatefulWidget {
+  const _ContextMenuRow({super.key, required this.item, required this.onTap});
+
+  final SkyContextMenuItem item;
+  final VoidCallback? onTap;
+
+  @override
+  State<_ContextMenuRow> createState() => _ContextMenuRowState();
+}
+
+class _ContextMenuRowState extends State<_ContextMenuRow> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = SkyTheme.of(context);
+    final item = widget.item;
+    final ink = !item.enabled
+        ? theme.ink3
+        : item.danger
+        ? theme.bad
+        : theme.ink;
+    return FocusableActionDetector(
+      enabled: item.enabled,
+      mouseCursor: item.enabled
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onShowHoverHighlight: (value) => setState(() => _hovered = value),
+      onShowFocusHighlight: (value) => setState(() => _focused = value),
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+      },
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          },
+        ),
+      },
+      child: Semantics(
+        button: true,
+        enabled: item.enabled,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: item.enabled && (_hovered || _focused)
+                  ? (item.danger ? theme.badBg : theme.panelHover)
+                  : null,
+              shape: const RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.all(Radius.circular(10)),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                spacing: 8,
+                children: [
+                  if (item.icon case final icon?)
+                    SkyIcon(icon, size: 16, color: ink),
+                  Expanded(
+                    child: Text(
+                      item.label,
+                      style: theme.textStyle(size: 13, color: ink),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 Future<T?> showSkyDrawer<T>({
   required BuildContext context,
   required Widget Function(
@@ -185,8 +381,10 @@ Future<T?> showSkyModal<T>({
 
 Future<T?> _showSkyOverlay<T>(
   BuildContext context,
-  _OverlaySurface<T> surface,
-) {
+  _OverlaySurface<T> surface, {
+  bool dimBackground = true,
+  Duration duration = const Duration(milliseconds: 260),
+}) {
   final overlay = Overlay.of(context);
   final inheritedTheme = SkyTheme.of(context);
   final completer = Completer<T?>();
@@ -196,6 +394,8 @@ Future<T?> _showSkyOverlay<T>(
       data: inheritedTheme,
       child: _SkyOverlayLayer<T>(
         surface: surface,
+        dimBackground: dimBackground,
+        duration: duration,
         onClosed: (result) {
           entry.remove();
           entry.dispose();
@@ -214,11 +414,15 @@ Future<T?> _showSkyOverlay<T>(
 class _SkyOverlayLayer<T> extends StatefulWidget {
   const _SkyOverlayLayer({
     required this.surface,
+    required this.dimBackground,
+    required this.duration,
     required this.onClosed,
     required this.onDisposed,
   });
 
   final _OverlaySurface<T> surface;
+  final bool dimBackground;
+  final Duration duration;
   final ValueChanged<T?> onClosed;
   final VoidCallback onDisposed;
 
@@ -230,7 +434,7 @@ class _SkyOverlayLayerState<T> extends State<_SkyOverlayLayer<T>>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 260),
+    duration: widget.duration,
   );
   late final Animation<double> _animation = _controller.drive(
     CurveTween(curve: const Cubic(.2, .8, .2, 1)),
@@ -274,7 +478,7 @@ class _SkyOverlayLayerState<T> extends State<_SkyOverlayLayer<T>>
                   FadeTransition(
                     opacity: _animation,
                     child: ModalBarrier(
-                      color: theme.scrim,
+                      color: widget.dimBackground ? theme.scrim : null,
                       onDismiss: _close,
                       semanticsLabel: '关闭浮层',
                     ),
