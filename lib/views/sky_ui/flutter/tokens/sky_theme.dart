@@ -327,8 +327,13 @@ class SkyThemeData {
     inherit: false,
     color: color ?? ink,
     fontFamily: 'Inter',
-    fontFamilyFallback: const ['Microsoft YaHei UI', 'PingFang SC', 'Segoe UI'],
-    fontSize: size,
+    fontFamilyFallback: const [
+      'Noto Sans SC',
+      'PingFang SC',
+      'Microsoft YaHei UI',
+      'Segoe UI',
+    ],
+    fontSize: _readableFontSize(size),
     fontWeight: _fontWeight(weight),
     fontFeatures: tabularFigures
         ? const [FontFeature.tabularFigures(), FontFeature.liningFigures()]
@@ -339,7 +344,7 @@ class SkyThemeData {
   );
 
   TextStyle monoTextStyle({
-    double size = 12,
+    double size = 13,
     double weight = 400,
     Color? color,
     double height = 1.45,
@@ -350,16 +355,24 @@ class SkyThemeData {
     fontFamilyFallback: const [
       'Cascadia Mono',
       'Consolas',
+      'Noto Sans SC',
       'Microsoft YaHei UI',
     ],
-    fontSize: size,
+    fontSize: size < 13 ? 13.0 : size,
     fontWeight: _fontWeight(weight),
     height: height,
   );
 
+  static double _readableFontSize(double size) => switch (size) {
+    <= 12 => 13.0,
+    <= 13 => 14.0,
+    <= 14 => 14.5,
+    _ => size,
+  };
+
   static FontWeight _fontWeight(double weight) => switch (weight) {
-    < 550 => FontWeight.w400,
-    < 675 => FontWeight.w600,
+    < 480 => FontWeight.w400,
+    < 660 => FontWeight.w600,
     _ => FontWeight.w700,
   };
 

@@ -225,8 +225,9 @@ void main() {
     final style = normal.textStyle(size: 15, weight: 650, tabularFigures: true);
     expect(style.fontFamily, 'Inter');
     expect(style.fontFamilyFallback, [
-      'Microsoft YaHei UI',
+      'Noto Sans SC',
       'PingFang SC',
+      'Microsoft YaHei UI',
       'Segoe UI',
     ]);
     expect(style.fontVariations, isNull);
@@ -237,22 +238,44 @@ void main() {
     expect(normal.textStyle().fontFeatures, isNull);
   });
 
+  test('small text sizes follow the readability scale', () {
+    const theme = SkyThemeData();
+    for (final (size, expected) in const [
+      (10.0, 13.0),
+      (12.0, 13.0),
+      (12.5, 14.0),
+      (13.0, 14.0),
+      (13.5, 14.5),
+      (14.0, 14.5),
+      (14.25, 14.25),
+      (15.0, 15.0),
+    ]) {
+      expect(
+        theme.textStyle(size: size).fontSize,
+        expected,
+        reason: 'size $size',
+      );
+    }
+  });
+
   test('static fonts receive matching weights', () {
     const theme = SkyThemeData();
     for (final (weight, fallback) in const [
       (400.0, FontWeight.w400),
       (450.0, FontWeight.w400),
-      (549.0, FontWeight.w400),
-      (550.0, FontWeight.w600),
+      (479.0, FontWeight.w400),
+      (480.0, FontWeight.w600),
+      (500.0, FontWeight.w600),
       (600.0, FontWeight.w600),
       (650.0, FontWeight.w600),
-      (674.0, FontWeight.w600),
-      (675.0, FontWeight.w700),
+      (659.0, FontWeight.w600),
+      (660.0, FontWeight.w700),
       (700.0, FontWeight.w700),
       (750.0, FontWeight.w700),
     ]) {
       final style = theme.textStyle(weight: weight);
       expect(style.fontWeight, fallback);
+      expect(theme.monoTextStyle(weight: weight).fontWeight, fallback);
       expect(style.fontVariations, isNull);
     }
   });
@@ -264,10 +287,12 @@ void main() {
     expect(style.fontFamilyFallback, [
       'Cascadia Mono',
       'Consolas',
+      'Noto Sans SC',
       'Microsoft YaHei UI',
     ]);
     expect(style.fontVariations, isNull);
-    expect(style.fontSize, 12);
+    expect(style.fontSize, 13);
+    expect(theme.monoTextStyle(size: 12.5).fontSize, 13);
     expect(style.fontWeight, FontWeight.w400);
     expect(style.height, 1.45);
     expect(style.color, theme.ink);

@@ -1353,8 +1353,13 @@ class _ProfileImport {
 const _yamlStyle = TextStyle(
   inherit: false,
   fontFamily: 'JetBrainsMono',
-  fontFamilyFallback: ['Cascadia Mono', 'Consolas', 'Microsoft YaHei UI'],
-  fontSize: 12,
+  fontFamilyFallback: [
+    'Cascadia Mono',
+    'Consolas',
+    'Noto Sans SC',
+    'Microsoft YaHei UI',
+  ],
+  fontSize: 13,
   height: 1.75,
 );
 
