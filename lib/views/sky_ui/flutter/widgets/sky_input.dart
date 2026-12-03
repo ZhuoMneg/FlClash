@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../tokens/sky_theme.dart';
 import 'sky_icons.dart';
+import 'sky_overlay.dart';
 
 class SkyTextField extends StatefulWidget {
   const SkyTextField({
@@ -304,13 +305,9 @@ class _SkySelectState<T> extends State<SkySelect<T>> {
               height: menuHeight,
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: menuHeight),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: theme.panel,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: theme.lineStrong),
-                    boxShadow: theme.selectShadow,
-                  ),
+                child: SkyFloatingSurface(
+                  theme: theme,
+                  borderRadius: BorderRadius.circular(18),
                   child: Padding(
                     padding: const EdgeInsets.all(6),
                     child: SingleChildScrollView(
@@ -511,7 +508,7 @@ class _SkySelectOptionState extends State<_SkySelectOption> {
                   ? theme.tint
                   : active
                   ? theme.panelHover
-                  : theme.panel,
+                  : const Color(0x00000000),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Row(

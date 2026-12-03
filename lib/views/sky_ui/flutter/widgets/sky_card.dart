@@ -24,17 +24,27 @@ class _SkyCardState extends State<SkyCard> {
   @override
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
+    final surface = _hovered ? theme.glassSurfaceHover : theme.glassSurface;
     return MouseRegion(
       onEnter: widget.hoverable ? (_) => setState(() => _hovered = true) : null,
       onExit: widget.hoverable ? (_) => setState(() => _hovered = false) : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: widget.padding ?? theme.cardPadding,
-        decoration: BoxDecoration(
-          color: _hovered ? theme.panelHover : theme.panel,
-          borderRadius: BorderRadius.circular(SkyThemeData.radius),
-          border: Border.all(color: theme.line),
-          boxShadow: theme.shadowCard,
+        decoration: ShapeDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              SkyThemeData.mixSrgb(surface, theme.glassSpecularTop, .4),
+              surface,
+            ],
+          ),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(SkyThemeData.radius),
+            side: BorderSide(color: theme.glassBorder),
+          ),
+          shadows: theme.shadowCard,
         ),
         child: widget.child,
       ),

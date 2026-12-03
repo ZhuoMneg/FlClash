@@ -41,49 +41,101 @@ class SkyShell extends StatelessWidget {
       style: theme.textStyle(color: theme.ink),
       child: ColoredBox(
         color: theme.bg,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final narrow = constraints.maxWidth <= 820;
-            final pagePadding = constraints.maxWidth <= 600
-                ? const EdgeInsets.fromLTRB(16, 16, 16, 20)
-                : const EdgeInsets.fromLTRB(32, 24, 32, 32);
-            final content = KeyedSubtree(
-              key: ValueKey(destination),
-              child: SingleChildScrollView(
-                key: const ValueKey('sky-main-scroll'),
-                primary: false,
-                padding: pagePadding,
-                child: child,
-              ),
-            );
-            final dock = _Dock(
-              destination: destination,
-              onDestinationChanged: onDestinationChanged,
-              narrow: narrow,
-              maxHeight: math.max(0, math.min(610, constraints.maxHeight - 40)),
-            );
-            if (narrow) {
-              return Column(
-                children: [
-                  Expanded(child: content),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                    child: dock,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (theme.mode != SkyThemeMode.black) ...[
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: Alignment.topLeft,
+                      radius: 1.05,
+                      colors: [
+                        theme.accent.withValues(
+                          alpha: theme.isLight ? .09 : .11,
+                        ),
+                        theme.accent.withValues(alpha: 0),
+                      ],
+                    ),
                   ),
-                ],
-              );
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 24, 0, 0),
-                  child: dock,
                 ),
-                Expanded(child: content),
-              ],
-            );
-          },
+              ),
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: Alignment.bottomRight,
+                      radius: 1.05,
+                      colors: [
+                        theme.accent2.withValues(alpha: .07),
+                        theme.accent2.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (theme.isLight)
+                const Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: Alignment.topCenter,
+                        radius: .75,
+                        colors: [Color(0x66F5FAFF), Color(0x00FFFFFF)],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final narrow = constraints.maxWidth <= 820;
+                final pagePadding = constraints.maxWidth <= 600
+                    ? const EdgeInsets.fromLTRB(16, 16, 16, 20)
+                    : const EdgeInsets.fromLTRB(32, 24, 32, 32);
+                final content = KeyedSubtree(
+                  key: ValueKey(destination),
+                  child: SingleChildScrollView(
+                    key: const ValueKey('sky-main-scroll'),
+                    primary: false,
+                    padding: pagePadding,
+                    child: child,
+                  ),
+                );
+                final dock = _Dock(
+                  destination: destination,
+                  onDestinationChanged: onDestinationChanged,
+                  narrow: narrow,
+                  maxHeight: math.max(
+                    0,
+                    math.min(610, constraints.maxHeight - 40),
+                  ),
+                );
+                if (narrow) {
+                  return Column(
+                    children: [
+                      Expanded(child: content),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                        child: dock,
+                      ),
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 24, 0, 0),
+                      child: dock,
+                    ),
+                    Expanded(child: content),
+                  ],
+                );
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -188,7 +240,10 @@ class _Dock extends StatelessWidget {
                 gradient: RadialGradient(
                   center: Alignment.topLeft,
                   radius: 1,
-                  colors: [theme.dockAccentHighlight, const Color(0x00000000)],
+                  colors: [
+                    theme.dockAccentHighlight,
+                    theme.accent.withValues(alpha: 0),
+                  ],
                   stops: const [0, .58],
                 ),
               ),
@@ -200,7 +255,10 @@ class _Dock extends StatelessWidget {
                 gradient: LinearGradient(
                   begin: const Alignment(-.438, -.899),
                   end: const Alignment(.438, .899),
-                  colors: [const Color(0x00000000), theme.dockAccent2Highlight],
+                  colors: [
+                    theme.accent2.withValues(alpha: 0),
+                    theme.dockAccent2Highlight,
+                  ],
                   stops: const [.7, 1],
                 ),
               ),
@@ -211,30 +269,43 @@ class _Dock extends StatelessWidget {
       );
     }
     Widget surface = Container(
-      decoration: BoxDecoration(
-        color: theme.dockBlur ? theme.dockBackground : theme.sidebar,
-        borderRadius: radius,
+      decoration: ShapeDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            SkyThemeData.mixSrgb(
+              theme.dockBackground,
+              theme.glassSpecularTop,
+              .5,
+            ),
+            theme.dockBackground,
+          ],
+        ),
+        shape: RoundedSuperellipseBorder(borderRadius: radius),
       ),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: radius,
-        border: Border.all(color: theme.line),
+      foregroundDecoration: ShapeDecoration(
+        shape: RoundedSuperellipseBorder(
+          borderRadius: radius,
+          side: BorderSide(color: theme.glassBorder),
+        ),
       ),
       child: Padding(padding: const EdgeInsets.all(1), child: content),
     );
     if (theme.dockBlur) {
-      surface = ClipRRect(
+      surface = ClipRSuperellipse(
         borderRadius: radius,
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
           child: surface,
         ),
       );
     }
     surface = DecoratedBox(
       key: ValueKey(narrow ? 'sky-bottom-dock' : 'sky-desktop-dock'),
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: theme.shadowCard,
+      decoration: ShapeDecoration(
+        shape: RoundedSuperellipseBorder(borderRadius: radius),
+        shadows: theme.shadowCard,
       ),
       child: surface,
     );
@@ -279,6 +350,20 @@ class _NavigationItemState extends State<_NavigationItem> {
     final icon = widget.destination == SkyDestination.tunnel && active
         ? SkyIcons.tunnelFilled
         : widget.destination.icon;
+    final label = Text(
+      widget.destination.label,
+      key: active && widget.destination == SkyDestination.tunnel
+          ? const ValueKey('sky-current-destination')
+          : null,
+      maxLines: widget.narrow ? 1 : null,
+      overflow: widget.narrow ? TextOverflow.ellipsis : null,
+      style: theme.textStyle(
+        size: 15,
+        weight: active ? 700 : 600,
+        color: color,
+        height: widget.narrow ? 1.2 : 1.5,
+      ),
+    );
     final tile = Container(
       width: widget.narrow ? 24 : 32,
       height: widget.narrow ? 24 : 32,
@@ -342,36 +427,13 @@ class _NavigationItemState extends State<_NavigationItem> {
                 ? Column(
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      tile,
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.destination.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textStyle(
-                          size: 15,
-                          weight: active ? 700 : 600,
-                          color: color,
-                          height: 1.2,
-                        ),
-                      ),
-                    ],
+                    children: [tile, const SizedBox(height: 2), label],
                   )
                 : Row(
                     children: [
                       tile,
                       const SizedBox(width: 11),
-                      Expanded(
-                        child: Text(
-                          widget.destination.label,
-                          style: theme.textStyle(
-                            size: 15,
-                            weight: active ? 700 : 600,
-                            color: color,
-                          ),
-                        ),
-                      ),
+                      Expanded(child: label),
                     ],
                   ),
           ),

@@ -154,6 +154,36 @@ class SkyThemeData {
     SkyThemeMode.black => const Color(0xff11141d),
   };
   Color get panelSubtle => neutralBg;
+  Color get glassSurface => switch (mode) {
+    SkyThemeMode.light => const Color(0xccffffff),
+    SkyThemeMode.dark => const Color(0xbf151a26),
+    SkyThemeMode.black => const Color(0xcc0a0d14),
+  };
+  Color get glassSurfaceHover => switch (mode) {
+    SkyThemeMode.light => mixSrgb(const Color(0xd9ffffff), accent, 0.04),
+    SkyThemeMode.dark => const Color(0xcc1c2232),
+    SkyThemeMode.black => const Color(0xd9111520),
+  };
+  Color get glassFloating => switch (mode) {
+    SkyThemeMode.light => const Color(0xd9ffffff),
+    SkyThemeMode.dark => const Color(0xcc161b27),
+    SkyThemeMode.black => const Color(0xd90b0e16),
+  };
+  Color get glassSpecularTop => switch (mode) {
+    SkyThemeMode.light => const Color(0xf5ffffff),
+    SkyThemeMode.dark => const Color(0x26ffffff),
+    SkyThemeMode.black => const Color(0x1cffffff),
+  };
+  Color get glassSpecularBottom => switch (mode) {
+    SkyThemeMode.light => mixSrgb(const Color(0x88ffffff), accent, 0.08),
+    SkyThemeMode.dark => const Color(0x0affffff),
+    SkyThemeMode.black => const Color(0x08ffffff),
+  };
+  Color get glassBorder => switch (mode) {
+    SkyThemeMode.light => mixSrgb(const Color(0xe6ffffff), accent, 0.24),
+    SkyThemeMode.dark => const Color(0x26ffffff),
+    SkyThemeMode.black => const Color(0x24ffffff),
+  };
   Color get ink => isLight ? const Color(0xff0f172a) : const Color(0xffe8ebf3);
   Color get ink2 => isLight ? const Color(0xff334155) : const Color(0xffc0c6d4);
   Color get ink3 => isLight ? const Color(0xff56667e) : const Color(0xffa0a8ba);
@@ -227,6 +257,22 @@ class SkyThemeData {
     ),
   ];
 
+  List<BoxShadow> get glassFloatingShadow => isLight
+      ? const [
+          BoxShadow(
+            color: Color(0x333178da),
+            offset: Offset(0, 12),
+            blurRadius: 32,
+            spreadRadius: -8,
+          ),
+          BoxShadow(
+            color: Color(0x14335480),
+            offset: Offset(0, 2),
+            blurRadius: 6,
+          ),
+        ]
+      : selectShadow;
+
   Color get tint => mixSrgb(panel, accent, switch (mode) {
     SkyThemeMode.light => 0.07,
     SkyThemeMode.dark => 0.14,
@@ -283,6 +329,13 @@ class SkyThemeData {
     fontFamily: 'SkyInter',
     fontFamilyFallback: const ['PingFang SC', 'Microsoft YaHei UI', 'Segoe UI'],
     fontSize: size,
+    fontWeight: switch (weight) {
+      < 450 => FontWeight.w400,
+      < 550 => FontWeight.w500,
+      < 650 => FontWeight.w600,
+      < 750 => FontWeight.w700,
+      _ => FontWeight.w800,
+    },
     fontVariations: [FontVariation('wght', weight)],
     fontFeatures: tabularFigures
         ? const [FontFeature.tabularFigures(), FontFeature.liningFigures()]

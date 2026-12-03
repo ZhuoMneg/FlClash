@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -15,6 +16,62 @@ typedef _OverlaySurface<T> =
       BoxConstraints bounds,
       Animation<double> animation,
     );
+
+class SkyFloatingSurface extends StatelessWidget {
+  const SkyFloatingSurface({
+    super.key,
+    required this.theme,
+    required this.borderRadius,
+    required this.child,
+  });
+
+  final SkyThemeData theme;
+  final BorderRadius borderRadius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
+        shadows: theme.glassFloatingShadow,
+      ),
+      child: ClipRSuperellipse(
+        borderRadius: borderRadius,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  SkyThemeData.mixSrgb(
+                    theme.glassFloating,
+                    theme.glassSpecularTop,
+                    .4,
+                  ),
+                  theme.glassFloating,
+                  SkyThemeData.mixSrgb(
+                    theme.glassFloating,
+                    theme.glassSpecularBottom,
+                    .2,
+                  ),
+                ],
+                stops: const [0, .15, 1],
+              ),
+              shape: RoundedSuperellipseBorder(
+                borderRadius: borderRadius,
+                side: BorderSide(color: theme.glassBorder),
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class SkyContextMenuItem {
   const SkyContextMenuItem({
@@ -53,39 +110,30 @@ Future<void> showSkyContextMenu({
         delegate: _ContextMenuLayout(anchor),
         child: FadeTransition(
           opacity: animation,
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: theme.panel,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: radius,
-                side: BorderSide(color: theme.line),
-              ),
-              shadows: theme.selectShadow,
-            ),
-            child: ClipRSuperellipse(
-              borderRadius: radius,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (index, item) in items.indexed) ...[
-                      if (index > 0 && item.dividerBefore)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: ColoredBox(
-                            color: theme.line,
-                            child: const SizedBox(height: 1),
-                          ),
+          child: SkyFloatingSurface(
+            theme: theme,
+            borderRadius: radius,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (index, item) in items.indexed) ...[
+                    if (index > 0 && item.dividerBefore)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: ColoredBox(
+                          color: theme.line,
+                          child: const SizedBox(height: 1),
                         ),
-                      _ContextMenuRow(
-                        key: item.key,
-                        item: item,
-                        onTap: item.enabled ? () => close(item) : null,
                       ),
-                    ],
+                    _ContextMenuRow(
+                      key: item.key,
+                      item: item,
+                      onTap: item.enabled ? () => close(item) : null,
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
           ),
@@ -232,21 +280,9 @@ Future<T?> showSkyDrawer<T>({
       child: SizedBox(
         width: math.min(maxWidth, bounds.maxWidth * .94),
         height: bounds.maxHeight,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: theme.panel,
-            border: Border(left: BorderSide(color: theme.lineStrong)),
-            boxShadow: theme.isLight
-                ? theme.shadowCard
-                : const [
-                    BoxShadow(
-                      color: Color(0xB3000000),
-                      offset: Offset(-24, 0),
-                      blurRadius: 60,
-                      spreadRadius: -12,
-                    ),
-                  ],
-          ),
+        child: SkyFloatingSurface(
+          theme: theme,
+          borderRadius: BorderRadius.zero,
           child: Padding(
             padding: const EdgeInsets.only(left: 1),
             child: Builder(builder: (context) => builder(context, close)),
@@ -285,91 +321,82 @@ Future<T?> showSkyModal<T>({
               maxHeight: bounds.maxHeight * .86,
               maxWidth: maxWidth,
             ),
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                color: theme.panel,
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: radius,
-                  side: BorderSide(color: theme.lineStrong),
-                ),
-                shadows: theme.selectShadow,
-              ),
-              child: ClipRSuperellipse(
-                borderRadius: radius,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
+            child: SkyFloatingSurface(
+              theme: theme,
+              borderRadius: radius,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                title,
+                                style: theme.textStyle(size: 16, weight: 700),
+                              ),
+                              if (subtitle.isNotEmpty) ...[
+                                const SizedBox(height: 2),
                                 Text(
-                                  title,
-                                  style: theme.textStyle(size: 16, weight: 700),
-                                ),
-                                if (subtitle.isNotEmpty) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    subtitle,
-                                    style: theme.textStyle(
-                                      size: 12,
-                                      color: theme.ink3,
-                                    ),
+                                  subtitle,
+                                  style: theme.textStyle(
+                                    size: 12,
+                                    color: theme.ink3,
                                   ),
-                                ],
+                                ),
                               ],
-                            ),
+                            ],
                           ),
-                          const SizedBox(width: 12),
-                          SkyIconButton(
-                            icon: const SkyIcon(SkyIcons.x),
-                            label: '关闭',
-                            onPressed: close,
-                          ),
-                        ],
+                        ),
+                        const SizedBox(width: 12),
+                        SkyIconButton(
+                          icon: const SkyIcon(SkyIcons.x),
+                          label: '关闭',
+                          onPressed: close,
+                        ),
+                      ],
+                    ),
+                  ),
+                  ColoredBox(
+                    color: theme.line,
+                    child: const SizedBox(height: 1),
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 18,
+                      ),
+                      child: Builder(
+                        builder: (context) => bodyBuilder(context, close),
                       ),
                     ),
+                  ),
+                  if (footerBuilder != null) ...[
                     ColoredBox(
                       color: theme.line,
                       child: const SizedBox(height: 1),
                     ),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 18,
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 14,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerRight,
                         child: Builder(
-                          builder: (context) => bodyBuilder(context, close),
+                          builder: (context) => footerBuilder(context, close),
                         ),
                       ),
                     ),
-                    if (footerBuilder != null) ...[
-                      ColoredBox(
-                        color: theme.line,
-                        child: const SizedBox(height: 1),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 14,
-                        ),
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: Builder(
-                            builder: (context) => footerBuilder(context, close),
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
               ),
             ),
           ),

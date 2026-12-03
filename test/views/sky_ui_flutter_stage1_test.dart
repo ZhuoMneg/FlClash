@@ -229,6 +229,23 @@ void main() {
     expect(normal.textStyle().fontFeatures, isNull);
   });
 
+  test('variable and fallback fonts receive matching weights', () {
+    const theme = SkyThemeData();
+    for (final (weight, fallback) in const [
+      (400.0, FontWeight.w400),
+      (450.0, FontWeight.w500),
+      (550.0, FontWeight.w600),
+      (600.0, FontWeight.w600),
+      (650.0, FontWeight.w700),
+      (700.0, FontWeight.w700),
+      (750.0, FontWeight.w800),
+    ]) {
+      final style = theme.textStyle(weight: weight);
+      expect(style.fontWeight, fallback);
+      expect(style.fontVariations, [ui.FontVariation('wght', weight)]);
+    }
+  });
+
   test(
     'appearance tolerates malformed, future and incomplete preferences',
     () async {
@@ -632,12 +649,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsOneWidget);
     await tester.tap(_nav(SkyDestination.settings));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('sky-current-destination')))
-          .data,
-      '设置',
-    );
+    expect(find.text('外观与主题'), findsOneWidget);
     await tester.ensureVisible(find.text('对比 WebView2 原版'));
     await tester.tap(find.text('对比 WebView2 原版'));
     await tester.ensureVisible(find.text('经典界面'));

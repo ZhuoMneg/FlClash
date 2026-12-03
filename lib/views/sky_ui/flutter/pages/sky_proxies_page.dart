@@ -72,29 +72,49 @@ class SkyProxiesPage extends StatelessWidget {
   Widget _exitBar(SkyThemeData theme) {
     final exit = currentExit(snapshot);
     final dim = theme.textStyle(size: 13, color: theme.ink3);
-    final copy = Wrap(
-      spacing: 12,
-      runSpacing: 2,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text('当前出口 · ${exit.mode}模式', style: dim),
-        Text(exit.name, style: theme.textStyle(size: 14, weight: 700)),
-        if (exit.detail.isNotEmpty) Text(exit.detail, style: dim),
-      ],
+    final copy = Text.rich(
+      TextSpan(
+        style: dim,
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: Text('当前出口 · ${exit.mode}模式', style: dim),
+          ),
+          const WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: SizedBox(width: 12),
+          ),
+          TextSpan(
+            text: exit.name,
+            style: theme.textStyle(size: 14, weight: 700),
+          ),
+          if (exit.detail.isNotEmpty) ...[
+            const WidgetSpan(
+              alignment: PlaceholderAlignment.baseline,
+              baseline: TextBaseline.alphabetic,
+              child: SizedBox(width: 12),
+            ),
+            TextSpan(text: exit.detail),
+          ],
+        ],
+      ),
     );
     final control = _exitIp(theme, exit.ip);
-    final selectionBg = theme.proxySelectionBg;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       decoration: BoxDecoration(
         borderRadius: _cardRadius,
-        border: Border.all(color: theme.lineStrong),
+        border: Border.all(color: theme.glassBorder),
         boxShadow: theme.shadowCard,
         gradient: LinearGradient(
-          begin: const Alignment(-0.9, -0.35),
-          end: const Alignment(0.9, 0.35),
-          colors: [selectionBg, theme.panel, theme.panel, selectionBg],
-          stops: const [0, 0.4, 0.8, 1],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.alphaBlend(theme.glassSpecularTop, theme.glassSurface),
+            theme.glassSurface,
+          ],
         ),
       ),
       child: LayoutBuilder(

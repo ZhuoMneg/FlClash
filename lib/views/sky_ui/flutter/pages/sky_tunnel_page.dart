@@ -276,11 +276,6 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 16,
           children: [
-            Text(
-              '隧道',
-              key: const ValueKey('sky-current-destination'),
-              style: theme.textStyle(size: 26, weight: 750),
-            ),
             if (blocked)
               SkyCard(
                 child: Wrap(

@@ -173,18 +173,6 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 16,
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 4,
-              children: [
-                Text(
-                  '设置',
-                  key: const ValueKey('sky-current-destination'),
-                  style: theme.textStyle(size: 26, weight: 700),
-                ),
-                Text('管理外观、网络与诊断工具', style: theme.textStyle(color: theme.ink3)),
-              ],
-            ),
             _section('外观与主题', [
               _row(
                 '主题模式',

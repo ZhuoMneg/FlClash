@@ -144,6 +144,10 @@ void main() {
 
       await show({});
       expect(find.text('未配置隧道'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('sky-current-destination')),
+        findsNothing,
+      );
       await show(_configuredTunnel(profileId: null));
       expect(find.text('未绑定配置'), findsOneWidget);
       await show(_configuredTunnel());
@@ -196,6 +200,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('外观与主题'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sky-current-destination')), findsNothing);
     for (final label in ['系统代理', '虚拟网卡', 'IPv6', '隐藏出口 IP', '内核日志记录']) {
       expect(tester.widget<SkySwitch>(_switch(label)).onChanged, isNull);
     }
