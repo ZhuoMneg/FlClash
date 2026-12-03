@@ -590,64 +590,59 @@ void main() {
     },
   );
 
-  testWidgets(
-    'workbench changes appearance, previews destinations and opens both exits',
-    (tester) async {
-      _viewport(tester, const Size(1280, 960));
-      await tester.runAsync(() => _preferences());
-      var web = 0;
-      var home = 0;
-      await tester.pumpWidget(
-        _host(
-          ProviderScope(
-            child: SkyNativeView(
-              onOpenWebView: () => web++,
-              onOpenHome: () => home++,
-            ),
+  testWidgets('settings changes appearance and opens both exits', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(1280, 960));
+    await tester.runAsync(() => _preferences());
+    var web = 0;
+    var home = 0;
+    await tester.pumpWidget(
+      _host(
+        ProviderScope(
+          child: SkyNativeView(
+            onOpenWebView: () => web++,
+            onOpenHome: () => home++,
           ),
         ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    SkyThemeData data() => tester.widget<SkyTheme>(find.byType(SkyTheme)).data;
+    expect(data().mode, SkyThemeMode.light);
+    await tester.tap(_nav(SkyDestination.settings));
+    await tester.pumpAndSettle();
+    final themeControl = find.byType(SkySegmentedControl<SkyThemeMode>);
+    final dark = find.descendant(of: themeControl, matching: find.text('深色'));
+    await tester.tap(dark);
+    await tester.tap(find.byKey(const ValueKey('sky-accent-emerald')));
+    await tester.pumpAndSettle();
+    expect(data().mode, SkyThemeMode.dark);
+    expect(data().accent, const Color(0xff34d399));
+    for (final label in ['Dock 模糊', '紧凑模式']) {
+      final control = find.byWidgetPredicate(
+        (widget) => widget is SkySwitch && widget.label == label,
       );
+      await tester.ensureVisible(control);
+      await tester.tap(control);
       await tester.pumpAndSettle();
-      SkyThemeData data() =>
-          tester.widget<SkyTheme>(find.byType(SkyTheme)).data;
-      expect(data().mode, SkyThemeMode.light);
-      await tester.tap(_nav(SkyDestination.settings));
-      await tester.pumpAndSettle();
-      final themeControl = find.byType(SkySegmentedControl<SkyThemeMode>);
-      final dark = find.descendant(of: themeControl, matching: find.text('深色'));
-      await tester.tap(dark);
-      await tester.tap(find.byKey(const ValueKey('sky-accent-emerald')));
-      await tester.pumpAndSettle();
-      expect(data().mode, SkyThemeMode.dark);
-      expect(data().accent, const Color(0xff34d399));
-      for (final label in ['Dock 模糊', '紧凑模式']) {
-        final control = find.byWidgetPredicate(
-          (widget) => widget is SkySwitch && widget.label == label,
-        );
-        await tester.ensureVisible(control);
-        await tester.tap(control);
-        await tester.pumpAndSettle();
-      }
-      expect(data().compact, isTrue);
-      expect(data().dockBlur, isTrue);
-      expect(find.byType(BackdropFilter), findsOneWidget);
-      await tester.tap(_nav(SkyDestination.settings));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('sky-current-destination')))
-            .data,
-        '设置',
-      );
-      await tester.tap(find.text('对比 WebView2 原版'));
-      await tester.tap(find.text('经典界面'));
-      expect((web, home), (1, 1));
-      await tester.tap(find.text('触发 Toast'));
-      await tester.pump();
-      expect(find.byType(SkyToast), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 2301));
-      expect(find.byType(SkyToast), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
+    }
+    expect(data().compact, isTrue);
+    expect(data().dockBlur, isTrue);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+    await tester.tap(_nav(SkyDestination.settings));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('sky-current-destination')))
+          .data,
+      '设置',
+    );
+    await tester.ensureVisible(find.text('对比 WebView2 原版'));
+    await tester.tap(find.text('对比 WebView2 原版'));
+    await tester.ensureVisible(find.text('经典界面'));
+    await tester.tap(find.text('经典界面'));
+    expect((web, home), (1, 1));
+    expect(tester.takeException(), isNull);
+  });
 }

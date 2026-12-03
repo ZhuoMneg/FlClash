@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -168,7 +169,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       'src': '192.168.1.10:51002',
     },
   ];
-  static const _dnsList = <Map<String, Object?>>[
+  final _dnsList = <Map<String, Object?>>[
     {
       'time': '14:23:10',
       'domain': 'example.com',
@@ -322,6 +323,11 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
   ];
   String _groupName = 'Proxy';
   bool _hideIp = false;
+  bool _ipv6 = true;
+  bool _openLogs = true;
+  String _dnsMode = 'inherit';
+  int _mixedPort = 7890;
+  double _memMb = 42;
   int _testRound = 0;
 
   late final Timer _trafficTimer;
@@ -339,8 +345,26 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
   int _exitIndex = 0;
   String _exitPhase = 'fresh';
   bool _tunnelEnabled = true;
+  bool _tunnelRoutes = true;
+  String? _tunnelProfileId = _profileId;
+  static const _interfaces = ['以太网 (Intel I225-V)', 'WLAN', '以太网 2'];
+  String _nic = _interfaces.first;
+  Map<String, Object?> _tunnelConfig = const {
+    'localIp': '10.66.0.2/32',
+    'primaryDirectory': {'address': 'wgdir.example.net:443'},
+    'fallbackDirectories': [
+      {'address': 'wgdir-backup.example.org:443'},
+    ],
+  };
+  int _lastReply = DateTime.now().millisecondsSinceEpoch;
   int _tunnelReceived = 184239104;
   int _tunnelSent = 42819201;
+
+  bool get _tunnelRunning =>
+      _running &&
+      _tunnelEnabled &&
+      _tunnelProfileId != null &&
+      _tunnelProfileId == _activeProfileId;
 
   @override
   void initState() {
@@ -364,7 +388,8 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
           connection['down'] = (connection['down']! as int) + nextDown;
           connection['up'] = (connection['up']! as int) + nextUp;
         }
-        if (_tunnelEnabled) {
+        if (_tunnelRunning) {
+          _lastReply = DateTime.now().millisecondsSinceEpoch;
           _tunnelReceived += _down;
           _tunnelSent += _up;
         }
@@ -379,6 +404,8 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       'power',
       'refreshExit',
       'takeover',
+      'toggleSysProxy',
+      'toggleTun',
       'mode',
       'tunnelToggle',
       'selectGroup',
@@ -388,6 +415,17 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       'testNode',
       'settings',
       'tunnelStatus',
+      'tunnelBind',
+      'tunnelNic',
+      'tunnelRefresh',
+      'tunnelImport',
+      'tunnelDependency',
+      'flushDns',
+      'runGc',
+      'updateGeo',
+      'openBackup',
+      'openAbout',
+      'checkUpdate',
       'profileSelect',
       'profileUpdate',
       'profileUpdateAll',
@@ -415,12 +453,12 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'mode': _mode,
     'sysProxy': _sysProxy,
     'tun': _tun,
-    'mixedPort': 7890,
-    'dnsMode': 'inherit',
-    'ipv6': true,
+    'mixedPort': _mixedPort,
+    'dnsMode': _dnsMode,
+    'ipv6': _ipv6,
     'ipv6ForcedByTunnel': false,
     'hideIp': _hideIp,
-    'openLogs': true,
+    'openLogs': _openLogs,
     'conns': _connections,
     'history': _history,
     'dnsList': _dnsList,
@@ -429,7 +467,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'down': _down,
     'totalUp': _totalUp,
     'totalDown': _totalDown,
-    'memMb': 42,
+    'memMb': _memMb,
     'exitIp': _exitIps[_exitIndex],
     'exitPhase': _exitPhase,
     'groupName': _groupName,
@@ -484,16 +522,22 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
         },
     ],
     'tunnel': {
-      'config': const {'localIp': '10.66.0.2/32'},
+      'config': _tunnelConfig,
       'enabled': _tunnelEnabled,
-      'routes': true,
-      'profileId': _profileId,
-      'nic': 'wg0',
+      'routes': _tunnelRoutes,
+      'profileId': _tunnelProfileId,
+      'nic': _nic,
+      'interfaces': _interfaces,
       'status': {
-        'running': _tunnelEnabled && _running,
-        'home': 'wg.example.net:51820',
-        'received': _tunnelReceived,
-        'sent': _tunnelSent,
+        'running': _tunnelRunning,
+        if (_tunnelRunning) ...{
+          'home': 'wg.example.net:51820',
+          'physical': _nic.isEmpty ? _interfaces.first : _nic,
+          'lastReply': _lastReply,
+          'received': _tunnelReceived,
+          'sent': _tunnelSent,
+          'directoryIndex': 0,
+        },
       },
     },
   };
@@ -553,6 +597,28 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
         });
       case 'tunnelToggle':
         setState(() => _tunnelEnabled = enabled);
+      case 'tunnelStatus':
+        return true;
+      case 'tunnelDependency':
+        setState(() => _tunnelRoutes = enabled);
+      case 'tunnelBind':
+        final id = args['id'] as String?;
+        if (id != null && !_profiles.any((p) => p['id'] == id)) return false;
+        setState(() => _tunnelProfileId = id);
+      case 'tunnelNic':
+        final name = args['name'] as String;
+        if (name.isNotEmpty && !_interfaces.contains(name)) return false;
+        setState(() => _nic = name);
+      case 'tunnelRefresh':
+        if (!_tunnelRunning) return const {'error': '隧道尚未运行'};
+        setState(() => _lastReply = DateTime.now().millisecondsSinceEpoch);
+        return '已刷新对端';
+      case 'tunnelImport':
+        return _importTunnel(args['json'] as String);
+      case 'toggleSysProxy':
+        setState(() => _sysProxy = !_sysProxy);
+      case 'toggleTun':
+        setState(() => _tun = !_tun);
       case 'selectGroup':
         if (args['group'] case final String group
             when _groupTypes.containsKey(group)) {
@@ -576,9 +642,34 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
           _testProxyGroup();
         }
       case 'settings':
-        if (args['key'] == 'hideIp') {
-          setState(() => _hideIp = args['value'] == true);
-        }
+        setState(() {
+          switch (args['key']) {
+            case 'mixedPort':
+              _mixedPort = args['value'] as int;
+            case 'dnsMode':
+              _dnsMode = args['value'] as String;
+            case 'ipv6':
+              _ipv6 = args['value'] as bool;
+            case 'hideIp':
+              _hideIp = args['value'] as bool;
+            case 'openLogs':
+              _openLogs = args['value'] as bool;
+          }
+        });
+      case 'flushDns':
+        setState(_dnsList.clear);
+        return '预览 DNS 缓存已清空';
+      case 'runGc':
+        setState(() => _memMb = math.max(24, _memMb - 2.5));
+        return '已回收预览内核的闲置内存';
+      case 'updateGeo':
+        return '预览 Geo 数据库已是最新版本';
+      case 'openBackup':
+        return '请在完整应用中打开本地备份管理';
+      case 'openAbout':
+        return 'FlClash 0.8.92-preview · Sky UI 原生预览';
+      case 'checkUpdate':
+        return '当前为预览版本，请在完整应用中检查更新';
       case 'profileSelect':
         final id = args['id'];
         if (id is! String || !_profiles.any((profile) => profile['id'] == id)) {
@@ -650,6 +741,66 @@ rules:
         return '预览模式：已触发 $action';
     }
     return true;
+  }
+
+  Object _importTunnel(String json) {
+    if (_activeProfileId == null) return const {'error': '请先选择活动配置'};
+    try {
+      final data = jsonDecode(json);
+      if (data is! Map || data['localIp'] is! String) {
+        return const {'error': '配置需要有效的 localIp'};
+      }
+      final localIp = (data['localIp'] as String).trim();
+      final parts = localIp.split('/');
+      final ip = InternetAddress.tryParse(parts.first);
+      final prefix = parts.length == 2 ? int.tryParse(parts.last) : null;
+      if (ip == null ||
+          parts.length > 2 ||
+          (parts.length == 2 &&
+              (prefix == null ||
+                  prefix < 0 ||
+                  prefix > ip.rawAddress.length * 8))) {
+        return const {'error': '配置需要有效的 localIp'};
+      }
+
+      Map<String, String> directory(Object? entry) {
+        if (entry case {'address': final String raw}) {
+          final address = raw.trim();
+          final uri = Uri.tryParse(
+            address.contains('://') ? address : 'https://$address',
+          );
+          if (uri != null &&
+              uri.scheme == 'https' &&
+              uri.host.isNotEmpty &&
+              uri.userInfo.isEmpty &&
+              !uri.hasFragment &&
+              !RegExp(r'\s').hasMatch(address) &&
+              uri.port > 0 &&
+              uri.port <= 65535) {
+            return {'address': address};
+          }
+        }
+        throw const FormatException('目录需要有效的 HTTPS 地址或主机端点');
+      }
+
+      final fallbacks = data['fallbackDirectories'] ?? const [];
+      if (fallbacks is! List) return const {'error': '备用目录应为列表'};
+      final config = {
+        'localIp': localIp,
+        'primaryDirectory': directory(data['primaryDirectory']),
+        'fallbackDirectories': fallbacks.map(directory).toList(),
+      };
+      setState(() {
+        _tunnelConfig = config;
+        _tunnelProfileId = _activeProfileId;
+        _tunnelEnabled = true;
+        _tunnelRoutes = true;
+        _lastReply = DateTime.now().millisecondsSinceEpoch;
+      });
+      return true;
+    } on FormatException catch (error) {
+      return {'error': error.message};
+    }
   }
 
   Map<String, Object?> _closedConnection(Map<String, Object?> connection) {
@@ -769,6 +920,7 @@ rules:
       case 'profileDelete':
         setState(() {
           _profiles.remove(profile);
+          if (_tunnelProfileId == id) _tunnelProfileId = null;
           if (_activeProfileId == id) {
             _activeProfileId = _profiles.firstOrNull?['id'] as String?;
           }

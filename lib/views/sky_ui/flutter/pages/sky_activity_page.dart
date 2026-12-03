@@ -196,13 +196,7 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
     );
   }
 
-  void _openLogs() => unawaited(
-    showSkyDrawer<void>(
-      context: context,
-      maxWidth: 640,
-      builder: (_, close) => _LogsDrawer(snapshot: _snapshot, onClose: close),
-    ),
-  );
+  void _openLogs() => unawaited(showSkyLogsDrawer(context, _snapshot));
 
   @override
   Widget build(BuildContext context) {
@@ -669,6 +663,17 @@ class _DisconnectActionsState extends State<_DisconnectActions> {
       ],
     );
   }
+}
+
+Future<void> showSkyLogsDrawer(
+  BuildContext context,
+  ValueNotifier<SkySnapshotData> snapshot,
+) async {
+  await showSkyDrawer<void>(
+    context: context,
+    maxWidth: 640,
+    builder: (_, close) => _LogsDrawer(snapshot: snapshot, onClose: close),
+  );
 }
 
 class _LogsDrawer extends StatefulWidget {
