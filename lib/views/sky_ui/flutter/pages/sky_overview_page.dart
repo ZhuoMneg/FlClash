@@ -554,13 +554,7 @@ class _TrafficCard extends StatelessWidget {
       child: Column(
         children: [
           row(true),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6.5),
-            child: ColoredBox(
-              color: theme.line,
-              child: const SizedBox(height: 1, width: double.infinity),
-            ),
-          ),
+          const SizedBox(height: 14),
           row(false),
         ],
       ),

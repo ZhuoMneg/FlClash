@@ -9,6 +9,7 @@ import 'package:rust_api/window.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'views/sky_ui/flutter/sky_native_view.dart';
+import 'views/sky_ui/flutter/tokens/sky_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,6 +20,7 @@ Future<void> main() async {
     try {
       await RustLib.init();
       await desktopWindow.ensureInitialized();
+      await desktopWindow.setTitleBarStyle(TitleBarStyle.hidden);
       await desktopWindow.setSize(const Size(1280, 820));
       await desktopWindow.setMinimumSize(const Size(380, 400));
       await desktopWindow.show();
@@ -236,9 +238,169 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     title: 'FlClash Sky UI Preview',
     color: const Color(0xff006bea),
     debugShowCheckedModeBanner: false,
-    builder: (context, _) => SkyNativeView(
-      snapshotOverride: () => _buildSnapshot(),
-      onDispatchOverride: _handleDispatch,
+    builder: (context, _) => Consumer(
+      builder: (context, ref, child) {
+        final theme = SkyThemeData.fromAppearance(
+          ref.watch(skyAppearanceProvider),
+        );
+        return ColoredBox(
+          color: theme.bg,
+          child: Column(
+            children: [
+              _SkyPreviewTitleBar(theme: theme),
+              Expanded(child: child!),
+            ],
+          ),
+        );
+      },
+      child: SkyNativeView(
+        snapshotOverride: () => _buildSnapshot(),
+        onDispatchOverride: _handleDispatch,
+      ),
     ),
   );
+}
+
+class _SkyPreviewTitleBar extends StatelessWidget {
+  const _SkyPreviewTitleBar({required this.theme});
+
+  final SkyThemeData theme;
+
+  Future<void> _toggleMaximize() async {
+    if (await desktopWindow.isMaximized()) {
+      await desktopWindow.unmaximize();
+    } else {
+      await desktopWindow.maximize();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 36,
+      child: ColoredBox(
+        color: theme.bg,
+        child: Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onPanStart: (_) => unawaited(desktopWindow.startDragging()),
+                onDoubleTap: () => unawaited(_toggleMaximize()),
+                child: const SizedBox.expand(),
+              ),
+            ),
+            _WindowControlButton(
+              theme: theme,
+              kind: _WindowCaptionKind.minimize,
+              onPressed: () => unawaited(desktopWindow.minimize()),
+            ),
+            _WindowControlButton(
+              theme: theme,
+              kind: _WindowCaptionKind.maximize,
+              onPressed: () => unawaited(_toggleMaximize()),
+            ),
+            _WindowControlButton(
+              theme: theme,
+              kind: _WindowCaptionKind.close,
+              isClose: true,
+              onPressed: () => unawaited(desktopWindow.close()),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+enum _WindowCaptionKind { minimize, maximize, close }
+
+class _WindowControlButton extends StatefulWidget {
+  const _WindowControlButton({
+    required this.theme,
+    required this.kind,
+    required this.onPressed,
+    this.isClose = false,
+  });
+
+  final SkyThemeData theme;
+  final _WindowCaptionKind kind;
+  final VoidCallback onPressed;
+  final bool isClose;
+
+  @override
+  State<_WindowControlButton> createState() => _WindowControlButtonState();
+}
+
+class _WindowControlButtonState extends State<_WindowControlButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final background = _hovered
+        ? (widget.isClose ? const Color(0xffe11d48) : widget.theme.panelHover)
+        : const Color(0x00000000);
+    final foreground = _hovered && widget.isClose
+        ? const Color(0xffffffff)
+        : widget.theme.ink2;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onPressed,
+        child: SizedBox(
+          width: 44,
+          height: 36,
+          child: ColoredBox(
+            color: background,
+            child: Center(
+              child: CustomPaint(
+                size: const Size(10, 10),
+                painter: _WindowCaptionPainter(
+                  kind: widget.kind,
+                  color: foreground,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WindowCaptionPainter extends CustomPainter {
+  const _WindowCaptionPainter({required this.kind, required this.color});
+
+  final _WindowCaptionKind kind;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.square;
+
+    switch (kind) {
+      case _WindowCaptionKind.minimize:
+        canvas.drawLine(
+          Offset(0, size.height / 2),
+          Offset(size.width, size.height / 2),
+          paint,
+        );
+      case _WindowCaptionKind.maximize:
+        canvas.drawRect(Rect.fromLTWH(0.5, 0.5, size.width - 1, size.height - 1), paint);
+      case _WindowCaptionKind.close:
+        canvas.drawLine(Offset.zero, Offset(size.width, size.height), paint);
+        canvas.drawLine(Offset(size.width, 0), Offset(0, size.height), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WindowCaptionPainter oldDelegate) =>
+      oldDelegate.kind != kind || oldDelegate.color != color;
 }
