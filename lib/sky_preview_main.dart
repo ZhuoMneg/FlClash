@@ -1008,14 +1008,25 @@ rules:
         final theme = SkyThemeData.fromAppearance(
           ref.watch(skyAppearanceProvider),
         );
-        return ColoredBox(
-          color: theme.bg,
-          child: Column(
-            children: [
-              _SkyPreviewTitleBar(theme: theme),
-              Expanded(child: child!),
-            ],
-          ),
+        final media = MediaQuery.of(context);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            MediaQuery(
+              data: media.copyWith(
+                padding: media.padding.copyWith(
+                  top: math.max(media.padding.top, 36),
+                ),
+              ),
+              child: child!,
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: _SkyPreviewTitleBar(theme: theme),
+            ),
+          ],
         );
       },
       child: SkyNativeView(
@@ -1043,36 +1054,33 @@ class _SkyPreviewTitleBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       height: 36,
-      child: ColoredBox(
-        color: theme.bg,
-        child: Row(
-          children: [
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onPanStart: (_) => unawaited(desktopWindow.startDragging()),
-                onDoubleTap: () => unawaited(_toggleMaximize()),
-                child: const SizedBox.expand(),
-              ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanStart: (_) => unawaited(desktopWindow.startDragging()),
+              onDoubleTap: () => unawaited(_toggleMaximize()),
+              child: const SizedBox.expand(),
             ),
-            _WindowControlButton(
-              theme: theme,
-              kind: _WindowCaptionKind.minimize,
-              onPressed: () => unawaited(desktopWindow.minimize()),
-            ),
-            _WindowControlButton(
-              theme: theme,
-              kind: _WindowCaptionKind.maximize,
-              onPressed: () => unawaited(_toggleMaximize()),
-            ),
-            _WindowControlButton(
-              theme: theme,
-              kind: _WindowCaptionKind.close,
-              isClose: true,
-              onPressed: () => unawaited(desktopWindow.close()),
-            ),
-          ],
-        ),
+          ),
+          _WindowControlButton(
+            theme: theme,
+            kind: _WindowCaptionKind.minimize,
+            onPressed: () => unawaited(desktopWindow.minimize()),
+          ),
+          _WindowControlButton(
+            theme: theme,
+            kind: _WindowCaptionKind.maximize,
+            onPressed: () => unawaited(_toggleMaximize()),
+          ),
+          _WindowControlButton(
+            theme: theme,
+            kind: _WindowCaptionKind.close,
+            isClose: true,
+            onPressed: () => unawaited(desktopWindow.close()),
+          ),
+        ],
       ),
     );
   }

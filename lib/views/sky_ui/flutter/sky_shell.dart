@@ -91,9 +91,13 @@ class SkyShell extends StatelessWidget {
             LayoutBuilder(
               builder: (context, constraints) {
                 final narrow = constraints.maxWidth <= 820;
+                final topInset = MediaQuery.paddingOf(context).top;
+                final topExtra = topInset > 0
+                    ? math.max(0.0, topInset - 12)
+                    : 0.0;
                 final pagePadding = constraints.maxWidth <= 600
-                    ? const EdgeInsets.fromLTRB(16, 16, 16, 20)
-                    : const EdgeInsets.fromLTRB(32, 24, 32, 32);
+                    ? EdgeInsets.fromLTRB(16, 16 + topExtra, 16, 20)
+                    : EdgeInsets.fromLTRB(32, 24 + topExtra, 32, 32);
                 final content = KeyedSubtree(
                   key: ValueKey(destination),
                   child: SingleChildScrollView(
@@ -109,7 +113,7 @@ class SkyShell extends StatelessWidget {
                   narrow: narrow,
                   maxHeight: math.max(
                     0,
-                    math.min(610, constraints.maxHeight - 40),
+                    math.min(610, constraints.maxHeight - 40 - topExtra),
                   ),
                 );
                 if (narrow) {
@@ -127,7 +131,7 @@ class SkyShell extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 24, 0, 0),
+                      padding: EdgeInsets.fromLTRB(16, 24 + topExtra, 0, 0),
                       child: dock,
                     ),
                     Expanded(child: content),

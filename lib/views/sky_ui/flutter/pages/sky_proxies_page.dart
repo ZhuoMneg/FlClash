@@ -8,6 +8,7 @@ import '../models/sky_snapshot.dart';
 import '../tokens/sky_theme.dart';
 import '../widgets/sky_button.dart';
 import '../widgets/sky_card.dart';
+import '../widgets/sky_chip.dart';
 import '../widgets/sky_icons.dart';
 
 typedef SkyProxiesDispatch =
@@ -72,34 +73,36 @@ class SkyProxiesPage extends StatelessWidget {
   Widget _exitBar(SkyThemeData theme) {
     final exit = currentExit(snapshot);
     final dim = theme.textStyle(size: 13, color: theme.ink3);
-    final copy = Text.rich(
-      TextSpan(
-        style: dim,
-        children: [
-          WidgetSpan(
-            alignment: PlaceholderAlignment.baseline,
-            baseline: TextBaseline.alphabetic,
-            child: Text('当前出口 · ${exit.mode}模式', style: dim),
-          ),
-          const WidgetSpan(
-            alignment: PlaceholderAlignment.baseline,
-            baseline: TextBaseline.alphabetic,
-            child: SizedBox(width: 12),
-          ),
+    final detailParts = exit.detail.split(' · ');
+    final shortDetail = detailParts.length > 1
+        ? detailParts.last.trim()
+        : exit.detail;
+    final copy = Wrap(
+      spacing: 10,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        SkyChip(label: exit.mode, tone: SkyChipTone.accent),
+        Text.rich(
           TextSpan(
-            text: exit.name,
-            style: theme.textStyle(size: 14, weight: 700),
+            style: dim,
+            children: [
+              TextSpan(
+                text: exit.name,
+                style: theme.textStyle(size: 14, weight: 700),
+              ),
+              if (shortDetail.isNotEmpty) ...[
+                const WidgetSpan(
+                  alignment: PlaceholderAlignment.baseline,
+                  baseline: TextBaseline.alphabetic,
+                  child: SizedBox(width: 10),
+                ),
+                TextSpan(text: shortDetail),
+              ],
+            ],
           ),
-          if (exit.detail.isNotEmpty) ...[
-            const WidgetSpan(
-              alignment: PlaceholderAlignment.baseline,
-              baseline: TextBaseline.alphabetic,
-              child: SizedBox(width: 12),
-            ),
-            TextSpan(text: exit.detail),
-          ],
-        ],
-      ),
+        ),
+      ],
     );
     final control = _exitIp(theme, exit.ip);
     return Container(

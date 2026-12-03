@@ -188,7 +188,7 @@ void main() {
     (tester) async {
       final ip = _key('sky-proxies-exit-ip');
       await _pumpPage(tester, _snapshot(), dispatch);
-      expect(find.text('当前出口 · 规则模式'), findsOneWidget);
+      expect(find.text('规则'), findsOneWidget);
       expect(find.text(_ip), findsOneWidget);
       await tester.tap(ip);
       expect(calls.removeLast(), [
