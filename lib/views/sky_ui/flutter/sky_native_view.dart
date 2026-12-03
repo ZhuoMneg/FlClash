@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge.dart';
 import 'models/sky_snapshot.dart';
+import 'pages/sky_activity_page.dart';
 import 'pages/sky_overview_page.dart';
 import 'pages/sky_profiles_page.dart';
 import 'pages/sky_proxies_page.dart';
@@ -68,6 +69,8 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     'profileGetUrl',
     'profileDelete',
     'ruleAdd',
+    'closeConn',
+    'closeAll',
   };
 
   final _textController = TextEditingController();
@@ -78,6 +81,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   late SkySnapshotData _snapshot;
   late final Timer _timer;
   bool _hasBridgeSnapshot = false;
+  bool _pollingActivity = false;
   bool _pollingTunnel = false;
   bool _refreshScheduled = false;
   String _segment = 'rule';
@@ -91,6 +95,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     _snapshot = _readSnapshot();
     _loadProxyFavorites();
     _loadImportedRules();
+    if (_showsBridgeActivity) scheduleMicrotask(_pollActivity);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
 
@@ -134,7 +139,11 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   bool get _usesSnapshot =>
       _destination == SkyDestination.overview ||
       _destination == SkyDestination.proxies ||
-      _destination == SkyDestination.profiles;
+      _destination == SkyDestination.profiles ||
+      _destination == SkyDestination.activity;
+
+  bool get _showsBridgeActivity =>
+      _destination == SkyDestination.activity && _hasBridgeSnapshot;
 
   void _refreshSnapshot() {
     if (mounted && _usesSnapshot) {
@@ -180,14 +189,24 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   void _scheduleRefresh() {
     if (_refreshScheduled) return;
     _refreshScheduled = true;
-    scheduleMicrotask(() {
+    void refresh() {
       _refreshScheduled = false;
       _refreshSnapshot();
-    });
+    }
+
+    if (_showsBridgeActivity) {
+      WidgetsBinding.instance.scheduleFrameCallback((_) => refresh());
+    } else {
+      scheduleMicrotask(refresh);
+    }
   }
 
   void _tick() {
     if (!_usesSnapshot) return;
+    if (_showsBridgeActivity) {
+      unawaited(_pollActivity());
+      return;
+    }
     _refreshSnapshot();
     if (_destination == SkyDestination.overview &&
         widget.snapshotOverride == null &&
@@ -197,6 +216,19 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
         _snapshot.activeProfileId == _snapshot.tunnel.profileId &&
         !_pollingTunnel) {
       unawaited(_pollTunnel());
+    }
+  }
+
+  Future<void> _pollActivity() async {
+    if (!mounted || !_showsBridgeActivity || _pollingActivity) return;
+    _pollingActivity = true;
+    try {
+      await _bridge.dispatch('refresh', const {'page': 'activity'});
+    } catch (_) {
+      // Keep the last snapshot until the next poll when the core reconnects.
+    } finally {
+      _pollingActivity = false;
+      if (mounted && _showsBridgeActivity) _scheduleRefresh();
     }
   }
 
@@ -235,6 +267,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     });
     _loadProxyFavorites();
     _loadImportedRules();
+    if (_showsBridgeActivity) unawaited(_pollActivity());
   }
 
   Future<Object?> _dispatch(
@@ -427,6 +460,11 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       ref.listen(pendingDelayTestsProvider, (_, _) => _scheduleRefresh());
       ref.listen(currentProfileProvider, (_, _) => _scheduleRefresh());
     }
+    if (_showsBridgeActivity) {
+      ref.listen(requestsProvider, (_, _) => _scheduleRefresh());
+      ref.listen(dnsQueriesProvider, (_, _) => _scheduleRefresh());
+      ref.listen(logsProvider, (_, _) => _scheduleRefresh());
+    }
     if (_destination == SkyDestination.profiles && _hasBridgeSnapshot) {
       final profileId = ref.watch(currentProfileIdProvider);
       ref.listen(profilesProvider, (_, _) => _scheduleRefresh());
@@ -484,6 +522,11 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
                 SkyDestination.profiles => SkyProfilesPage(
                   snapshot: _snapshot,
                   scriptChanges: _scriptChanges,
+                  onDispatch: (action, args) =>
+                      _dispatch(context, action, args),
+                ),
+                SkyDestination.activity => SkyActivityPage(
+                  snapshot: _snapshot,
                   onDispatch: (action, args) =>
                       _dispatch(context, action, args),
                 ),

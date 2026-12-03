@@ -68,6 +68,157 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
   final _profileTimers = <Timer, Completer<void>>{};
   final _disabledRuleIds = <String, Set<Object?>>{};
   int _nextRuleId = 1;
+  final _connections = <Map<String, Object?>>[
+    {
+      'id': 'conn-1',
+      'app': 'Chrome',
+      'host': 'api.github.com',
+      'net': 'TCP',
+      'rule': 'DOMAIN-SUFFIX,github.com',
+      'chain': 'Proxy',
+      'node': 'HK-01 专线',
+      'kind': 'proxy',
+      'down': 3244288,
+      'up': 413024,
+      'downRate': 48000,
+      'upRate': 7200,
+      'age': '125s',
+      'src': '192.168.1.10:51234',
+    },
+    {
+      'id': 'conn-2',
+      'app': 'Firefox',
+      'host': 'www.cloudflare.com',
+      'net': 'TCP',
+      'rule': 'MATCH',
+      'chain': 'DIRECT',
+      'node': 'DIRECT',
+      'kind': 'direct',
+      'down': 7824000,
+      'up': 524800,
+      'downRate': 32000,
+      'upRate': 2600,
+      'age': '302s',
+      'src': '192.168.1.10:51235',
+    },
+    {
+      'id': 'conn-3',
+      'app': 'Terminal',
+      'host': 'home.example.net',
+      'net': 'UDP',
+      'rule': 'DOMAIN,home.example.net',
+      'chain': 'Tunnel',
+      'node': '__HOME_ROUTER_WG__',
+      'kind': 'wg',
+      'down': 1524000,
+      'up': 382000,
+      'downRate': 16000,
+      'upRate': 5000,
+      'age': '68s',
+      'src': '192.168.1.10:51236',
+    },
+    {
+      'id': 'conn-4',
+      'app': 'Browser',
+      'host': 'ads.example.org',
+      'net': 'TCP',
+      'rule': 'DOMAIN-KEYWORD,ads',
+      'chain': 'REJECT',
+      'node': 'REJECT',
+      'kind': 'reject',
+      'down': 0,
+      'up': 0,
+      'downRate': 0,
+      'upRate': 0,
+      'age': '3s',
+      'src': '192.168.1.10:51237',
+    },
+  ];
+  final _history = <Map<String, Object?>>[
+    {
+      'id': 'history-1',
+      'app': 'Chrome',
+      'host': 'docs.example.com',
+      'net': 'TCP',
+      'rule': 'MATCH',
+      'chain': 'Proxy',
+      'node': 'JP-Tokyo 02',
+      'kind': 'proxy',
+      'down': 2544000,
+      'up': 193000,
+      'downRate': 0,
+      'upRate': 0,
+      'age': '14:20:16',
+      'src': '192.168.1.10:51001',
+    },
+    {
+      'id': 'history-2',
+      'app': 'System',
+      'host': 'update.example.net',
+      'net': 'TCP',
+      'rule': 'MATCH',
+      'chain': 'DIRECT',
+      'node': 'DIRECT',
+      'kind': 'direct',
+      'down': 524288,
+      'up': 4096,
+      'downRate': 0,
+      'upRate': 0,
+      'age': '14:19:02',
+      'src': '192.168.1.10:51002',
+    },
+  ];
+  static const _dnsList = <Map<String, Object?>>[
+    {
+      'time': '14:23:10',
+      'domain': 'example.com',
+      'qtype': 'A',
+      'answer': '93.184.215.14',
+      'server': '1.1.1.1',
+      'ms': 24,
+    },
+    {
+      'time': '14:23:05',
+      'domain': 'github.com',
+      'qtype': 'AAAA',
+      'answer': '2606:50c0:8000::153',
+      'server': '8.8.8.8',
+      'ms': 37,
+    },
+    {
+      'time': '14:22:58',
+      'domain': 'cloudflare.com',
+      'qtype': 'A',
+      'answer': '104.16.132.229',
+      'server': '1.1.1.1',
+      'ms': 19,
+    },
+    {
+      'time': '14:22:40',
+      'domain': 'home.example.net',
+      'qtype': 'A',
+      'answer': '192.168.1.20',
+      'server': '192.168.1.1',
+      'ms': 4,
+    },
+  ];
+  static const _logs = <Map<String, Object?>>[
+    {'time': '14:23:10', 'lv': 'info', 'msg': 'DNS query example.com resolved'},
+    {'time': '14:23:08', 'lv': 'debug', 'msg': 'Connecting to api.github.com'},
+    {'time': '14:23:04', 'lv': 'info', 'msg': 'Proxy connection established'},
+    {'time': '14:22:57', 'lv': 'warn', 'msg': 'DNS upstream responded slowly'},
+    {
+      'time': '14:22:45',
+      'lv': 'error',
+      'msg': 'Connection to ads.example.org rejected',
+    },
+    {
+      'time': '14:22:30',
+      'lv': 'debug',
+      'msg': 'Refreshing connection statistics',
+    },
+    {'time': '14:22:01', 'lv': 'info', 'msg': 'Kernel started successfully'},
+  ];
   final _rules = <Map<String, Object?>>[
     {
       'id': 'docs',
@@ -201,6 +352,18 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
         _down = (3100000 + 1700000 * math.sin(timer.tick / 7)).round();
         _totalUp += _up;
         _totalDown += _down;
+        for (final connection in _connections) {
+          final downRate = connection['downRate']! as int;
+          final upRate = connection['upRate']! as int;
+          final nextDown = downRate == 0
+              ? 0
+              : downRate + (timer.tick % 5 - 2) * 100;
+          final nextUp = upRate == 0 ? 0 : upRate + (timer.tick % 3 - 1) * 50;
+          connection['downRate'] = nextDown;
+          connection['upRate'] = nextUp;
+          connection['down'] = (connection['down']! as int) + nextDown;
+          connection['up'] = (connection['up']! as int) + nextUp;
+        }
         if (_tunnelEnabled) {
           _tunnelReceived += _down;
           _tunnelSent += _up;
@@ -211,6 +374,8 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
 
   Map<String, Object?> _buildSnapshot() => {
     'actions': const [
+      'closeConn',
+      'closeAll',
       'power',
       'refreshExit',
       'takeover',
@@ -255,7 +420,11 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'ipv6': true,
     'ipv6ForcedByTunnel': false,
     'hideIp': _hideIp,
-    'openLogs': false,
+    'openLogs': true,
+    'conns': _connections,
+    'history': _history,
+    'dnsList': _dnsList,
+    'logs': _logs,
     'up': _up,
     'down': _down,
     'totalUp': _totalUp,
@@ -335,6 +504,20 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
   ) async {
     final enabled = args['enabled'] == true;
     switch (action) {
+      case 'closeConn':
+        final connection = _connections
+            .where((item) => item['id'] == args['id'])
+            .firstOrNull;
+        if (connection == null) return false;
+        setState(() {
+          _connections.remove(connection);
+          _history.insert(0, _closedConnection(connection));
+        });
+      case 'closeAll':
+        setState(() {
+          _history.insertAll(0, _connections.map(_closedConnection));
+          _connections.clear();
+        });
       case 'power':
         setState(() {
           _running = enabled;
@@ -467,6 +650,16 @@ rules:
         return '预览模式：已触发 $action';
     }
     return true;
+  }
+
+  Map<String, Object?> _closedConnection(Map<String, Object?> connection) {
+    final now = DateTime.now();
+    final time = [
+      now.hour,
+      now.minute,
+      now.second,
+    ].map((part) => part.toString().padLeft(2, '0')).join(':');
+    return {...connection, 'age': time, 'downRate': 0, 'upRate': 0};
   }
 
   bool _handleRuleAction(String action, Map<String, Object?> args) {

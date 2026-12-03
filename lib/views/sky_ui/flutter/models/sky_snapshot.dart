@@ -47,6 +47,10 @@ class SkySnapshotData {
     this.profiles = const [],
     this.activeProfileId,
     this.rules = const [],
+    this.conns = const [],
+    this.history = const [],
+    this.dnsList = const [],
+    this.logs = const [],
     this.profileRuleTargets = _defaultRuleTargets,
     this.tunnel = const SkyTunnelSnapshot._(),
   });
@@ -92,6 +96,14 @@ class SkySnapshotData {
       ),
       activeProfileId: data.string('activeProfileId'),
       rules: List.unmodifiable(data.objects('rules').map(SkyRuleItem._from)),
+      conns: List.unmodifiable(
+        data.objects('conns').map(SkyConnectionItem._from),
+      ),
+      history: List.unmodifiable(
+        data.objects('history').map(SkyConnectionItem._from),
+      ),
+      dnsList: List.unmodifiable(data.objects('dnsList').map(SkyDnsItem._from)),
+      logs: List.unmodifiable(data.objects('logs').map(SkyLogItem._from)),
       profileRuleTargets: data.value('profileRuleTargets') is List
           ? data.strings('profileRuleTargets')
           : _defaultRuleTargets,
@@ -129,8 +141,81 @@ class SkySnapshotData {
   final List<SkyProfileItem> profiles;
   final String? activeProfileId;
   final List<SkyRuleItem> rules;
+  final List<SkyConnectionItem> conns;
+  final List<SkyConnectionItem> history;
+  final List<SkyDnsItem> dnsList;
+  final List<SkyLogItem> logs;
   final List<String> profileRuleTargets;
   final SkyTunnelSnapshot tunnel;
+}
+
+class SkyConnectionItem {
+  SkyConnectionItem._from(_SnapshotFields data)
+    : id = data.string('id') ?? '',
+      app = data.string('app') ?? '',
+      host = data.string('host') ?? '',
+      net = data.string('net') ?? '',
+      rule = data.string('rule') ?? '',
+      chain = data.string('chain') ?? '',
+      node = data.string('node') ?? '',
+      kind = switch (data.string('kind')) {
+        'direct' => 'direct',
+        'reject' => 'reject',
+        'wg' => 'wg',
+        _ => 'proxy',
+      },
+      down = data.number('down')?.toInt() ?? 0,
+      up = data.number('up')?.toInt() ?? 0,
+      downRate = data.number('downRate')?.toInt() ?? 0,
+      upRate = data.number('upRate')?.toInt() ?? 0,
+      age = data.string('age') ?? '',
+      src = data.string('src') ?? '';
+
+  final String id;
+  final String app;
+  final String host;
+  final String net;
+  final String rule;
+  final String chain;
+  final String node;
+  final String kind;
+  final int down;
+  final int up;
+  final int downRate;
+  final int upRate;
+  final String age;
+  final String src;
+}
+
+class SkyDnsItem {
+  SkyDnsItem._from(_SnapshotFields data)
+    : time = data.string('time') ?? '',
+      domain = data.string('domain') ?? '',
+      qtype = data.string('qtype') ?? '',
+      answer = data.string('answer') ?? '',
+      server = data.string('server') ?? '',
+      ms = data.number('ms')?.toInt() ?? 0;
+
+  final String time;
+  final String domain;
+  final String qtype;
+  final String answer;
+  final String server;
+  final int ms;
+}
+
+class SkyLogItem {
+  SkyLogItem._from(_SnapshotFields data)
+    : time = data.string('time') ?? '',
+      level = switch ((data.string('lv') ?? '').trim().toLowerCase()) {
+        'warning' => 'warn',
+        final level => level,
+      },
+      msg = data.string('msg') ?? '';
+
+  final String time;
+  final String level;
+  final String msg;
 }
 
 class SkyRuleItem {

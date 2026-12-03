@@ -34,6 +34,8 @@ enum SkyIcons {
   qrCode,
   filter,
   play,
+  pause,
+  terminal,
 }
 
 class SkyIcon extends StatelessWidget {
@@ -88,6 +90,8 @@ class _SkyIconPainter extends CustomPainter {
     SkyIcons.plus: _parse(['M12 5v14M5 12h14']),
     SkyIcons.filter: _parse(['M3 4h18l-7 8v6l-4 2v-8z']),
     SkyIcons.play: _parse(['M8 5l12 7-12 7z']),
+    SkyIcons.pause: _parse(['M9 5v14M15 5v14']),
+    SkyIcons.terminal: _parse(['M4 5h16v14H4zM7 9l3 3-3 3M13 15h4']),
     SkyIcons.link: _parse([
       'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
     ]),
