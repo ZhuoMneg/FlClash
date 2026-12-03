@@ -11,6 +11,8 @@ enum SkyIcons {
   file,
   split,
   pulse,
+  sliders,
+  alert,
   tunnel,
   tunnelFilled,
   gear,
@@ -126,6 +128,8 @@ class _SkyIconPainter extends CustomPainter {
       'm3 6 3-3 3 3M15 6l3-3 3 3',
     ]),
     SkyIcons.pulse: _parse(['M3 12h4l2.5-6 5 12L17 12h4']),
+    SkyIcons.sliders: _parse(['M4 7h16M4 17h16M9 4v6M15 14v6']),
+    SkyIcons.alert: _parse(['M12 3 2 20h20z', 'M12 10v4M12 17.5h.01']),
     SkyIcons.tunnel: _parse([
       'M4 18.5V12A8 8 0 0 1 20 12V18.5A1.5 1.5 0 0 1 18.5 20H5.5A1.5 1.5 0 0 1 4 18.5Z',
       'M8.5 20V13.5A3.5 3.5 0 0 1 15.5 13.5V20',

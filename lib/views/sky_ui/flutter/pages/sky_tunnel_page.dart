@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -160,306 +161,511 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
       if (nic.isNotEmpty) nic: nic,
     };
     final active = activeProfile(snapshot);
-    final link = SkyCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          const SkyCardHeader(title: '链路状态'),
-          _Fact(label: '本机 WG 地址', value: tunnel.localIp ?? '未配置'),
-          _Fact(label: '已发现对端', value: tunnel.peer ?? '未发现'),
-          _Fact(
-            label: '最近回包',
-            value: tunnel.lastReply != null && tunnel.lastReply! > 0
-                ? _replyTime(tunnel.lastReply!)
-                : '暂无',
-          ),
-          _Fact(
-            label: '网卡状态',
-            value: [
-              if (tunnel.running && hasPeer)
-                '已就绪'
-              else if (activeDirectoryIndex != null)
-                '等待回包'
-              else if (snapshot.running && ready && tunnel.enabled)
-                '等待目录'
-              else
-                '待启用',
-              if (tunnel.errorCode?.isNotEmpty ?? false) tunnel.errorCode!,
-              if (tunnel.received > 0 || tunnel.sent > 0)
-                '已接收 ${fmtBytes(tunnel.received)} / 已发送 ${fmtBytes(tunnel.sent)}',
-            ].join(' · '),
-          ),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text('物理网卡', style: theme.textStyle(size: 13, color: theme.ink2)),
-              SkySelect<String>(
-                key: const ValueKey('sky-tunnel-nic'),
-                label: '物理网卡',
-                value: nic,
-                options: interfaces,
-                onChanged: _can('tunnelNic')
-                    ? (value) =>
-                          unawaited(_action('tunnelNic', {'name': value}))
-                    : null,
-              ),
-            ],
-          ),
-        ],
+    final directories = tunnel.directories.indexed
+        .where((entry) => entry.$2?.isNotEmpty ?? false)
+        .toList();
+    final canDiscover = snapshot.running && ready && tunnel.enabled;
+    final facts = [
+      _Fact(label: '本机 WG 地址', value: tunnel.localIp ?? '未配置'),
+      _Fact(label: '已发现对端', value: tunnel.peer ?? '未发现'),
+      _Fact(
+        label: '最近回包',
+        value: tunnel.lastReply != null && tunnel.lastReply! > 0
+            ? _replyTime(tunnel.lastReply!)
+            : '暂无',
       ),
-    );
-    final directories = tunnel.directories.indexed.where(
-      (entry) => entry.$2?.isNotEmpty ?? false,
-    );
-    final endpoints = SkyCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          const SkyCardHeader(title: '目录端点'),
-          if (directories.isEmpty)
-            Text(
-              '导入私有 JSON 后显示目录端点。',
-              style: theme.textStyle(size: 13, color: theme.ink3),
-            ),
-          for (final (index, address) in directories)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 4,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      index == 0 ? '主目录' : '备用目录 $index',
-                      style: theme.textStyle(size: 13, weight: 600),
-                    ),
-                    SkyChip(
-                      label: index == activeDirectoryIndex
-                          ? '当前命中'
-                          : index == 0
-                          ? '待命'
-                          : '备用待命',
-                      tone: index == activeDirectoryIndex
-                          ? SkyChipTone.good
-                          : SkyChipTone.neutral,
-                    ),
-                  ],
-                ),
-                SelectableRegion(
-                  selectionControls: emptyTextSelectionControls,
-                  child: Text(
-                    address!,
-                    style: theme.textStyle(size: 12, color: theme.ink2),
-                  ),
-                ),
-              ],
-            ),
-          Text(
-            directories.any((entry) => entry.$1 > 0)
-                ? '主目录超时自动切换备用'
-                : '未配置备用目录',
-            style: theme.textStyle(size: 12, color: theme.ink3),
-          ),
-        ],
+      _Fact(
+        label: '网卡状态',
+        value: [
+          if (tunnel.running && hasPeer)
+            '已就绪'
+          else if (activeDirectoryIndex != null)
+            '等待回包'
+          else if (canDiscover)
+            '等待目录'
+          else
+            '待启用',
+          if (tunnel.errorCode?.isNotEmpty ?? false) tunnel.errorCode!,
+          if (tunnel.received > 0 || tunnel.sent > 0)
+            '已接收 ${fmtBytes(tunnel.received)} / 已发送 ${fmtBytes(tunnel.sent)}',
+        ].join(' · '),
       ),
-    );
+    ];
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1104),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 16,
-          children: [
-            if (blocked)
-              SkyCard(
-                child: Wrap(
-                  spacing: 12,
-                  runSpacing: 10,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      '隧道关闭，代理流量已阻断。',
-                      style: theme.textStyle(color: theme.bad, weight: 600),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final sideBySide = width > 860;
+            final padding = EdgeInsets.symmetric(
+              horizontal: theme.compact ? 14 : 18,
+              vertical: theme.compact ? 10 : 12,
+            );
+            final identity = Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: ShapeDecoration(
+                    color: theme.tint,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(color: theme.line),
                     ),
-                    SkyButton(
-                      variant: SkyButtonVariant.danger,
+                  ),
+                  child: SkyIcon(
+                    tunnel.peer != null
+                        ? SkyIcons.tunnelFilled
+                        : SkyIcons.tunnel,
+                    size: 20,
+                    color: theme.accentInk,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, inner) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              'WireGuard 隧道',
+                              style: theme.textStyle(size: 16, weight: 700),
+                            ),
+                            SkyChip(
+                              label: status,
+                              tone: blocked
+                                  ? SkyChipTone.bad
+                                  : hasReply
+                                  ? SkyChipTone.good
+                                  : SkyChipTone.neutral,
+                              showDot: true,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              '绑定配置',
+                              style: theme.textStyle(
+                                size: 12,
+                                color: theme.ink3,
+                              ),
+                            ),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: math.min(208, inner.maxWidth),
+                              ),
+                              child: SkySelect<String>(
+                                key: const ValueKey('sky-tunnel-profile'),
+                                label: '绑定配置',
+                                value: selectedProfile,
+                                options: profiles,
+                                onChanged:
+                                    tunnel.configured && _can('tunnelBind')
+                                    ? (value) => unawaited(
+                                        _action('tunnelBind', {
+                                          'id': value.isEmpty ? null : value,
+                                        }),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                            if (!ready && active != null)
+                              Text(
+                                '活动配置 ${active.name}',
+                                style: theme.textStyle(
+                                  size: 12,
+                                  color: theme.ink3,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            );
+            final stagesWidget = Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (index, label) in [
+                  '绑定配置',
+                  '发现目录',
+                  '发现对端',
+                  '收到回包',
+                ].indexed)
+                  Expanded(
+                    child: _Stage(
+                      number: index + 1,
+                      label: label,
+                      done: stages[index],
+                      current: index == nextStage,
+                    ),
+                  ),
+              ],
+            );
+            final actions = Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                SkyButton(
+                  key: const ValueKey('sky-tunnel-refresh'),
+                  icon: const SkyIcon(SkyIcons.refresh, size: 15),
+                  onPressed:
+                      _can('tunnelRefresh') &&
+                          snapshot.running &&
+                          ready &&
+                          tunnel.enabled &&
+                          !_refreshing
+                      ? () => unawaited(_refresh())
+                      : null,
+                  child: Text(_refreshing ? '刷新中…' : '刷新对端'),
+                ),
+                SkyButton(
+                  key: const ValueKey('sky-tunnel-import'),
+                  variant: SkyButtonVariant.primary,
+                  icon: const SkyIcon(SkyIcons.plus, size: 15),
+                  onPressed: _can('tunnelImport')
+                      ? () => unawaited(_import())
+                      : null,
+                  child: const Text('导入 JSON 配置'),
+                ),
+              ],
+            );
+            final summaryContent = width > 980
+                ? Row(
+                    children: [
+                      Expanded(flex: 10, child: identity),
+                      const SizedBox(width: 16),
+                      Expanded(flex: 12, child: stagesWidget),
+                      const SizedBox(width: 16),
+                      actions,
+                    ],
+                  )
+                : width > 600
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 12,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: identity),
+                          const SizedBox(width: 16),
+                          actions,
+                        ],
+                      ),
+                      stagesWidget,
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 12,
+                    children: [identity, stagesWidget, actions],
+                  );
+            final summary = Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: theme.compact ? 14 : 18,
+                vertical: theme.compact ? 12 : 15,
+              ),
+              decoration: ShapeDecoration(
+                gradient: LinearGradient(
+                  begin: const Alignment(-0.95, -0.35),
+                  end: const Alignment(0.25, 0.35),
+                  colors: [theme.tint, theme.panel],
+                ),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(SkyThemeData.radius),
+                  side: BorderSide(color: theme.glassBorder),
+                ),
+                shadows: theme.shadowCard,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                children: [
+                  summaryContent,
+                  if (blocked)
+                    _TunnelWarning(
+                      wide: width > 600,
                       onPressed: _can('tunnelDependency')
                           ? () => unawaited(
                               _action('tunnelDependency', {'enabled': false}),
                             )
                           : null,
-                      child: const Text('关闭扩展并恢复原入口'),
                     ),
-                  ],
-                ),
+                ],
               ),
-            SkyCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 14,
-                children: [
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      SkyIcon(
-                        hasPeer ? SkyIcons.tunnelFilled : SkyIcons.tunnel,
-                        size: 26,
-                        color: theme.accentInk,
-                      ),
-                      Text(
-                        'WireGuard 隧道',
-                        style: theme.textStyle(size: 20, weight: 700),
-                      ),
-                      SkyChip(
-                        label: status,
-                        tone: blocked
-                            ? SkyChipTone.bad
-                            : hasReply
-                            ? SkyChipTone.good
-                            : SkyChipTone.neutral,
-                        showDot: true,
-                      ),
-                    ],
+            );
+            final link = _linkPanel(
+              theme: theme,
+              padding: padding,
+              width: width,
+              facts: facts,
+              nic: nic,
+              interfaces: interfaces,
+              onNicChanged: _can('tunnelNic')
+                  ? (value) => unawaited(_action('tunnelNic', {'name': value}))
+                  : null,
+            );
+            final endpoints = _endpointPanel(
+              theme: theme,
+              padding: padding,
+              width: width,
+              sideBySide: sideBySide,
+              directories: directories,
+              activeDirectoryIndex: activeDirectoryIndex,
+              canDiscover: canDiscover,
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 14,
+              children: [
+                summary,
+                if (sideBySide)
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(flex: 86, child: link),
+                        const SizedBox(width: 14),
+                        Expanded(flex: 114, child: endpoints),
+                      ],
+                    ),
+                  )
+                else
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 14,
+                    children: [link, endpoints],
                   ),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                SkyCard(
+                  padding: padding,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        '绑定配置',
-                        style: theme.textStyle(size: 13, color: theme.ink2),
+                      const _TunnelHeader(
+                        icon: SkyIcons.sliders,
+                        title: '隧道开关',
                       ),
-                      SkySelect<String>(
-                        key: const ValueKey('sky-tunnel-profile'),
-                        label: '绑定配置',
-                        value: selectedProfile,
-                        options: profiles,
-                        onChanged: tunnel.configured && _can('tunnelBind')
+                      _SwitchRow(
+                        title: 'WireGuard 隧道',
+                        subtitle: '连接家庭路由器，建立加密链路。',
+                        value: ready && tunnel.enabled,
+                        onChanged: ready && _can('tunnelToggle')
                             ? (value) => unawaited(
-                                _action('tunnelBind', {
-                                  'id': value.isEmpty ? null : value,
-                                }),
+                                _action('tunnelToggle', {'enabled': value}),
                               )
                             : null,
                       ),
-                      if (!ready && active != null)
-                        Text(
-                          '活动配置：${active.name}',
-                          style: theme.textStyle(size: 12, color: theme.ink3),
-                        ),
-                    ],
-                  ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final (index, label) in [
-                        '绑定配置',
-                        '发现目录',
-                        '发现对端',
-                        '收到回包',
-                      ].indexed)
-                        Expanded(
-                          child: _Stage(
-                            number: index + 1,
-                            label: label,
-                            done: stages[index],
-                            current: index == nextStage,
-                          ),
-                        ),
-                    ],
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      SkyButton(
-                        key: const ValueKey('sky-tunnel-refresh'),
-                        icon: const SkyIcon(SkyIcons.refresh, size: 15),
-                        onPressed:
-                            _can('tunnelRefresh') &&
-                                snapshot.running &&
-                                ready &&
-                                tunnel.enabled &&
-                                !_refreshing
-                            ? () => unawaited(_refresh())
+                      SizedBox(height: 1, child: ColoredBox(color: theme.line)),
+                      _SwitchRow(
+                        title: '隧道路由扩展',
+                        subtitle: '将绑定配置的代理流量送入隧道，隧道关闭时阻断。',
+                        value: ready && tunnel.routes,
+                        onChanged: ready && _can('tunnelDependency')
+                            ? (value) => unawaited(
+                                _action('tunnelDependency', {'enabled': value}),
+                              )
                             : null,
-                        child: Text(_refreshing ? '刷新中…' : '刷新对端'),
-                      ),
-                      SkyButton(
-                        key: const ValueKey('sky-tunnel-import'),
-                        variant: SkyButtonVariant.primary,
-                        icon: const SkyIcon(SkyIcons.plus, size: 15),
-                        onPressed: _can('tunnelImport')
-                            ? () => unawaited(_import())
-                            : null,
-                        child: const Text('导入 JSON 配置'),
                       ),
                     ],
                   ),
-                ],
-              ),
-            ),
-            if (MediaQuery.sizeOf(context).width >= 860)
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 16,
-                  children: [
-                    Expanded(child: link),
-                    Expanded(child: endpoints),
-                  ],
                 ),
-              )
-            else
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 16,
-                children: [link, endpoints],
-              ),
-            SkyCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 12,
-                children: [
-                  const SkyCardHeader(title: '隧道开关'),
-                  _SwitchRow(
-                    title: 'WireGuard 隧道',
-                    subtitle: '通过 WireGuard 建立隧道',
-                    value: ready && tunnel.enabled,
-                    onChanged: ready && _can('tunnelToggle')
-                        ? (value) => unawaited(
-                            _action('tunnelToggle', {'enabled': value}),
-                          )
-                        : null,
-                  ),
-                  _SwitchRow(
-                    title: '隧道路由扩展',
-                    subtitle: '将代理流量接入隧道',
-                    value: ready && tunnel.routes,
-                    onChanged: ready && _can('tunnelDependency')
-                        ? (value) => unawaited(
-                            _action('tunnelDependency', {'enabled': value}),
-                          )
-                        : null,
-                  ),
-                ],
-              ),
-            ),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );
   }
 }
+
+Widget _linkPanel({
+  required SkyThemeData theme,
+  required EdgeInsets padding,
+  required double width,
+  required List<_Fact> facts,
+  required String nic,
+  required Map<String, String> interfaces,
+  required ValueChanged<String>? onNicChanged,
+}) => SkyCard(
+  padding: padding,
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 10,
+    children: [
+      const _TunnelHeader(icon: SkyIcons.pulse, title: '链路状态'),
+      if (width <= 380)
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: facts,
+        )
+      else
+        Column(
+          spacing: 8,
+          children: [
+            for (var i = 0; i < facts.length; i += 2)
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: facts[i]),
+                    const SizedBox(width: 8),
+                    Expanded(child: facts[i + 1]),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      Row(
+        children: [
+          Text(
+            '物理网卡',
+            style: theme.textStyle(size: 12, weight: 600, color: theme.ink2),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 208),
+                child: SkySelect<String>(
+                  key: const ValueKey('sky-tunnel-nic'),
+                  label: '物理网卡',
+                  value: nic,
+                  options: interfaces,
+                  onChanged: onNicChanged,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      Text(
+        '切换网卡会自动重绑并重新发现对端。',
+        style: theme.textStyle(size: 12, color: theme.ink3),
+      ),
+    ],
+  ),
+);
+
+Widget _endpointPanel({
+  required SkyThemeData theme,
+  required EdgeInsets padding,
+  required double width,
+  required bool sideBySide,
+  required List<(int, String?)> directories,
+  required int? activeDirectoryIndex,
+  required bool canDiscover,
+}) => SkyCard(
+  padding: padding,
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const _TunnelHeader(icon: SkyIcons.link, title: '目录端点'),
+      const SizedBox(height: 10),
+      DecoratedBox(
+        decoration: ShapeDecoration(
+          color: theme.panel,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: theme.line),
+          ),
+        ),
+        child: ClipRSuperellipse(
+          borderRadius: BorderRadius.circular(16),
+          child: directories.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 32,
+                  ),
+                  child: Text(
+                    '导入私有 JSON 后显示目录端点。',
+                    textAlign: TextAlign.center,
+                    style: theme.textStyle(size: 13, color: theme.ink3),
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (position, entry) in directories.indexed) ...[
+                      if (position > 0)
+                        SizedBox(
+                          height: 1,
+                          child: ColoredBox(color: theme.line),
+                        ),
+                      _EndpointRow(
+                        index: entry.$1,
+                        address: entry.$2!,
+                        active: entry.$1 == activeDirectoryIndex,
+                        narrow: width <= 420,
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      ),
+      const SizedBox(height: 10),
+      if (sideBySide) const Spacer(),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: ShapeDecoration(
+          color: theme.tint,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: theme.line),
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('容灾策略', style: theme.textStyle(size: 13, weight: 650)),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${directories.length > 1 ? '主目录超时自动切换备用' : '未配置备用目录'} · 网卡切换时重绑活动目录',
+                    style: theme.textStyle(size: 12, color: theme.ink3),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            SkyChip(
+              label: activeDirectoryIndex != null
+                  ? '已生效'
+                  : canDiscover
+                  ? '无活动目录'
+                  : '待启用',
+              tone: activeDirectoryIndex != null
+                  ? SkyChipTone.accent
+                  : canDiscover
+                  ? SkyChipTone.warn
+                  : SkyChipTone.neutral,
+            ),
+          ],
+        ),
+      ),
+    ],
+  ),
+);
 
 String _errorMessage(Object error) => switch (error) {
   FormatException(:final message) => message,
@@ -479,23 +685,190 @@ String _replyTime(int timestamp) {
   return '${time.year}-${time.month.toString().padLeft(2, '0')}-${time.day.toString().padLeft(2, '0')} ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
 }
 
-class _Fact extends StatelessWidget {
-  const _Fact({required this.label, required this.value});
-  final String label;
-  final String value;
+class _TunnelWarning extends StatelessWidget {
+  const _TunnelWarning({required this.wide, required this.onPressed});
+  final bool wide;
+  final VoidCallback? onPressed;
+
   @override
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 3,
+    final message = Row(
       children: [
-        Text(label, style: theme.textStyle(size: 12, color: theme.ink3)),
-        SelectableRegion(
-          selectionControls: emptyTextSelectionControls,
-          child: Text(value, style: theme.textStyle(size: 13, weight: 600)),
+        SkyIcon(SkyIcons.alert, size: 16, color: theme.bad),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            '隧道关闭，代理流量已阻断。',
+            style: theme.textStyle(size: 13, color: theme.bad),
+          ),
         ),
       ],
+    );
+    final button = SkyButton(
+      variant: SkyButtonVariant.danger,
+      icon: const SkyIcon(SkyIcons.x, size: 15),
+      onPressed: onPressed,
+      child: const Text('关闭扩展并恢复原入口'),
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: ShapeDecoration(
+        color: theme.badBg,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+      ),
+      child: wide
+          ? Row(
+              children: [
+                Expanded(child: message),
+                const SizedBox(width: 9),
+                button,
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                message,
+                const SizedBox(height: 6),
+                Align(alignment: Alignment.centerRight, child: button),
+              ],
+            ),
+    );
+  }
+}
+
+class _TunnelHeader extends StatelessWidget {
+  const _TunnelHeader({required this.icon, required this.title});
+  final SkyIcons icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = SkyTheme.of(context);
+    return Row(
+      children: [
+        SkyIcon(icon, size: 16, color: theme.accentInk),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            title,
+            style: theme.textStyle(size: 14, weight: 600, color: theme.ink2),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Fact extends StatefulWidget {
+  const _Fact({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  State<_Fact> createState() => _FactState();
+}
+
+class _FactState extends State<_Fact> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = SkyTheme.of(context);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+        decoration: ShapeDecoration(
+          color: _hovered ? theme.panelHover : theme.panel,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: theme.line),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.label,
+              style: theme.textStyle(size: 12, color: theme.ink3),
+            ),
+            const SizedBox(height: 1),
+            SelectableRegion(
+              selectionControls: emptyTextSelectionControls,
+              child: Text(
+                widget.value,
+                style: theme.textStyle(size: 14, weight: 650, color: theme.ink),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EndpointRow extends StatelessWidget {
+  const _EndpointRow({
+    required this.index,
+    required this.address,
+    required this.active,
+    required this.narrow,
+  });
+  final int index;
+  final String address;
+  final bool active;
+  final bool narrow;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = SkyTheme.of(context);
+    final label = Text(
+      index == 0 ? '主目录' : '备用目录 $index',
+      style: theme.textStyle(size: 13, weight: 600),
+    );
+    final addressWidget = SelectableRegion(
+      selectionControls: emptyTextSelectionControls,
+      child: Text(address, style: theme.textStyle(size: 13, color: theme.ink2)),
+    );
+    final chip = SkyChip(
+      label: active
+          ? '当前命中'
+          : index == 0
+          ? '待命'
+          : '备用待命',
+      tone: active ? SkyChipTone.accent : SkyChipTone.neutral,
+    );
+    return Container(
+      constraints: const BoxConstraints(minHeight: 42),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      child: narrow
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: label),
+                    const SizedBox(width: 8),
+                    chip,
+                  ],
+                ),
+                const SizedBox(height: 4),
+                addressWidget,
+              ],
+            )
+          : Row(
+              children: [
+                label,
+                const SizedBox(width: 8),
+                Expanded(child: addressWidget),
+                const SizedBox(width: 8),
+                chip,
+              ],
+            ),
     );
   }
 }
@@ -540,6 +913,7 @@ class _Stage extends StatelessWidget {
                         ),
                 ),
               ),
+              const SizedBox(width: 3),
               Container(
                 width: 26,
                 height: 26,
@@ -570,6 +944,7 @@ class _Stage extends StatelessWidget {
                         ),
                       ),
               ),
+              const SizedBox(width: 3),
               Expanded(
                 child: SizedBox(
                   height: 2,
@@ -611,24 +986,27 @@ class _SwitchRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
-    return Row(
-      spacing: 12,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 3,
-            children: [
-              Text(title, style: theme.textStyle(weight: 600)),
-              Text(
-                subtitle,
-                style: theme.textStyle(size: 12, color: theme.ink3),
-              ),
-            ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Row(
+        spacing: 12,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 2,
+              children: [
+                Text(title, style: theme.textStyle(weight: 600)),
+                Text(
+                  subtitle,
+                  style: theme.textStyle(size: 12, color: theme.ink3),
+                ),
+              ],
+            ),
           ),
-        ),
-        SkySwitch(label: title, value: value, onChanged: onChanged),
-      ],
+          SkySwitch(label: title, value: value, onChanged: onChanged),
+        ],
+      ),
     );
   }
 }

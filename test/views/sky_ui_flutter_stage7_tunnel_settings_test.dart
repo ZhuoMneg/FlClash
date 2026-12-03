@@ -7,6 +7,9 @@ import 'package:fl_clash/views/sky_ui/flutter/pages/sky_tunnel_page.dart';
 import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
 import 'package:fl_clash/views/sky_ui/flutter/tokens/sky_theme.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_button.dart';
+import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_card.dart';
+import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_chip.dart';
+import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_icons.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_input.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_switch.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_toast.dart';
@@ -144,17 +147,37 @@ void main() {
 
       await show({});
       expect(find.text('未配置隧道'), findsOneWidget);
+      expect(find.text('导入私有 JSON 后显示目录端点。'), findsOneWidget);
+      expect(find.text('未配置备用目录 · 网卡切换时重绑活动目录'), findsOneWidget);
+      SkyChip policyChip(String label) =>
+          tester.widget<SkyChip>(find.widgetWithText(SkyChip, label));
+      expect(policyChip('待启用').tone, SkyChipTone.neutral);
       expect(
         find.byKey(const ValueKey('sky-current-destination')),
         findsNothing,
       );
       await show(_configuredTunnel(profileId: null));
       expect(find.text('未绑定配置'), findsOneWidget);
+      expect(find.textContaining('活动配置'), findsOneWidget);
+      await show({..._configuredTunnel(), 'status': {}});
+      expect(policyChip('无活动目录').tone, SkyChipTone.warn);
       await show(_configuredTunnel());
       expect(find.text('已连接'), findsOneWidget);
       expect(find.text('当前命中'), findsOneWidget);
+      expect(find.text('容灾策略'), findsOneWidget);
+      expect(find.text('主目录超时自动切换备用 · 网卡切换时重绑活动目录'), findsOneWidget);
+      expect(policyChip('已生效').tone, SkyChipTone.accent);
+      expect(find.text('切换网卡会自动重绑并重新发现对端。'), findsOneWidget);
+      expect(find.text('连接家庭路由器，建立加密链路。'), findsOneWidget);
+      expect(find.text('将绑定配置的代理流量送入隧道，隧道关闭时阻断。'), findsOneWidget);
+      Finder icon(SkyIcons glyph) => find.byWidgetPredicate(
+        (widget) => widget is SkyIcon && widget.icon == glyph,
+      );
+      expect(icon(SkyIcons.sliders), findsOneWidget);
+      expect(icon(SkyIcons.tunnelFilled), findsOneWidget);
       await show(_configuredTunnel(enabled: false, routes: true));
       expect(find.text('隧道关闭，代理流量已阻断。'), findsOneWidget);
+      expect(icon(SkyIcons.alert), findsOneWidget);
       await _tap(tester, find.text('关闭扩展并恢复原入口'));
       expect(calls.last.$1, 'tunnelDependency');
       expect(calls.last.$2, {'enabled': false});
@@ -162,29 +185,128 @@ void main() {
     },
   );
 
-  testWidgets('tunnel fits narrow and wide layouts', (tester) async {
+  testWidgets('tunnel layout follows the available page width', (tester) async {
     _viewport(tester);
-    Offset heading(String label) => tester.getTopLeft(find.text(label));
+    final page = SkyTunnelPage(
+      snapshot: SkySnapshotData.fromMap(_snapshot()),
+      onDispatch: (_, _) => null,
+    );
+    Rect label(String text) => tester.getRect(find.text(text));
+    Rect panel(String title) => tester.getRect(
+      find.ancestor(of: find.text(title), matching: find.byType(SkyCard)),
+    );
+    for (final width in [
+      1104.0,
+      981.0,
+      980.0,
+      861.0,
+      860.0,
+      601.0,
+      600.0,
+      421.0,
+      420.0,
+      381.0,
+      380.0,
+      320.0,
+    ]) {
+      await tester.pumpWidget(
+        _host(
+          Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: width, child: page),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'page width $width');
+      final binding = tester.getRect(
+        find.byKey(const ValueKey('sky-tunnel-profile')),
+      );
+      final refresh = tester.getRect(
+        find.byKey(const ValueKey('sky-tunnel-refresh')),
+      );
+      final stage = label('发现目录');
+      if (width > 980) {
+        expect(binding.right, lessThan(stage.left));
+        expect(stage.right, lessThan(refresh.left));
+        expect(refresh.top, lessThan(binding.bottom));
+      } else if (width > 600) {
+        expect(binding.right, lessThan(refresh.left));
+        expect(stage.top, greaterThan(binding.bottom));
+        expect(stage.top, greaterThan(refresh.bottom));
+      } else {
+        expect(stage.top, greaterThan(binding.bottom));
+        expect(refresh.top, greaterThan(stage.bottom));
+      }
+      final link = panel('链路状态');
+      final endpoints = panel('目录端点');
+      if (width > 860) {
+        expect(link.top, endpoints.top);
+        expect(link.bottom, endpoints.bottom);
+        expect(endpoints.left - link.right, closeTo(14, .01));
+        expect(link.width / endpoints.width, closeTo(86 / 114, .001));
+      } else {
+        expect(endpoints.top, greaterThan(link.bottom));
+        expect(endpoints.left, link.left);
+        expect(endpoints.width, link.width);
+      }
+      final primary = label('主目录');
+      final address = label('primary.example:51820');
+      if (width <= 420) {
+        expect(address.top, greaterThanOrEqualTo(primary.bottom));
+      } else {
+        expect(address.left, greaterThan(primary.right));
+        expect(label('当前命中').left, greaterThan(address.left));
+      }
+      if (width > 380) {
+        expect(label('本机 WG 地址').top, label('已发现对端').top);
+        expect(label('最近回包').top, label('网卡状态').top);
+      } else {
+        expect(label('已发现对端').top, greaterThan(label('本机 WG 地址').bottom));
+      }
+    }
+  });
+
+  testWidgets('blocked tunnel respects missing capabilities on mobile', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(320, 800));
     await tester.pumpWidget(
       _host(
         SkyTunnelPage(
-          snapshot: SkySnapshotData.fromMap(_snapshot()),
-          onDispatch: (_, _) => null,
+          snapshot: SkySnapshotData.fromMap(
+            _snapshot(
+              actions: [],
+              tunnel: _configuredTunnel(enabled: false, routes: true),
+            ),
+          ),
+          onDispatch: (_, _) => fail('unexpected tunnel action'),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(heading('链路状态').dy, heading('目录端点').dy);
-    expect(heading('链路状态').dx, lessThan(heading('目录端点').dx));
     expect(tester.takeException(), isNull);
-    tester.view.physicalSize = const Size(860, 800);
-    await tester.pumpAndSettle();
-    expect(heading('链路状态').dy, heading('目录端点').dy);
-    tester.view.physicalSize = const Size(720, 800);
-    await tester.pumpAndSettle();
-    expect(heading('目录端点').dy, greaterThan(heading('链路状态').dy));
-    expect(heading('目录端点').dx, heading('链路状态').dx);
-    expect(tester.takeException(), isNull);
+    for (final key in ['sky-tunnel-profile', 'sky-tunnel-nic']) {
+      final select = tester.widget<SkySelect<String>>(
+        find.byKey(ValueKey(key)),
+      );
+      expect(select.onChanged, isNull);
+    }
+    for (final label in ['刷新对端', '导入 JSON 配置', '关闭扩展并恢复原入口']) {
+      final button = tester.widget<SkyButton>(
+        find.widgetWithText(SkyButton, label),
+      );
+      expect(button.onPressed, isNull);
+    }
+    for (final label in ['WireGuard 隧道', '隧道路由扩展']) {
+      expect(tester.widget<SkySwitch>(_switch(label)).onChanged, isNull);
+    }
+    final warning = tester.getRect(find.text('隧道关闭，代理流量已阻断。'));
+    expect(
+      warning.top,
+      greaterThan(tester.getBottomLeft(find.text('导入 JSON 配置')).dy),
+    );
+    expect(warning.bottom, lessThan(tester.getTopLeft(find.text('链路状态')).dy));
   });
 
   testWidgets('settings respects capabilities and forced IPv6', (tester) async {
