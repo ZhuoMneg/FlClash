@@ -1,4 +1,6 @@
 import 'package:fl_clash/common/preferences.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -185,8 +187,8 @@ class SkyThemeData {
     SkyThemeMode.black => const Color(0x24ffffff),
   };
   Color get ink => isLight ? const Color(0xff0f172a) : const Color(0xffe8ebf3);
-  Color get ink2 => isLight ? const Color(0xff273549) : const Color(0xffcbd2e0);
-  Color get ink3 => isLight ? const Color(0xff475569) : const Color(0xffa9b2c5);
+  Color get ink2 => isLight ? const Color(0xff1e293b) : const Color(0xffd8dee9);
+  Color get ink3 => isLight ? const Color(0xff334155) : const Color(0xffb8c1d4);
   Color get line => switch (mode) {
     SkyThemeMode.light => const Color(0xffdceafd),
     SkyThemeMode.dark => _white.withValues(alpha: 0.07),
@@ -315,6 +317,8 @@ class SkyThemeData {
   double get routingCellVerticalInset => compact ? 3 : 5;
   double? get routingCellHeight => compact ? 37 : null;
 
+  static bool get _isWindows => defaultTargetPlatform == TargetPlatform.windows;
+
   TextStyle textStyle({
     double size = 14,
     double weight = 400,
@@ -326,13 +330,10 @@ class SkyThemeData {
   }) => TextStyle(
     inherit: false,
     color: color ?? ink,
-    fontFamily: 'Inter',
-    fontFamilyFallback: const [
-      'Noto Sans SC',
-      'PingFang SC',
-      'Microsoft YaHei UI',
-      'Segoe UI',
-    ],
+    fontFamily: _isWindows ? 'Segoe UI' : 'Inter',
+    fontFamilyFallback: _isWindows
+        ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'Inter']
+        : const ['PingFang SC', 'Noto Sans SC', 'sans-serif'],
     fontSize: _readableFontSize(size),
     fontWeight: _fontWeight(weight),
     fontFeatures: tabularFigures
@@ -351,13 +352,10 @@ class SkyThemeData {
   }) => TextStyle(
     inherit: false,
     color: color ?? ink,
-    fontFamily: 'JetBrainsMono',
-    fontFamilyFallback: const [
-      'Cascadia Mono',
-      'Consolas',
-      'Noto Sans SC',
-      'Microsoft YaHei UI',
-    ],
+    fontFamily: _isWindows ? 'Cascadia Mono' : 'JetBrainsMono',
+    fontFamilyFallback: _isWindows
+        ? const ['Consolas', 'JetBrainsMono', 'Microsoft YaHei UI']
+        : const ['PingFang SC', 'Noto Sans SC', 'monospace'],
     fontSize: size < 13 ? 13.0 : size,
     fontWeight: _fontWeight(weight),
     height: height,

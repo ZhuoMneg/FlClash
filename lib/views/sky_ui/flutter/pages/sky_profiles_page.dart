@@ -1350,19 +1350,6 @@ class _ProfileImport {
   );
 }
 
-const _yamlStyle = TextStyle(
-  inherit: false,
-  fontFamily: 'JetBrainsMono',
-  fontFamilyFallback: [
-    'Cascadia Mono',
-    'Consolas',
-    'Noto Sans SC',
-    'Microsoft YaHei UI',
-  ],
-  fontSize: 13,
-  height: 1.75,
-);
-
 const _yamlQuoted = r""""(?:\\.|[^"\\])*"|'(?:''|[^'])*'""";
 final _yamlSyntax = RegExp(
   [
@@ -1411,6 +1398,7 @@ class _YamlDrawerState extends State<_YamlDrawer> {
   List<_YamlHit> _hits = [];
   Map<int, List<_YamlHit>> _hitsByLine = {};
   int _current = -1;
+  late TextStyle _yamlStyle;
   TextScaler? _textScaler;
   double _rowHeight = 21;
   double _gutterWidth = 0;
@@ -1419,6 +1407,7 @@ class _YamlDrawerState extends State<_YamlDrawer> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _yamlStyle = SkyTheme.of(context).monoTextStyle(height: 1.75);
     final scaler = MediaQuery.textScalerOf(context);
     if (scaler == _textScaler || _lines.isEmpty) return;
     _textScaler = scaler;
@@ -1426,7 +1415,7 @@ class _YamlDrawerState extends State<_YamlDrawer> {
       textDirection: TextDirection.ltr,
       textScaler: scaler,
     );
-    painter.text = const TextSpan(text: '000000', style: _yamlStyle);
+    painter.text = TextSpan(text: '000000', style: _yamlStyle);
     painter.layout();
     _rowHeight = painter.height;
     _gutterWidth = painter.width + 12;

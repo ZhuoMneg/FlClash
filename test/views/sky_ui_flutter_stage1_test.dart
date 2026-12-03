@@ -14,6 +14,8 @@ import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_progress.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_segmented.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_switch.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_toast.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -85,8 +87,8 @@ void main() {
         expect(
           [data.ink, data.ink2, data.ink3].map((color) => color.toARGB32()),
           light
-              ? [0xff0f172a, 0xff273549, 0xff475569]
-              : [0xffe8ebf3, 0xffcbd2e0, 0xffa9b2c5],
+              ? [0xff0f172a, 0xff1e293b, 0xff334155]
+              : [0xffe8ebf3, 0xffd8dee9, 0xffb8c1d4],
         );
         expect(
           data.glassSurface.toARGB32(),
@@ -223,13 +225,6 @@ void main() {
     );
     expect((normal.routingCellHeight, compact.routingCellHeight), (null, 37));
     final style = normal.textStyle(size: 15, weight: 650, tabularFigures: true);
-    expect(style.fontFamily, 'Inter');
-    expect(style.fontFamilyFallback, [
-      'Noto Sans SC',
-      'PingFang SC',
-      'Microsoft YaHei UI',
-      'Segoe UI',
-    ]);
     expect(style.fontVariations, isNull);
     expect(style.fontFeatures, const [
       ui.FontFeature.tabularFigures(),
@@ -280,16 +275,47 @@ void main() {
     }
   });
 
-  test('monospace text uses JetBrains Mono and platform fallbacks', () {
+  test('body and monospace text use platform font stacks', () {
     const theme = SkyThemeData();
-    final style = theme.monoTextStyle();
-    expect(style.fontFamily, 'JetBrainsMono');
-    expect(style.fontFamilyFallback, [
-      'Cascadia Mono',
+    final previous = debugDefaultTargetPlatformOverride;
+    addTearDown(() => debugDefaultTargetPlatformOverride = previous);
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    final windowsBody = theme.textStyle();
+    final windowsMono = theme.monoTextStyle();
+    expect(windowsBody.fontFamily, 'Segoe UI');
+    expect(windowsBody.fontFamilyFallback, [
+      'Microsoft YaHei UI',
+      'Microsoft YaHei',
+      'Inter',
+    ]);
+    expect(windowsMono.fontFamily, 'Cascadia Mono');
+    expect(windowsMono.fontFamilyFallback, [
       'Consolas',
-      'Noto Sans SC',
+      'JetBrainsMono',
       'Microsoft YaHei UI',
     ]);
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final linuxBody = theme.textStyle();
+    final linuxMono = theme.monoTextStyle();
+    expect(linuxBody.fontFamily, 'Inter');
+    expect(linuxBody.fontFamilyFallback, [
+      'PingFang SC',
+      'Noto Sans SC',
+      'sans-serif',
+    ]);
+    expect(linuxMono.fontFamily, 'JetBrainsMono');
+    expect(linuxMono.fontFamilyFallback, [
+      'PingFang SC',
+      'Noto Sans SC',
+      'monospace',
+    ]);
+  });
+
+  test('monospace text preserves metrics, weights and colors', () {
+    const theme = SkyThemeData();
+    final style = theme.monoTextStyle();
     expect(style.fontVariations, isNull);
     expect(style.fontSize, 13);
     expect(theme.monoTextStyle(size: 12.5).fontSize, 13);
