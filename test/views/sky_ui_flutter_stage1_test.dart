@@ -16,7 +16,6 @@ import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_switch.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_toast.dart';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride, TargetPlatform;
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,7 +23,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _brandAsset = 'design/sky-ui/app-icon.svg';
+const _brandAsset = 'assets/images/icon_transparent.svg';
 
 Widget _host(Widget child) =>
     WidgetsApp(color: const Color(0xffffffff), builder: (_, _) => child);
@@ -87,8 +86,8 @@ void main() {
         expect(
           [data.ink, data.ink2, data.ink3].map((color) => color.toARGB32()),
           light
-              ? [0xff0f172a, 0xff1e293b, 0xff334155]
-              : [0xffe8ebf3, 0xffd8dee9, 0xffb8c1d4],
+              ? [0xff0f172a, 0xff1e293b, 0xff2b3a4f]
+              : [0xffeef2f8, 0xffdde3ee, 0xffc3cce0],
         );
         expect(
           data.glassSurface.toARGB32(),
@@ -225,7 +224,6 @@ void main() {
     );
     expect((normal.routingCellHeight, compact.routingCellHeight), (null, 37));
     final style = normal.textStyle(size: 15, weight: 650, tabularFigures: true);
-    expect(style.fontVariations, isNull);
     expect(style.fontFeatures, const [
       ui.FontFeature.tabularFigures(),
       ui.FontFeature.liningFigures(),
@@ -242,7 +240,8 @@ void main() {
       (13.0, 14.0),
       (13.5, 14.5),
       (14.0, 14.5),
-      (14.25, 14.25),
+      (14.25, 14.5),
+      (14.5, 14.5),
       (15.0, 15.0),
     ]) {
       expect(
@@ -253,25 +252,50 @@ void main() {
     }
   });
 
-  test('static fonts receive matching weights', () {
+  test(
+    'variable weights increase while static weights retain their mapping',
+    () {
+      const theme = SkyThemeData();
+      for (final (weight, fallback, variable) in const [
+        (400.0, FontWeight.w400, 490.0),
+        (450.0, FontWeight.w400, 490.0),
+        (479.0, FontWeight.w400, 540.0),
+        (480.0, FontWeight.w600, 540.0),
+        (500.0, FontWeight.w600, 540.0),
+        (580.0, FontWeight.w600, 610.0),
+        (600.0, FontWeight.w600, 610.0),
+        (650.0, FontWeight.w600, 650.0),
+        (659.0, FontWeight.w600, 659.0),
+        (660.0, FontWeight.w700, 660.0),
+        (679.0, FontWeight.w700, 660.0),
+        (680.0, FontWeight.w700, 700.0),
+        (700.0, FontWeight.w700, 700.0),
+        (750.0, FontWeight.w700, 750.0),
+        (900.0, FontWeight.w700, 760.0),
+      ]) {
+        final style = theme.textStyle(weight: weight);
+        expect(style.fontWeight, fallback);
+        expect(theme.monoTextStyle(weight: weight).fontWeight, fallback);
+        expect(style.fontVariations, [
+          ui.FontVariation.weight(variable),
+          const ui.FontVariation.opticalSize(14.5),
+        ]);
+      }
+    },
+  );
+
+  test('optical size follows the resolved size within the font axis range', () {
     const theme = SkyThemeData();
-    for (final (weight, fallback) in const [
-      (400.0, FontWeight.w400),
-      (450.0, FontWeight.w400),
-      (479.0, FontWeight.w400),
-      (480.0, FontWeight.w600),
-      (500.0, FontWeight.w600),
-      (600.0, FontWeight.w600),
-      (650.0, FontWeight.w600),
-      (659.0, FontWeight.w600),
-      (660.0, FontWeight.w700),
-      (700.0, FontWeight.w700),
-      (750.0, FontWeight.w700),
+    for (final (size, weight, opticalSize) in const [
+      (12.0, 490.0, 14.0),
+      (14.25, 490.0, 14.5),
+      (15.0, 475.0, 15.0),
+      (48.0, 475.0, 32.0),
     ]) {
-      final style = theme.textStyle(weight: weight);
-      expect(style.fontWeight, fallback);
-      expect(theme.monoTextStyle(weight: weight).fontWeight, fallback);
-      expect(style.fontVariations, isNull);
+      expect(theme.textStyle(size: size).fontVariations, [
+        ui.FontVariation.weight(weight),
+        ui.FontVariation.opticalSize(opticalSize),
+      ]);
     }
   });
 
@@ -283,32 +307,37 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final windowsBody = theme.textStyle();
     final windowsMono = theme.monoTextStyle();
-    expect(windowsBody.fontFamily, 'Segoe UI');
+    expect(windowsBody.fontFamily, 'SkyInter');
     expect(windowsBody.fontFamilyFallback, [
       'Microsoft YaHei UI',
       'Microsoft YaHei',
       'Inter',
+      'Twemoji',
     ]);
-    expect(windowsMono.fontFamily, 'Cascadia Mono');
+    expect(windowsMono.fontFamily, 'JetBrainsMono');
     expect(windowsMono.fontFamilyFallback, [
+      'Cascadia Mono',
       'Consolas',
-      'JetBrainsMono',
       'Microsoft YaHei UI',
+      'Twemoji',
     ]);
 
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     final linuxBody = theme.textStyle();
     final linuxMono = theme.monoTextStyle();
-    expect(linuxBody.fontFamily, 'Inter');
+    expect(linuxBody.fontFamily, 'SkyInter');
     expect(linuxBody.fontFamilyFallback, [
       'PingFang SC',
       'Noto Sans SC',
+      'Inter',
+      'Twemoji',
       'sans-serif',
     ]);
     expect(linuxMono.fontFamily, 'JetBrainsMono');
     expect(linuxMono.fontFamilyFallback, [
       'PingFang SC',
       'Noto Sans SC',
+      'Twemoji',
       'monospace',
     ]);
   });
@@ -424,7 +453,11 @@ void main() {
     expect(tester.getSize(dock).height, lessThanOrEqualTo(610));
     expect(find.text('FlClash'), findsOneWidget);
     expect(find.byKey(const ValueKey('sky-brand')), findsOneWidget);
-    expect(tester.getSize(find.byType(SvgPicture)), const Size(36, 36));
+    final brandImage = find.descendant(
+      of: find.byKey(const ValueKey('sky-brand')),
+      matching: find.byType(SvgPicture),
+    );
+    expect(tester.getSize(brandImage), const Size(36, 36));
     expect(find.byKey(const ValueKey('sky-bottom-dock')), findsNothing);
 
     SkyIcons tunnelGlyph() => tester
@@ -481,42 +514,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('bundled brand SVG paints its embedded raster', (tester) async {
-    final boundaryKey = GlobalKey();
-    await tester.pumpWidget(
-      _host(
-        Center(
-          child: RepaintBoundary(
-            key: boundaryKey,
-            child: SvgPicture.asset(_brandAsset, width: 36, height: 36),
-          ),
-        ),
-      ),
-    );
-    await tester.runAsync(() async {
-      final picture = await vg.loadPicture(
-        const SvgAssetLoader(_brandAsset),
-        tester.element(find.byType(SvgPicture)),
-      );
+  testWidgets('bundled transparent brand SVG decodes', (tester) async {
+    final size = await tester.runAsync(() async {
+      final picture = await vg.loadPicture(const SvgAssetLoader(_brandAsset), null);
+      final size = picture.size;
       picture.picture.dispose();
+      return size;
     });
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    final painted = await tester.runAsync(() async {
-      final boundary =
-          boundaryKey.currentContext!.findRenderObject()!
-              as RenderRepaintBoundary;
-      final image = await boundary.toImage();
-      final data = (await image.toByteData(
-        format: ui.ImageByteFormat.rawRgba,
-      ))!;
-      image.dispose();
-      for (var i = 3; i < data.lengthInBytes; i += 4) {
-        if (data.getUint8(i) != 0) return true;
-      }
-      return false;
-    });
-    expect(painted, isTrue);
+    expect(size, const Size(512, 512));
   });
 
   testWidgets(

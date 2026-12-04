@@ -488,58 +488,57 @@ class _SkySelectState<T> extends State<SkySelect<T>> with WidgetsBindingObserver
                       isOpen ? _close() : _open();
                     }
                   : null,
-              child: Opacity(
-                opacity: enabled ? 1 : .65,
-                child: AnimatedContainer(
-                  key: _targetKey,
-                  duration: const Duration(milliseconds: 150),
-                  constraints: const BoxConstraints(minHeight: 34),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
+              child: AnimatedContainer(
+                key: _targetKey,
+                duration: const Duration(milliseconds: 150),
+                constraints: const BoxConstraints(minHeight: 34),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: !enabled
+                      ? theme.neutralBg
+                      : (_hovering ? theme.panelHover : theme.panel),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: !enabled
+                        ? theme.line
+                        : focused || isOpen || _hovering
+                        ? theme.accentInk
+                        : theme.lineStrong,
                   ),
-                  decoration: BoxDecoration(
-                    color: _hovering && enabled
-                        ? theme.panelHover
-                        : theme.panel,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: focused || isOpen || (_hovering && enabled)
-                          ? theme.accentInk
-                          : theme.lineStrong,
+                  boxShadow: enabled && (focused || isOpen)
+                      ? [BoxShadow(color: theme.focusRing, spreadRadius: 3)]
+                      : const [],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        widget.options[widget.value] ?? '',
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textStyle(
+                          size: 13,
+                          weight: 500,
+                          color: enabled ? theme.ink : theme.ink3,
+                        ),
+                      ),
                     ),
-                    boxShadow: focused || isOpen
-                        ? [BoxShadow(color: theme.focusRing, spreadRadius: 3)]
-                        : const [],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          widget.options[widget.value] ?? '',
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textStyle(
-                            size: 13,
-                            weight: 500,
-                            color: theme.ink,
-                          ),
-                        ),
+                    const SizedBox(width: 8),
+                    AnimatedRotation(
+                      turns: isOpen ? .5 : 0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: SkyThemeData.easeOut,
+                      child: SkyIcon(
+                        SkyIcons.arrowDown,
+                        size: 14,
+                        color: enabled ? theme.accentInk : theme.ink3,
                       ),
-                      const SizedBox(width: 8),
-                      AnimatedRotation(
-                        turns: isOpen ? .5 : 0,
-                        duration: const Duration(milliseconds: 180),
-                        curve: SkyThemeData.easeOut,
-                        child: SkyIcon(
-                          SkyIcons.arrowDown,
-                          size: 14,
-                          color: theme.accentInk,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),

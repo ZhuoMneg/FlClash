@@ -186,9 +186,9 @@ class SkyThemeData {
     SkyThemeMode.dark => const Color(0x26ffffff),
     SkyThemeMode.black => const Color(0x24ffffff),
   };
-  Color get ink => isLight ? const Color(0xff0f172a) : const Color(0xffe8ebf3);
-  Color get ink2 => isLight ? const Color(0xff1e293b) : const Color(0xffd8dee9);
-  Color get ink3 => isLight ? const Color(0xff334155) : const Color(0xffb8c1d4);
+  Color get ink => isLight ? const Color(0xff0f172a) : const Color(0xffeef2f8);
+  Color get ink2 => isLight ? const Color(0xff1e293b) : const Color(0xffdde3ee);
+  Color get ink3 => isLight ? const Color(0xff2b3a4f) : const Color(0xffc3cce0);
   Color get line => switch (mode) {
     SkyThemeMode.light => const Color(0xffdceafd),
     SkyThemeMode.dark => _white.withValues(alpha: 0.07),
@@ -327,22 +327,35 @@ class SkyThemeData {
     double? letterSpacing,
     double height = 1.5,
     TextLeadingDistribution leadingDistribution = TextLeadingDistribution.even,
-  }) => TextStyle(
-    inherit: false,
-    color: color ?? ink,
-    fontFamily: _isWindows ? 'Segoe UI' : 'Inter',
-    fontFamilyFallback: _isWindows
-        ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'Inter']
-        : const ['PingFang SC', 'Noto Sans SC', 'sans-serif'],
-    fontSize: _readableFontSize(size),
-    fontWeight: _fontWeight(weight),
-    fontFeatures: tabularFigures
-        ? const [FontFeature.tabularFigures(), FontFeature.liningFigures()]
-        : null,
-    letterSpacing: letterSpacing,
-    height: height,
-    leadingDistribution: leadingDistribution,
-  );
+  }) {
+    final resolvedSize = _readableFontSize(size);
+    return TextStyle(
+      inherit: false,
+      color: color ?? ink,
+      fontFamily: 'SkyInter',
+      fontFamilyFallback: _isWindows
+          ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'Inter', 'Twemoji']
+          : const [
+              'PingFang SC',
+              'Noto Sans SC',
+              'Inter',
+              'Twemoji',
+              'sans-serif',
+            ],
+      fontSize: resolvedSize,
+      fontWeight: _fontWeight(weight),
+      fontVariations: [
+        FontVariation.weight(_variableWeight(weight, resolvedSize)),
+        FontVariation.opticalSize(resolvedSize.clamp(14.0, 32.0)),
+      ],
+      fontFeatures: tabularFigures
+          ? const [FontFeature.tabularFigures(), FontFeature.liningFigures()]
+          : null,
+      letterSpacing: letterSpacing,
+      height: height,
+      leadingDistribution: leadingDistribution,
+    );
+  }
 
   TextStyle monoTextStyle({
     double size = 13,
@@ -352,10 +365,10 @@ class SkyThemeData {
   }) => TextStyle(
     inherit: false,
     color: color ?? ink,
-    fontFamily: _isWindows ? 'Cascadia Mono' : 'JetBrainsMono',
+    fontFamily: 'JetBrainsMono',
     fontFamilyFallback: _isWindows
-        ? const ['Consolas', 'JetBrainsMono', 'Microsoft YaHei UI']
-        : const ['PingFang SC', 'Noto Sans SC', 'monospace'],
+        ? const ['Cascadia Mono', 'Consolas', 'Microsoft YaHei UI', 'Twemoji']
+        : const ['PingFang SC', 'Noto Sans SC', 'Twemoji', 'monospace'],
     fontSize: size < 13 ? 13.0 : size,
     fontWeight: _fontWeight(weight),
     height: height,
@@ -364,9 +377,17 @@ class SkyThemeData {
   static double _readableFontSize(double size) => switch (size) {
     <= 12 => 13.0,
     <= 13 => 14.0,
-    <= 14 => 14.5,
+    <= 14.5 => 14.5,
     _ => size,
   };
+
+  static double _variableWeight(double weight, double resolvedSize) =>
+      switch (weight) {
+        <= 450 => resolvedSize <= 14.5 ? 490.0 : 475.0,
+        < 580 => 540.0,
+        < 680 => weight.clamp(610.0, 660.0),
+        _ => weight.clamp(700.0, 760.0),
+      };
 
   static FontWeight _fontWeight(double weight) => switch (weight) {
     < 480 => FontWeight.w400,

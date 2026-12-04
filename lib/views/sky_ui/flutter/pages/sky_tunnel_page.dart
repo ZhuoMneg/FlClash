@@ -193,6 +193,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
     final hasPeer = canDiscover && tunnel.running && error.isEmpty &&
         (tunnel.peer?.trim().isNotEmpty ?? false);
     final hasReply = hasPeer && (tunnel.lastReply ?? 0) > 0;
+    final nicReady = hasReply;
     final blocked = ready && !tunnel.enabled && tunnel.routes;
     final (status, tone) = error.isNotEmpty
         ? ('网卡错误 · $error', SkyChipTone.bad)
@@ -231,6 +232,8 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
     final directories = tunnel.directories.indexed
         .where((entry) => entry.$2?.isNotEmpty ?? false)
         .toList();
+    final nicTraffic =
+        '↓\u00a0${_nbsp(fmtBytes(tunnel.received))} · ↑\u00a0${_nbsp(fmtBytes(tunnel.sent))}';
     final facts = [
       _Fact(label: '本机 WG 地址', value: tunnel.localIp ?? '未配置'),
       _Fact(label: '已发现对端', value: tunnel.peer ?? '未发现'),
@@ -242,8 +245,11 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
       ),
       _Fact(
         label: '网卡状态',
-        value: status,
-        detail: '累计 ↓\u00a0${_nbsp(fmtBytes(tunnel.received))} · ↑\u00a0${_nbsp(fmtBytes(tunnel.sent))}',
+        value: nicReady ? nicTraffic : status,
+        tabularFigures: nicReady,
+        detail: !nicReady && (tunnel.received > 0 || tunnel.sent > 0)
+            ? nicTraffic
+            : null,
       ),
     ];
     return Center(
@@ -475,7 +481,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
             final endpoints = _endpointPanel(
               theme: theme,
               padding: padding,
-              width: width,
+              width: sideBySide ? (width - 14) / 2 : width,
               sideBySide: sideBySide,
               directories: directories,
               activeDirectoryIndex: activeDirectoryIndex,
@@ -486,23 +492,6 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
               spacing: 14,
               children: [
                 summary,
-                if (sideBySide)
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(flex: 86, child: link),
-                        const SizedBox(width: 14),
-                        Expanded(flex: 114, child: endpoints),
-                      ],
-                    ),
-                  )
-                else
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 14,
-                    children: [link, endpoints],
-                  ),
                 SkyCard(
                   padding: padding,
                   child: Column(
@@ -536,6 +525,23 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                     ],
                   ),
                 ),
+                if (sideBySide)
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: link),
+                        const SizedBox(width: 14),
+                        Expanded(child: endpoints),
+                      ],
+                    ),
+                  )
+                else
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 14,
+                    children: [link, endpoints],
+                  ),
               ],
             );
           },
@@ -672,8 +678,7 @@ Widget _endpointPanel({
                 ),
         ),
       ),
-      const SizedBox(height: 10),
-      if (sideBySide) const Spacer(),
+      if (sideBySide) const Spacer() else const SizedBox(height: 12),
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: ShapeDecoration(
@@ -820,10 +825,12 @@ class _Fact extends StatefulWidget {
     required this.label,
     required this.value,
     this.detail,
+    this.tabularFigures = false,
   });
   final String label;
   final String value;
   final String? detail;
+  final bool tabularFigures;
 
   @override
   State<_Fact> createState() => _FactState();
@@ -839,6 +846,7 @@ class _FactState extends State<_Fact> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: Container(
+        key: ValueKey('sky-tunnel-fact-${widget.label}'),
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
         decoration: ShapeDecoration(
           color: _hovered ? theme.panelHover : theme.panel,
@@ -857,13 +865,19 @@ class _FactState extends State<_Fact> {
             const SizedBox(height: 1),
             SelectableRegion(
               selectionControls: emptyTextSelectionControls,
-              child: Text(
-                widget.value,
-                style: theme.textStyle(
-                  size: 14,
-                  weight: 650,
-                  color: theme.ink,
-                  tabularFigures: false,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  widget.value,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: theme.textStyle(
+                    size: 14,
+                    weight: 650,
+                    color: theme.ink,
+                    tabularFigures: widget.tabularFigures,
+                  ),
                 ),
               ),
             ),

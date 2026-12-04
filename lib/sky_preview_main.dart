@@ -1166,7 +1166,7 @@ class _SkyPreviewTitleBar extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: Text('业务数据仅在内存中模拟 · 主动复制会写入系统剪贴板',
                     maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: theme.ink2, fontSize: 11),
+                    style: theme.textStyle(size: 12, color: theme.ink2),
                   ),
                 ),
               ),

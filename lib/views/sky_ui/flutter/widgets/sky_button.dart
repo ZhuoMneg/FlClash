@@ -40,7 +40,7 @@ class _SkyButtonState extends State<SkyButton> {
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
     final enabled = widget.onPressed != null;
-    final (background, foreground, border) = !enabled
+    final (restingBackground, foreground, border) = !enabled
         ? (theme.panel, theme.ink3, theme.lineStrong)
         : switch (widget.variant) {
             SkyButtonVariant.primary => (
@@ -66,6 +66,15 @@ class _SkyButtonState extends State<SkyButton> {
               _hovered ? theme.bad : theme.dangerBorder,
             ),
           };
+    final background = switch (restingBackground) {
+      _ when !enabled || !_pressed => restingBackground,
+      Color(a: 0) => theme.panelHover,
+      _ => SkyThemeData.mixSrgb(
+        restingBackground,
+        theme.isLight ? const Color(0xff000000) : const Color(0xffffffff),
+        widget.variant == SkyButtonVariant.primary ? 0.12 : 0.06,
+      ),
+    };
     return FocusableActionDetector(
       enabled: enabled,
       mouseCursor: enabled
@@ -95,51 +104,48 @@ class _SkyButtonState extends State<SkyButton> {
           onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
           onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
           onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-          child: Opacity(
-            opacity: enabled && _pressed ? 0.75 : 1,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              padding: widget.padding,
-              constraints: widget.minWidth == null
-                  ? null
-                  : BoxConstraints(minWidth: widget.minWidth!),
-              decoration: BoxDecoration(
-                color: background,
-                borderRadius: BorderRadius.circular(widget.radius),
-                border: Border.all(color: _focused ? theme.accentInk : border),
-                boxShadow: enabled && widget.variant == SkyButtonVariant.primary
-                    ? [
-                        BoxShadow(
-                          color: theme.primaryShadow,
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
-                        ),
-                      ]
-                    : null,
-              ),
-              child: IconTheme.merge(
-                data: IconThemeData(color: foreground, size: 18),
-                child: DefaultTextStyle.merge(
-                  style: theme.textStyle(
-                    size: 13,
-                    weight: widget.variant == SkyButtonVariant.primary
-                        ? 600
-                        : 500,
-                    color: foreground,
-                    height: 1.2,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      if (widget.icon != null) ...[
-                        widget.icon!,
-                        const SizedBox(width: 7),
-                      ],
-                      widget.child,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: widget.padding,
+            constraints: widget.minWidth == null
+                ? null
+                : BoxConstraints(minWidth: widget.minWidth!),
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(widget.radius),
+              border: Border.all(color: _focused ? theme.accentInk : border),
+              boxShadow: enabled && widget.variant == SkyButtonVariant.primary
+                  ? [
+                      BoxShadow(
+                        color: theme.primaryShadow,
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: IconTheme.merge(
+              data: IconThemeData(color: foreground, size: 18),
+              child: DefaultTextStyle.merge(
+                style: theme.textStyle(
+                  size: 13,
+                  weight: widget.variant == SkyButtonVariant.primary
+                      ? 600
+                      : 500,
+                  color: foreground,
+                  height: 1.2,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (widget.icon != null) ...[
+                      widget.icon!,
+                      const SizedBox(width: 7),
                     ],
-                  ),
+                    widget.child,
+                  ],
                 ),
               ),
             ),

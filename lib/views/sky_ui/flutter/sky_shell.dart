@@ -123,7 +123,12 @@ class SkyShell extends StatelessWidget {
                 final dockSlot = Padding(
                   key: const ValueKey('sky-dock-slot'),
                   padding: narrow
-                      ? const EdgeInsets.fromLTRB(8, 0, 8, 8)
+                      ? EdgeInsets.fromLTRB(
+                          8,
+                          0,
+                          8,
+                          8 + MediaQuery.paddingOf(context).bottom,
+                        )
                       : EdgeInsets.fromLTRB(16, 24 + topExtra, 0, 0),
                   child: dock,
                 );
@@ -205,17 +210,21 @@ class _Dock extends StatelessWidget {
                 child: Row(
                   children: [
                     SvgPicture.asset(
-                      'design/sky-ui/app-icon.svg',
+                      'assets/images/icon_transparent.svg',
                       width: 36,
                       height: 36,
                     ),
                     const SizedBox(width: 12),
-                    Text(
-                      'FlClash',
-                      style: theme.textStyle(
-                        size: 19,
-                        weight: 750,
-                        letterSpacing: -.015 * 19,
+                    Flexible(
+                      child: Text(
+                        'FlClash',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textStyle(
+                          size: 19,
+                          weight: 750,
+                          letterSpacing: -0.2,
+                        ),
                       ),
                     ),
                   ],

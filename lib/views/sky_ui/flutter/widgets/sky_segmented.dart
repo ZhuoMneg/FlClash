@@ -110,13 +110,14 @@ class _SegmentState extends State<_Segment> {
                     ]
                   : null,
             ),
-            child: Text(
-              widget.label,
+            child: AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 150),
               style: theme.textStyle(
                 size: 13,
                 weight: widget.selected ? 600 : 500,
                 color: foreground,
               ),
+              child: Text(widget.label),
             ),
           ),
         ),

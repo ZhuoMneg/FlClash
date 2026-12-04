@@ -13,6 +13,7 @@ import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_icons.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_input.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_switch.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_toast.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -116,6 +117,11 @@ Finder _switch(String label) => find.byWidgetPredicate(
 );
 
 void main() {
+  setUpAll(() async {
+    final font = FontLoader('SkyInter')
+      ..addFont(rootBundle.load('design/sky-ui/Inter-Variable.ttf'));
+    await font.load();
+  });
   setUp(() {
     final previous = SharedPreferencesStorePlatform.instance;
     SharedPreferencesStorePlatform.instance =
@@ -162,7 +168,7 @@ void main() {
       await show({..._configuredTunnel(), 'status': {}});
       expect(policyChip('无活动目录').tone, SkyChipTone.warn);
       await show(_configuredTunnel());
-      expect(find.text('已连接'), findsWidgets);
+      expect(find.text('已连接'), findsOneWidget);
       expect(find.text('当前命中'), findsOneWidget);
       expect(find.text('容灾策略'), findsOneWidget);
       expect(find.text('主目录超时自动切换备用 · 网卡切换时重绑活动目录'), findsOneWidget);
@@ -184,6 +190,58 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('NIC tile shows traffic as the primary value after a reply', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final tunnel = _configuredTunnel();
+    final connected = tunnel['status']! as Map<String, Object?>;
+    Future<void> show(Map<String, Object?> status) async {
+      await tester.pumpWidget(
+        _host(
+          SkyTunnelPage(
+            snapshot: SkySnapshotData.fromMap(
+              _snapshot(tunnel: {...tunnel, 'status': status}),
+            ),
+            onDispatch: (_, _) => null,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final nicTile = find.byKey(const ValueKey('sky-tunnel-fact-网卡状态'));
+    List<Text> nicText() => tester
+        .widgetList<Text>(
+          find.descendant(of: nicTile, matching: find.byType(Text)),
+        )
+        .toList();
+
+    const traffic = '↓\u00a01.0\u00a0KB · ↑\u00a02.0\u00a0KB';
+    await show(connected);
+    expect(find.text('已连接'), findsOneWidget);
+    expect(find.widgetWithText(SkyChip, '已连接'), findsOneWidget);
+    final connectedText = nicText();
+    expect(connectedText.map((text) => text.data), ['网卡状态', traffic]);
+    expect(
+      connectedText[1].style!.fontFeatures,
+      contains(const FontFeature.tabularFigures()),
+    );
+
+    for (final (changes, label) in [
+      ({'running': false}, '网卡未运行'),
+      ({'errorCode': 'EIO'}, '网卡错误 · EIO'),
+    ]) {
+      await show({...connected, ...changes});
+      final inactiveText = nicText();
+      expect(inactiveText.map((text) => text.data), ['网卡状态', label, traffic]);
+      expect(inactiveText[1].style!.fontFeatures, isNull);
+
+      await show({...connected, ...changes, 'received': 0, 'sent': 0});
+      expect(nicText().map((text) => text.data), ['网卡状态', label]);
+    }
+  });
 
   testWidgets('tunnel layout follows the available page width', (tester) async {
     _viewport(tester);
@@ -243,8 +301,8 @@ void main() {
       if (width > 860) {
         expect(link.top, endpoints.top);
         expect(link.bottom, endpoints.bottom);
+        expect(link.width, endpoints.width);
         expect(endpoints.left - link.right, closeTo(14, .01));
-        expect(link.width / endpoints.width, closeTo(86 / 114, .001));
       } else {
         expect(endpoints.top, greaterThan(link.bottom));
         expect(endpoints.left, link.left);
@@ -252,19 +310,117 @@ void main() {
       }
       final primary = label('主目录');
       final address = label('primary.example:51820');
-      if (width <= 420) {
+      final endpointWidth = width > 860 ? (width - 14) / 2 : width;
+      if (endpointWidth <= 420) {
         expect(address.top, greaterThanOrEqualTo(primary.bottom));
       } else {
         expect(address.left, greaterThan(primary.right));
         expect(label('当前命中').left, greaterThan(address.left));
       }
+      Rect fact(String title) =>
+          tester.getRect(find.byKey(ValueKey('sky-tunnel-fact-$title')));
+      final local = fact('本机 WG 地址');
+      final peer = fact('已发现对端');
+      final reply = fact('最近回包');
+      final nic = fact('网卡状态');
       if (width > 380) {
-        expect(label('本机 WG 地址').top, label('已发现对端').top);
-        expect(label('最近回包').top, label('网卡状态').top);
+        expect(local.top, peer.top);
+        expect(reply.top, nic.top);
+        expect(peer.left, greaterThan(local.right));
+        expect(nic.left, greaterThan(reply.right));
+        expect(reply.top, greaterThan(local.bottom));
       } else {
-        expect(label('已发现对端').top, greaterThan(label('本机 WG 地址').bottom));
+        expect([peer.left, reply.left, nic.left], everyElement(local.left));
+        expect(peer.top, greaterThan(local.bottom));
+        expect(reply.top, greaterThan(peer.bottom));
+        expect(nic.top, greaterThan(reply.bottom));
       }
     }
+  });
+
+  testWidgets('desktop tunnel keeps peer and traffic values on one line', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(1266, 814));
+    final tunnel = _configuredTunnel();
+    final status = tunnel['status']! as Map<String, Object?>;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: WidgetsApp(
+          color: const Color(0xffffffff),
+          builder: (_, _) => SkyNativeView(
+            snapshotOverride: () => _snapshot(
+              tunnel: {
+                ...tunnel,
+                'status': {
+                  ...status,
+                  'home': 'wg.example.net:51820',
+                  'received': 659030016,
+                  'sent': 103075020,
+                },
+              },
+            ),
+            onDispatchOverride: (_, _) => null,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sky-nav-tunnel')));
+    await tester.pump();
+    final nicLabel = tester.getRect(find.text('物理网卡'));
+    final nic = tester.getRect(find.byKey(const ValueKey('sky-tunnel-nic')));
+    final help = tester.getRect(find.text('切换网卡会自动重绑并重新发现对端。'));
+    final rightFact = tester.getRect(
+      find.byKey(const ValueKey('sky-tunnel-fact-网卡状态')),
+    );
+    expect(nic.left, greaterThan(nicLabel.right));
+    expect(nic.right, closeTo(rightFact.right, 0.1));
+    expect(help.left, closeTo(nicLabel.left, 0.1));
+    expect(help.top, greaterThan(nic.bottom));
+    for (final value in [
+      'wg.example.net:51820',
+      '↓\u00a0628.5\u00a0MB · ↑\u00a098.3\u00a0MB',
+    ]) {
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(value), matching: find.byType(RichText)),
+      );
+      expect(
+        paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: value.length),
+        ),
+        hasLength(1),
+        reason: value,
+      );
+      expect(paragraph.didExceedMaxLines, isFalse, reason: value);
+      expect(
+        tester.getRect(find.text(value)).width,
+        closeTo(paragraph.size.width, 0.01),
+        reason: value,
+      );
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('tunnel facts fit at large text size on a narrow screen', (tester) async {
+    _viewport(tester, const Size(320, 800));
+    await tester.pumpWidget(
+      _host(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(320, 800), textScaler: TextScaler.linear(1.6)),
+          child: SkyTunnelPage(
+            snapshot: SkySnapshotData.fromMap(_snapshot()),
+            onDispatch: (_, _) => null,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getTopLeft(find.text('peer.example:51820')).dy,
+        greaterThan(tester.getBottomLeft(find.text('已发现对端')).dy));
   });
 
   testWidgets('blocked tunnel respects missing capabilities on mobile', (
@@ -425,11 +581,7 @@ void main() {
     final calls = <(String, Map<String, Object?>)>[];
     var web = 0;
     var home = 0;
-    var state = {
-      ..._snapshot(),
-      'systemProxy': false,
-      'tun': true,
-    };
+    var state = {..._snapshot(), 'systemProxy': false, 'tun': true};
     Future<void> confirm(Map<String, Object?> patch) async {
       state = {...state, ...patch};
       await tester.pumpWidget(
