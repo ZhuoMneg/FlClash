@@ -78,6 +78,10 @@ object NetworkObserver {
             networkInfos[network]?.dnsList = linkProperties.dnsServers
             scheduleUpdateDns()
         }
+
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            scheduleUpdateDns()
+        }
     }
 
     private val updateDnsTask = Runnable(::updateDns)
@@ -99,7 +103,7 @@ object NetworkObserver {
 
     private fun networkPriority(entry: Map.Entry<Network, NetworkInfo>): Int {
         val capabilities = connectivity?.getNetworkCapabilities(entry.key)
-        return when {
+        val transportPriority = when {
             capabilities == null -> 100
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> 90
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
@@ -113,7 +117,12 @@ object NetworkObserver {
                 capabilities.hasTransport(TRANSPORT_SATELLITE) -> 5
 
             else -> 20
-        } + entry.value.priorityPenalty
+        }
+        return dnsNetworkPriority(
+            validated = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+            transportPriority = transportPriority,
+            losingPenalty = entry.value.priorityPenalty,
+        )
     }
 
     @Synchronized

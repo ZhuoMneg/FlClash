@@ -191,11 +191,26 @@ String realTestUrl(Ref ref, [String? testUrl]) {
 }
 
 @riverpod
-int? delay(Ref ref, {required String proxyName, String? testUrl}) {
+int? delay(
+  Ref ref, {
+  required String proxyName,
+  String? testUrl,
+  String groupName = '',
+}) {
   final currentTestUrl = ref.watch(realTestUrlProvider(testUrl));
-  final proxyState = ref.watch(realSelectedProxyStateProvider(proxyName));
+  final proxyState = ref.watch(
+    realSelectedProxyStateProvider(proxyName, groupName),
+  );
   final effectiveTestUrl = proxyState.testUrl.takeFirstValid([currentTestUrl]);
-  final effectiveProxyName = proxyState.proxyName;
+  final effectiveProxyName = delayProxyKey(
+    proxyState.proxyName,
+    selectedProxyGroup(
+      proxyName,
+      groupName,
+      ref.watch(groupsProvider),
+      ref.watch(selectedMapProvider),
+    ),
+  );
   return ref.watch(
     delayDataSourceProvider.select(
       (state) => state[effectiveTestUrl]?[effectiveProxyName],
@@ -208,11 +223,23 @@ DelayTestPhase? delayTestPhase(
   Ref ref, {
   required String proxyName,
   String? testUrl,
+  String groupName = '',
 }) {
   final currentTestUrl = ref.watch(realTestUrlProvider(testUrl));
-  final proxyState = ref.watch(realSelectedProxyStateProvider(proxyName));
+  final proxyState = ref.watch(
+    realSelectedProxyStateProvider(proxyName, groupName),
+  );
   final effectiveTestUrl = proxyState.testUrl.takeFirstValid([currentTestUrl]);
-  final key = delayTestKey(effectiveTestUrl, proxyState.proxyName);
+  final key = delayTestKey(
+    effectiveTestUrl,
+    proxyState.proxyName,
+    selectedProxyGroup(
+      proxyName,
+      groupName,
+      ref.watch(groupsProvider),
+      ref.watch(selectedMapProvider),
+    ),
+  );
   return ref.watch(pendingDelayTestsProvider.select((state) => state[key]));
 }
 
@@ -233,11 +260,16 @@ Set<String> unfoldSet(Ref ref) {
 }
 
 @riverpod
-SelectedProxyState realSelectedProxyState(Ref ref, String proxyName) {
+SelectedProxyState realSelectedProxyState(
+  Ref ref,
+  String proxyName, [
+  String groupName = '',
+]) {
   final groups = ref.watch(groupsProvider);
   final selectedMap = ref.watch(selectedMapProvider);
   return computeRealSelectedProxyState(
     proxyName,
+    groupName: groupName,
     groups: groups,
     selectedMap: selectedMap,
   );

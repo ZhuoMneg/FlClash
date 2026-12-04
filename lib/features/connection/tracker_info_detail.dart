@@ -74,6 +74,7 @@ class TrackerPathSection extends ConsumerWidget {
           else
             _ProxyNodeHop(
               name: name,
+              groupName: trackerInfo.chains.elementAtOrNull(index + 1) ?? '',
               testUrl: groups
                   .getGroup(trackerInfo.chains.elementAtOrNull(index + 1) ?? '')
                   ?.testUrl,
@@ -102,6 +103,7 @@ class TrackerPathSection extends ConsumerWidget {
 
 class _ProxyNodeHop extends ConsumerWidget {
   final String name;
+  final String groupName;
 
   /// Its group's, as the proxies page tests it.
   final String? testUrl;
@@ -109,13 +111,16 @@ class _ProxyNodeHop extends ConsumerWidget {
 
   const _ProxyNodeHop({
     required this.name,
+    required this.groupName,
     required this.testUrl,
     required this.builder,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final delay = ref.watch(delayProvider(proxyName: name, testUrl: testUrl));
+    final delay = ref.watch(
+      delayProvider(proxyName: name, testUrl: testUrl, groupName: groupName),
+    );
     return builder(delay != null && delay > 0 ? delay : null);
   }
 }

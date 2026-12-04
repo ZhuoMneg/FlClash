@@ -1015,6 +1015,56 @@ void main() {
     expect(await database.clashProvidersDao.query().get(), [rules]);
   });
 
+  test(
+    'a remote shape update cannot restore a deleted or replaced source',
+    () async {
+      const before = ClashProvider(
+        id: 54,
+        label: 'Original',
+        url: 'https://example.com/old',
+      );
+      final result = before.copyWith(
+        behavior: RuleProviderBehavior.domain,
+        format: RuleProviderFormat.mrs,
+      );
+      await database.clashProvidersDao.putAll([before.toCompanion()]);
+      final renamed = before.copyWith(label: 'Renamed');
+      await database.clashProvidersDao.putAll([renamed.toCompanion()]);
+      expect(
+        await database.clashProvidersDao.updateRemoteShape(before, result),
+        1,
+      );
+      expect(await database.clashProvidersDao.query().get(), [
+        renamed.copyWith(behavior: result.behavior, format: result.format),
+      ]);
+
+      final edited = renamed.copyWith(
+        behavior: RuleProviderBehavior.ipcidr,
+        format: RuleProviderFormat.text,
+      );
+      await database.clashProvidersDao.putAll([edited.toCompanion()]);
+      expect(
+        await database.clashProvidersDao.updateRemoteShape(before, result),
+        0,
+      );
+      expect(await database.clashProvidersDao.query().get(), [edited]);
+
+      final replaced = edited.copyWith(url: 'https://example.com/new');
+      await database.clashProvidersDao.putAll([replaced.toCompanion()]);
+      expect(
+        await database.clashProvidersDao.updateRemoteShape(before, result),
+        0,
+      );
+      expect(await database.clashProvidersDao.query().get(), [replaced]);
+      await database.clashProviders.remove((row) => row.id.equals(before.id));
+      expect(
+        await database.clashProvidersDao.updateRemoteShape(before, result),
+        0,
+      );
+      expect(await database.clashProvidersDao.query().get(), isEmpty);
+    },
+  );
+
   test('database restore replaces related records', () async {
     const profile = Profile(
       id: 1,

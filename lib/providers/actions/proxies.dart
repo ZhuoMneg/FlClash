@@ -3,16 +3,22 @@ part of '../action.dart';
 class _DelayTestTarget {
   const _DelayTestTarget({
     required this.proxyName,
+    required this.groupName,
     required this.testUrl,
     required this.key,
   });
 
   final String proxyName;
+  final String groupName;
   final String testUrl;
   final String key;
 }
 
-typedef _DelayTestBatch = ({List<Proxy> proxies, String? testUrl});
+typedef _DelayTestBatch = ({
+  List<Proxy> proxies,
+  String? testUrl,
+  String groupName,
+});
 
 class _ProxySelectionState {
   _ProxySelectionState(this.confirmed);
@@ -117,7 +123,8 @@ class ProxiesAction extends _$ProxiesAction {
         return;
       }
       await _sendSelection(key, state, sequence, proxyName);
-      if (ref.read(currentProfileIdProvider) == profileId && state.latest == sequence) {
+      if (ref.read(currentProfileIdProvider) == profileId &&
+          state.latest == sequence) {
         updateGroupsDebounce();
       }
     });
@@ -130,7 +137,11 @@ class ProxiesAction extends _$ProxiesAction {
     });
   }
 
-  int _beginSelection((int?, String) key, _ProxySelectionState state, String name) {
+  int _beginSelection(
+    (int?, String) key,
+    _ProxySelectionState state,
+    String name,
+  ) {
     state.latestFailed = false;
     final sequence = ++state.latest;
     if (key.$1 case final id?) {
@@ -139,16 +150,24 @@ class ProxiesAction extends _$ProxiesAction {
     return sequence;
   }
 
-  void _rollbackSelection((int?, String) key, _ProxySelectionState state, int sequence) {
+  void _rollbackSelection(
+    (int?, String) key,
+    _ProxySelectionState state,
+    int sequence,
+  ) {
     if (state.latest != sequence) return;
     state.latestFailed = true;
     if (key.$1 case final id?) {
-      ref.read(profilesActionProvider.notifier).setSelection(id, key.$2, state.confirmed);
+      ref
+          .read(profilesActionProvider.notifier)
+          .setSelection(id, key.$2, state.confirmed);
     }
   }
 
   void _releaseSelection((int?, String) key, _ProxySelectionState state) {
-    if (!state.waiting && state.inFlight == 0 && identical(_selections[key], state)) {
+    if (!state.waiting &&
+        state.inFlight == 0 &&
+        identical(_selections[key], state)) {
       _selections.remove(key);
     }
   }
@@ -228,7 +247,12 @@ class ProxiesAction extends _$ProxiesAction {
     await _sendSelection(key, state, sequence, proxyName);
   }
 
-  Future<void> _sendSelection((int?, String) key, _ProxySelectionState state, int sequence, String proxyName) async {
+  Future<void> _sendSelection(
+    (int?, String) key,
+    _ProxySelectionState state,
+    int sequence,
+    String proxyName,
+  ) async {
     final groupName = key.$2;
     state.inFlight++;
     final ChangeProxyResult result;
@@ -245,8 +269,12 @@ class ProxiesAction extends _$ProxiesAction {
         logLevel: coreFailureLogLevel(error),
       );
       _rollbackSelection(key, state, sequence);
-      if (state.latest == sequence && ref.read(currentProfileIdProvider) == key.$1) {
-        dialogs.showBanner(currentAppLocalizations.changeProxyFailedTip, level: BannerLevel.error);
+      if (state.latest == sequence &&
+          ref.read(currentProfileIdProvider) == key.$1) {
+        dialogs.showBanner(
+          currentAppLocalizations.changeProxyFailedTip,
+          level: BannerLevel.error,
+        );
       }
       state.inFlight--;
       await _finishSelection(key, state);
@@ -257,7 +285,9 @@ class ProxiesAction extends _$ProxiesAction {
       state.confirmedSequence = sequence;
       if (state.latestFailed) {
         if (key.$1 case final id?) {
-          ref.read(profilesActionProvider.notifier).setSelection(id, groupName, proxyName);
+          ref
+              .read(profilesActionProvider.notifier)
+              .setSelection(id, groupName, proxyName);
         }
       }
     }
@@ -266,9 +296,13 @@ class ProxiesAction extends _$ProxiesAction {
     await _finishSelection(key, state);
   }
 
-  Future<void> _finishSelection((int?, String) key, _ProxySelectionState state) async {
+  Future<void> _finishSelection(
+    (int?, String) key,
+    _ProxySelectionState state,
+  ) async {
     if (state.waiting || state.inFlight != 0) return;
-    final effects = state.effectsPending && ref.read(currentProfileIdProvider) == key.$1;
+    final effects =
+        state.effectsPending && ref.read(currentProfileIdProvider) == key.$1;
     state.effectsPending = false;
     _releaseSelection(key, state);
     if (!effects) return;
@@ -305,10 +339,12 @@ class ProxiesAction extends _$ProxiesAction {
       if (ruleSet != null && !await clashProvidersAction.syncRemote(ruleSet)) {
         return;
       }
-      await _core.updateExternalProvider(provider.name);
+      await _core.updateExternalProvider(provider.name, type: provider.type);
       ref
           .read(providersProvider.notifier)
-          .setProvider(await _core.getExternalProvider(provider.name));
+          .setProvider(
+            await _core.getExternalProvider(provider.name, type: provider.type),
+          );
     } finally {
       if (operation != null) {
         ref
@@ -331,11 +367,14 @@ class ProxiesAction extends _$ProxiesAction {
     try {
       await _core.sideLoadExternalProvider(
         providerName: provider.name,
+        type: provider.type,
         data: data,
       );
       ref
           .read(providersProvider.notifier)
-          .setProvider(await _core.getExternalProvider(provider.name));
+          .setProvider(
+            await _core.getExternalProvider(provider.name, type: provider.type),
+          );
     } finally {
       if (operation != null) {
         ref
@@ -376,20 +415,31 @@ class ProxiesAction extends _$ProxiesAction {
     dialogs.showBanner(appLocalizations.addedToLocalProxies(name));
   }
 
-  Future<void> proxyDelayTest(Proxy proxy, [String? testUrl]) {
+  Future<void> proxyDelayTest(
+    Proxy proxy, [
+    String? testUrl,
+    String groupName = '',
+  ]) {
     return _runDelayTests([
-      (proxies: [proxy], testUrl: testUrl),
+      (proxies: [proxy], testUrl: testUrl, groupName: groupName),
     ]);
   }
 
-  Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
-    await _runDelayTests([(proxies: proxies, testUrl: testUrl)]);
+  Future<void> delayTest(
+    List<Proxy> proxies, [
+    String? testUrl,
+    String groupName = '',
+  ]) async {
+    await _runDelayTests([
+      (proxies: proxies, testUrl: testUrl, groupName: groupName),
+    ]);
     ref.read(sortNumProvider.notifier).add();
   }
 
   Future<void> delayTestGroups(List<Group> groups) async {
     await _runDelayTests([
-      for (final group in groups) (proxies: group.all, testUrl: group.testUrl),
+      for (final group in groups)
+        (proxies: group.all, testUrl: group.testUrl, groupName: group.name),
     ]);
     ref.read(sortNumProvider.notifier).add();
   }
@@ -413,6 +463,7 @@ class ProxiesAction extends _$ProxiesAction {
       await delayTest(
         group.all.whereMatches(query, (proxy) => proxy.searchFields).toList(),
         group.testUrl,
+        group.name,
       );
     } finally {
       testing.stop(groupName);
@@ -433,6 +484,7 @@ class ProxiesAction extends _$ProxiesAction {
       for (final proxy in batch.proxies) {
         final state = computeRealSelectedProxyState(
           proxy.name,
+          groupName: batch.groupName,
           groups: groups,
           selectedMap: selectedMap,
         );
@@ -440,13 +492,20 @@ class ProxiesAction extends _$ProxiesAction {
           continue;
         }
         final currentTestUrl = state.testUrl.takeFirstValid([fallbackTestUrl]);
-        final key = delayTestKey(currentTestUrl, state.proxyName);
+        final groupName = selectedProxyGroup(
+          proxy.name,
+          batch.groupName,
+          groups,
+          selectedMap,
+        );
+        final key = delayTestKey(currentTestUrl, state.proxyName, groupName);
         if (!seen.add(key)) {
           continue;
         }
         targets.add(
           _DelayTestTarget(
             proxyName: state.proxyName,
+            groupName: groupName,
             testUrl: currentTestUrl,
             key: key,
           ),
@@ -504,12 +563,13 @@ class ProxiesAction extends _$ProxiesAction {
       final delay = await _core.testDelay(
         TestDelayParams(
           proxyName: target.proxyName,
+          groupName: target.groupName,
           testUrl: target.testUrl,
           timeout: job.timeout.inMilliseconds,
         ),
       );
       if (!job.cancelled) {
-        setDelay(delay);
+        setDelay(delay.copyWith(groupName: target.groupName));
       }
     } catch (error) {
       if (error is CoreMethodException && error.isCoreUnavailable) {

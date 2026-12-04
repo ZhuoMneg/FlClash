@@ -55,6 +55,11 @@ func readRawConfig(path string) (*config.RawConfig, error) {
 	return unmarshalRawConfig(buf)
 }
 
+// Profiles without an explicit Geo mode use the same MMDB default as a cold start.
+func defaultProfileConfig() *config.RawConfig {
+	return config.DefaultRawConfigWithGeoMode(false)
+}
+
 func handleGetProxyDefinition(params NameParams) (map[string]any, error) {
 	name := params.Name
 	raw, err := readRawConfig(runningConfigPath())
@@ -80,9 +85,45 @@ func handleGetProxyDefinition(params NameParams) (map[string]any, error) {
 }
 
 func handleValidateConfig(params PathParams) *string {
+	if params.Effective {
+		content, err := os.ReadFile(params.Path)
+		if err == nil {
+			err = validateEffectiveConfig(string(content), params.NetworkTunnel)
+		}
+		if err != nil {
+			message := err.Error()
+			return &message
+		}
+		return nil
+	}
 	if _, err := readRawConfig(params.Path); err != nil {
 		message := err.Error()
 		return &message
+	}
+	return nil
+}
+
+func validateEffectiveConfig(document string, networkTunnel *NetworkTunnelConfig) error {
+	configMu.Lock()
+	defer configMu.Unlock()
+	raw, err := unmarshalRawConfig([]byte(document))
+	if err != nil {
+		return err
+	}
+	if networkTunnel.configured() && networkTunnel.Extension {
+		if err := extendNetworkTunnel(raw, networkTunnel); err != nil {
+			return err
+		}
+	} else {
+		blockMissingTunnelRules(raw)
+	}
+	cfg, err := config.ValidateRawConfig(raw)
+	if err != nil {
+		return err
+	}
+	defer closeNetworkTunnelCandidate(cfg)
+	if networkTunnel.configured() && networkTunnel.Extension {
+		return validateTunnelChains(raw, cfg)
 	}
 	return nil
 }
@@ -108,7 +149,7 @@ func loadConfig(path string) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := config.UnmarshalRawConfig(buf)
+	raw, err := unmarshalRawConfig(buf)
 	if err != nil {
 		return nil, err
 	}
@@ -128,14 +169,19 @@ func runningConfigPath() string {
 }
 
 func loadSetupConfig(params *SetupParams) (*config.Config, error) {
+	var cfg *config.Config
+	var err error
 	if params.NetworkTunnel.configured() && params.NetworkTunnel.Extension {
-		return loadNetworkTunnelConfig(params)
+		cfg, err = loadNetworkTunnelConfig(params)
+	} else if params.Base != nil {
+		cfg, err = loadConfigWithBase(params.Base, runningConfigPath())
+	} else {
+		cfg, err = loadConfig(runningConfigPath())
 	}
-	path := runningConfigPath()
-	if params.Base != nil {
-		return loadConfigWithBase(params.Base, path)
+	if err == nil && params.MixedPort != nil {
+		cfg.General.MixedPort = *params.MixedPort
 	}
-	return loadConfig(path)
+	return cfg, err
 }
 
 func applyConfig(params *SetupParams) error {
@@ -160,7 +206,7 @@ func applyConfig(params *SetupParams) error {
 			"config apply failed, falling back to the built-in default - no proxies will be available: %v",
 			err,
 		)
-		rawFallback := config.DefaultRawConfig()
+		rawFallback := defaultProfileConfig()
 		if params.NetworkTunnel.configured() && params.NetworkTunnel.Extension {
 			rawFallback.Rule = []string{"MATCH,REJECT"}
 		}

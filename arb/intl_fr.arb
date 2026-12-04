@@ -509,6 +509,8 @@
   "crashDetectedTip": "L’app n’a pas réussi à finir de démarrer deux fois de suite. Pour sortir de cette boucle, le profil {name} a été désélectionné et la configuration automatique a été ignorée. Vous pouvez le sélectionner de nouveau à tout moment.",
   "launchInterrupted": "Démarrage inachevé",
   "launchInterruptedTip": "L’app s’est arrêtée de façon inattendue lors de son dernier démarrage. La configuration automatique a été ignorée pour ce lancement ; vous pouvez la démarrer manuellement pour réessayer.",
+  "resetPreferences": "Réinitialiser les réglages",
+  "resetPreferencesTip": "Mettre de côté le fichier de réglages illisible et quitter ? Les profils et la base de données seront conservés.",
   "clearData": "Effacer les données",
   "textScale": "Taille du texte",
   "textScalePreview": "Le texte de l’app ressemblera à ceci",

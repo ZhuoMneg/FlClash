@@ -16,7 +16,6 @@ import 'package:path/path.dart' show join;
 
 class Request {
   static const _releasesPerPage = 100;
-  static const _releasePages = 5;
 
   late final Dio dio;
   late final Dio _clashDio;
@@ -31,6 +30,13 @@ class Request {
 
   void attach(ProviderReader read) {
     _read = read;
+  }
+
+  @visibleForTesting
+  ProviderReader? replaceReader(ProviderReader? read) {
+    final previous = _read;
+    _read = read;
+    return previous;
   }
 
   Request() {
@@ -128,8 +134,9 @@ class Request {
   /// feed answers without the hourly API quota but carries no release body,
   /// and holds only GitHub's ten newest entries, so each can be probed.
   Future<Map<String, dynamic>> newestOfAllReleases() async {
+    final eligible = <String, Map<String, dynamic>>{};
     try {
-      for (var page = 1; page <= _releasePages; page++) {
+      for (var page = 1; ; page++) {
         final response = await dio.get<List<dynamic>>(
           'https://api.github.com/repos/$repository/releases',
           queryParameters: {'per_page': _releasesPerPage, 'page': page},
@@ -145,13 +152,15 @@ class Request {
           if (releases[tag] case {
             'assets': final List<dynamic> assets,
           } when _namesChecksums(assets, tag)) {
-            return releases[tag]!;
+            eligible[tag] = releases[tag]!;
           }
         }
         if (listed.length < _releasesPerPage) {
           break;
         }
       }
+      final newest = _candidates(eligible.keys).firstOrNull;
+      if (newest != null) return eligible[newest]!;
       throw FormatException('No ${appReleaseLine.name} release in the list');
     } on DioException catch (error) {
       commonPrint.log(
@@ -163,7 +172,11 @@ class Request {
       'https://github.com/$repository/releases.atom',
       options: Options(responseType: ResponseType.plain),
     );
-    for (final tag in _candidates(releaseTagsOfFeed(response.data ?? ''))) {
+    for (final tag in _candidates({
+      ...eligible.keys,
+      ...releaseTagsOfFeed(response.data ?? ''),
+    })) {
+      if (eligible[tag] case final listed?) return listed;
       if (await _hasChecksums(tag)) return {'tag_name': tag};
     }
     throw FormatException('No ${appReleaseLine.name} release in the feed');

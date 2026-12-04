@@ -32,7 +32,9 @@ class _Entry {
 
 class _Entries {
   final byId = <String, _Entry>{};
+  final activeEntries = <_Entry>{};
   final closedOrder = Queue<String>();
+  List<TrackerInfo>? cachedHistory;
 
   /// Never before the latest start held.
   DateTime? latestStart;
@@ -70,6 +72,8 @@ class ConnectionLog {
   final _Entries _entries;
   final int revision;
   List<TrackerInfo>? _list;
+  List<TrackerInfo>? _activeList;
+  List<TrackerInfo>? _historyList;
 
   ConnectionLog(this.closedCapacity)
     : assert(closedCapacity > 0, 'a log without a cap grows without bound'),
@@ -80,6 +84,22 @@ class ConnectionLog {
 
   List<TrackerInfo> get list =>
       _list ??= List.unmodifiable(_entries.byId.values.map(_infoOf));
+
+  /// Materialize only the requested connections, in their original order.
+  List<TrackerInfo> get active {
+    if (_activeList case final cached?) return cached;
+    final entries = _entries.activeEntries.toList()..sort(_inLogOrder);
+    return _activeList = List.unmodifiable(entries.map(_infoOf));
+  }
+
+  List<TrackerInfo> get history =>
+      _historyList ??= _entries.cachedHistory ??= _closedHistory();
+
+  List<TrackerInfo> _closedHistory() {
+    final closed = _entries.closedOrder.map((id) => _entries.byId[id]!).toList()
+      ..sort(_inLogOrder);
+    return List.unmodifiable(closed.map(_infoOf));
+  }
 
   int get length => _entries.byId.length;
 
@@ -227,6 +247,7 @@ class ConnectionLog {
               entries.download[slot] == traffic.download) {
         return;
       }
+      if (entries.open[slot] == 0) entries.cachedHistory = null;
       entries.upload[slot] = traffic.upload;
       entries.download[slot] = traffic.download;
       changed = true;
@@ -440,6 +461,7 @@ class ConnectionLog {
     );
     _entries.closedOrder.add(id);
     _entries.open[entry.slot] = 0;
+    _entries.activeEntries.remove(entry);
     _record(ConnectionChangeKind.closed, id);
     return true;
   }
@@ -449,6 +471,7 @@ class ConnectionLog {
     if ((entry.info.failure != null) != (info.failure != null)) {
       entries.failed += info.failure != null ? 1 : -1;
     }
+    if (!info.isActive || !entry.info.isActive) entries.cachedHistory = null;
     entry.info = info;
     _writeTraffic(entry.slot, info);
   }
@@ -467,6 +490,7 @@ class ConnectionLog {
     if (closedOrder.length <= closedCapacity) {
       return;
     }
+    entries.cachedHistory = null;
     final trimmed = entries.trimmed;
     while (closedOrder.length > closedCapacity) {
       final id = closedOrder.removeFirst();
@@ -520,11 +544,13 @@ class ConnectionLog {
     entries.byId[trackerInfo.id] = entry;
     entries.bySlot[entry.slot] = entry;
     entries.open[entry.slot] = trackerInfo.isActive ? 1 : 0;
+    if (trackerInfo.isActive) entries.activeEntries.add(entry);
     _writeTraffic(entry.slot, trackerInfo);
     if (trackerInfo.failure != null) {
       entries.failed++;
     }
     if (!trackerInfo.isActive) {
+      entries.cachedHistory = null;
       entries.closedOrder.add(trackerInfo.id);
     }
     _record(ConnectionChangeKind.opened, trackerInfo.id);

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/adapter"
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	mihomoHttp "github.com/metacubex/mihomo/component/http"
 	"github.com/metacubex/mihomo/component/proxydialer"
 	"github.com/metacubex/mihomo/component/updater"
@@ -17,8 +18,8 @@ import (
 
 func init() {
 	mihomoHttp.TLSConfigHook = relaxCertVerify
-	adapter.UrlTestHook = func(url string, name string, delay uint16, timedOut bool) {
-		sendMessage(DelayMessage, &Delay{Url: url, Name: name, Value: delayValue(delay, timedOut)})
+	adapter.UrlTestHook = func(url string, proxy *adapter.Proxy, delay uint16, timedOut bool) {
+		publishAutomaticDelay(url, proxy, delayValue(delay, timedOut))
 	}
 	statistic.DefaultRequestNotify = func(c statistic.Tracker) {
 		notifyProbeRoute(c)
@@ -60,4 +61,32 @@ func reportDialerLoop(proxyName string) {
 	}
 	dialerLoopReports.Store(proxyName, now)
 	sendMessage(DialerLoopMessage, proxyName)
+}
+
+func automaticDelayGroups(found C.Proxy) []string {
+	var names []string
+	for groupName, proxy := range tunnel.ConfiguredProxiesSnapshot() {
+		group, ok := adapterAs[outboundgroup.ProxyGroup](proxy)
+		if !ok {
+			continue
+		}
+		for _, member := range group.Proxies() {
+			if member == found {
+				names = append(names, groupName)
+				break
+			}
+		}
+	}
+	return names
+}
+
+func publishAutomaticDelay(url string, proxy C.Proxy, value int32) {
+	groups := automaticDelayGroups(proxy)
+	if len(groups) == 0 {
+		sendMessage(DelayMessage, &Delay{Url: url, Name: proxy.Name(), Value: value})
+		return
+	}
+	for _, groupName := range groups {
+		sendMessage(DelayMessage, &Delay{Url: url, Name: proxy.Name(), GroupName: groupName, Value: value})
+	}
 }

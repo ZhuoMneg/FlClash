@@ -144,6 +144,7 @@ Map<String, Map<String, int>> trayDelays(Ref ref) {
     for (final proxy in group.all) {
       final delay = computeProxyDelayState(
         proxyName: proxy.name,
+        groupName: group.name,
         testUrl: testUrl,
         groups: allGroups,
         selectedMap: selectedMap,
@@ -215,6 +216,9 @@ SharedState sharedState(Ref ref) {
     setupParams: SetupParams(
       selectedMap: selectedMap,
       options: ref.watch(coreOptionsProvider),
+      mixedPort: ref.watch(
+        patchClashConfigProvider.select((state) => state.mixedPort),
+      ),
     ),
     vpnOptions: ref.watch(vpnOptionsProvider).value,
     mitm: ref.watch(
@@ -287,6 +291,7 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
         (await modules).bypassDomain?.applyTo(networkSetting.bypassDomain) ??
         networkSetting.bypassDomain,
     routeAddress: await routeAddress,
+    routeAddressExplicit: true,
     mtu: tun.mtu,
     congestionController: tun.congestionController,
   );

@@ -22,9 +22,11 @@ const (
 )
 
 type OutboundIpParams struct {
-	ProxyName string   `json:"proxy-name"`
-	Urls      []string `json:"urls"`
-	Timeout   int64    `json:"timeout"`
+	RequireRunning bool     `json:"require-running"`
+	GroupName      string   `json:"group-name"`
+	ProxyName      string   `json:"proxy-name"`
+	Urls           []string `json:"urls"`
+	Timeout        int64    `json:"timeout"`
 }
 
 type OutboundIpResult struct {
@@ -55,20 +57,24 @@ func handleOutboundIp(params *OutboundIpParams) *OutboundIpResult {
 	timeout := timeoutFromMillis(params.Timeout, defaultProbeTimeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	defer claimOutboundIp(epoch, cancel)()
+	release := claimOutboundIp(epoch, cancel, params.RequireRunning)
+	defer release()
+	if ctx.Err() != nil {
+		return failure(probeErrorFailed)
+	}
 
 	answers := make(chan *OutboundIpResult, len(params.Urls))
 	next := 0
 	inFlight := 0
 	start := func() {
-		if next >= len(params.Urls) || inFlight >= outboundIpConcurrency {
+		if ctx.Err() != nil || next >= len(params.Urls) || inFlight >= outboundIpConcurrency {
 			return
 		}
 		url := params.Urls[next]
 		next++
 		inFlight++
 		go func() {
-			answers <- probeOutboundIpSource(ctx, url, params.ProxyName, timeout, hits)
+			answers <- probeOutboundIpSource(ctx, url, params.ProxyName, params.GroupName, timeout, hits)
 		}()
 	}
 
@@ -95,20 +101,29 @@ func handleOutboundIp(params *OutboundIpParams) *OutboundIpResult {
 
 var (
 	outboundIpClaimsMu sync.Mutex
-	outboundIpClaims   = map[*context.CancelFunc]uint64{}
+	outboundIpClaims   = map[*context.CancelFunc]outboundClaim{}
 )
 
+type outboundClaim struct {
+	epoch          uint64
+	requireRunning bool
+}
+
 // Only an older epoch's lookup is stale; two targets of one epoch can share a request.
-func claimOutboundIp(epoch uint64, cancel context.CancelFunc) func() {
+func claimOutboundIp(epoch uint64, cancel context.CancelFunc, requireRunning bool) func() {
 	claim := &cancel
 	outboundIpClaimsMu.Lock()
-	for other, otherEpoch := range outboundIpClaims {
-		if otherEpoch < epoch {
+	for other, active := range outboundIpClaims {
+		if active.epoch < epoch {
 			(*other)()
 			delete(outboundIpClaims, other)
 		}
 	}
-	outboundIpClaims[claim] = epoch
+	if requireRunning && !isRunning.Load() {
+		cancel()
+	} else {
+		outboundIpClaims[claim] = outboundClaim{epoch: epoch, requireRunning: requireRunning}
+	}
 	outboundIpClaimsMu.Unlock()
 	return func() {
 		outboundIpClaimsMu.Lock()
@@ -117,11 +132,12 @@ func claimOutboundIp(epoch uint64, cancel context.CancelFunc) func() {
 	}
 }
 
-func probeOutboundIpSource(ctx context.Context, url string, proxyName string, timeout time.Duration, hits *hitRecorder) *OutboundIpResult {
+func probeOutboundIpSource(ctx context.Context, url string, proxyName, groupName string, timeout time.Duration, hits *hitRecorder) *OutboundIpResult {
 	result := runProbe(ctx, probeRequest{
 		method:    http.MethodGet,
 		url:       url,
 		proxyName: proxyName,
+		groupName: groupName,
 		headers:   map[string]string{"User-Agent": browserUserAgent},
 		timeout:   timeout,
 		maxBody:   outboundIpMaxBody,
@@ -129,6 +145,11 @@ func probeOutboundIpSource(ctx context.Context, url string, proxyName string, ti
 	})
 	if result == nil || result.Error != "" || result.StatusCode != http.StatusOK || !mentionsIp(result.Body) {
 		return nil
+	}
+	var derivedHits []RouteHit
+	currentEpoch, currentVersion := routeStamp()
+	if currentEpoch == result.CoreEpoch && currentVersion == result.RouteVersion {
+		derivedHits = nodeHits(result.Chains, proxyName, result.hits)
 	}
 	return &OutboundIpResult{
 		Url:          url,
@@ -138,7 +159,7 @@ func probeOutboundIpSource(ctx context.Context, url string, proxyName string, ti
 		CoreEpoch:    result.CoreEpoch,
 		RouteVersion: result.RouteVersion,
 		Hits:         result.hits,
-		NodeHits:     nodeHits(result.Chains, proxyName, result.hits),
+		NodeHits:     derivedHits,
 	}
 }
 
@@ -149,9 +170,13 @@ func nodeHits(chains []string, proxyName string, hits []RouteHit) []RouteHit {
 		return nil
 	}
 	node := chains[0]
+	group := ""
+	if len(chains) > 1 {
+		group = chains[1]
+	}
 	var through []RouteHit
 	for _, hit := range hits {
-		through = withHit(through, RouteHit{Host: hit.Host, Proxy: node, Exit: resolveExit(hit.Host, node)})
+		through = withHit(through, RouteHit{Host: hit.Host, Proxy: node, Group: group, Exit: resolveExitScoped(hit.Host, node, group)})
 	}
 	return through
 }

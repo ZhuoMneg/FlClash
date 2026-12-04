@@ -1,11 +1,35 @@
 package core
 
 import (
+	"context"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestStoppedRouteCancelsOnlyProbesRequiringRunning(t *testing.T) {
+	previous := isRunning.Load()
+	t.Cleanup(func() { setRunning(previous) })
+	setRunning(true)
+	routed, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := claimOutboundIp(1, cancel, true)
+	defer release()
+	direct, cancelDirect := context.WithCancel(context.Background())
+	defer cancelDirect()
+	defer claimOutboundIp(1, cancelDirect, false)()
+	setRunning(false)
+	if routed.Err() == nil || direct.Err() != nil {
+		t.Fatal("incorrect cancellation on stop")
+	}
+	retry, cancelRetry := context.WithCancel(context.Background())
+	defer cancelRetry()
+	defer claimOutboundIp(1, cancelRetry, true)()
+	if retry.Err() == nil {
+		t.Fatal("stopped route accepted a new lookup")
+	}
+}
 
 func TestHandleOutboundIpTakesTheFirstUsableAnswer(t *testing.T) {
 	withProbeProxies(t, "node-a")

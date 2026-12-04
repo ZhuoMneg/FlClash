@@ -88,6 +88,9 @@ class Bootstrap {
   ) async {
     await _claimDataDirectory();
     globalState.packageInfo = await PackageInfo.fromPlatform();
+    if ((system.isWindows || system.isLinux) && !await preferences.isInit) {
+      throw const DesktopPreferencesUnavailable();
+    }
     final storedConfig = await preferences.getConfigMap();
     _resetMixedPort = unusableMixedPort(storedConfig?['patchClashConfig']);
     var config = await migration.run();

@@ -24,6 +24,7 @@ data class VpnOptions(
     val bypassDomain: List<String>,
     val stack: String,
     val routeAddress: List<String>,
+    val routeAddressExplicit: Boolean = false,
     val mtu: Int = 0,
     val congestionController: String? = null,
 )
@@ -35,6 +36,9 @@ private const val DEFAULT_TUN_MTU = 9000
 private val TUN_MTU_RANGE = 1280..65535
 
 private val gson = Gson()
+
+val VpnOptions.routeAll: Boolean
+    get() = routeAddress.isEmpty() && !routeAddressExplicit
 
 val VpnOptions.tunMtu: Int
     get() = if (mtu > 0) mtu.coerceIn(TUN_MTU_RANGE) else DEFAULT_TUN_MTU

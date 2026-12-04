@@ -40,6 +40,7 @@ class SkySnapshotData {
     this.totalDown = 0,
     this.memMb,
     this.exitIp,
+    this.exitNode,
     this.exitPhase = SkyExitPhase.empty,
     this.groupName,
     this.favorites = const [],
@@ -83,6 +84,7 @@ class SkySnapshotData {
       totalDown: data.number('totalDown') ?? 0,
       memMb: data.number('memMb'),
       exitIp: data.string('exitIp'),
+      exitNode: data.string('exitNode'),
       exitPhase: SkyExitPhase.values.firstWhere(
         (phase) => phase.name == data.string('exitPhase'),
         orElse: () => SkyExitPhase.empty,
@@ -138,6 +140,7 @@ class SkySnapshotData {
   final num totalDown;
   final num? memMb;
   final String? exitIp;
+  final String? exitNode;
   final SkyExitPhase exitPhase;
   final String? groupName;
   final List<String> favorites;
@@ -341,16 +344,11 @@ class _GroupResolver {
       if (group == null) return null;
       final next = group.now;
       if (next == null || next.isEmpty) return null;
-      if (byName.containsKey(next)) {
-        name = next;
-        continue;
-      }
       final child = group.all.where((node) => node.name == next).firstOrNull;
-      if (child != null) return child.isGroup ? null : child;
-      // Some snapshots carry the leaf's measurements in another group's list.
-      return groups.expand((group) => group.all)
-          .where((node) => node.name == next && !node.isGroup)
-          .firstOrNull;
+      if (child == null) return null;
+      if (!child.isGroup) return child;
+      if (!byName.containsKey(next)) return null;
+      name = next;
     }
     return null;
   }
@@ -534,7 +532,7 @@ SkyExit currentExit(SkySnapshotData snapshot) {
   final groups = snapshot.groups;
   final group = switch (mode) {
     SkyOutboundMode.direct => null,
-    SkyOutboundMode.rule => groups.firstOrNull,
+    SkyOutboundMode.rule => null,
     SkyOutboundMode.global =>
       groups.where((group) => group.name == 'GLOBAL').firstOrNull,
   };
@@ -548,6 +546,15 @@ SkyExit currentExit(SkySnapshotData snapshot) {
     );
   }
   final ip = snapshot.safeMode ? null : snapshot.exitIp;
+  if (mode == SkyOutboundMode.rule) {
+    return (
+      group: null,
+      mode: mode.label,
+      name: snapshot.exitNode ?? '待探测',
+      detail: '出口 IP 探测所用线路',
+      ip: ip,
+    );
+  }
   if (mode == SkyOutboundMode.direct) {
     return (
       group: group,

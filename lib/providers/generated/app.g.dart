@@ -684,7 +684,7 @@ final class ProvidersProvider
   }
 }
 
-String _$providersHash() => r'51d9bc898e1af8a7179c1c53145705b57d9a5996';
+String _$providersHash() => r'd6339bc5c17423862c5f7ee820bbbb2867276122';
 
 abstract class _$Providers extends $Notifier<List<ExternalProvider>> {
   List<ExternalProvider> build();
@@ -1814,7 +1814,7 @@ final class DelayDataSourceProvider
   }
 }
 
-String _$delayDataSourceHash() => r'0d0fb2faccb3ce4539ce683b1a2bc4dcb8c8f3c0';
+String _$delayDataSourceHash() => r'256b3592b27de329d4c4d4fb279004664dc834c8';
 
 abstract class _$DelayDataSource extends $Notifier<DelayMap> {
   DelayMap build();

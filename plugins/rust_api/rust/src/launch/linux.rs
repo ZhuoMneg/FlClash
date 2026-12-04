@@ -1,8 +1,38 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub fn autostart_enabled(id: &str, _executable: &str) -> bool {
-    home().is_some_and(|home| desktop_file(&home, id).exists())
+pub fn autostart_enabled(id: &str, executable: &str) -> bool {
+    home().is_some_and(|home| entry_matches(&desktop_file(&home, id), executable))
+}
+
+fn entry_matches(file: &Path, executable: &str) -> bool {
+    let expected = format!("Exec={}", exec_argument(executable));
+    fs::read_to_string(file).is_ok_and(|entry| entry.lines().any(|line| line == expected))
+}
+
+fn exec_argument(executable: &str) -> String {
+    if executable
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
+    {
+        return executable.to_owned();
+    }
+    let mut arg = String::from("\"");
+    for ch in executable.chars() {
+        match ch {
+            '\\' | '"' | '$' | '`' => {
+                arg.push('\\');
+                arg.push(ch);
+            }
+            '%' => arg.push_str("%%"),
+            _ => arg.push(ch),
+        }
+    }
+    arg.push('"');
+    // Desktop Entry string escaping is decoded before Exec argument quoting.
+    arg.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 pub fn set_autostart(id: &str, display_name: &str, executable: &str, enabled: bool) -> bool {
@@ -16,6 +46,7 @@ fn desktop_file(home: &Path, id: &str) -> PathBuf {
 }
 
 fn desktop_entry(display_name: &str, executable: &str) -> String {
+    let executable = exec_argument(executable);
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
@@ -78,7 +109,14 @@ mod tests {
              Comment=FlClash startup script\nExec=/opt/FlClash/FlClash\n\
              StartupNotify=false\nTerminal=false\n",
         );
-        assert!(desktop_file(&home, "FlClash").exists());
+        assert!(entry_matches(&file, "/opt/FlClash/FlClash"));
+        let image = "/opt/My App/FlClash 100%.AppImage";
+        assert!(!entry_matches(&file, image));
+        assert!(write_autostart(&home, "FlClash", "FlClash", image, true));
+        assert!(entry_matches(&file, image));
+        assert!(fs::read_to_string(&file)
+            .unwrap()
+            .contains("Exec=\"/opt/My App/FlClash 100%%.AppImage\""));
 
         assert!(write(false));
         assert!(!file.exists());

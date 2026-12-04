@@ -146,6 +146,49 @@ void main() {
       expect(workDirs(), isEmpty);
     });
 
+    test('restores imported icon sets from the database snapshot', () async {
+      const iconSet = IconSet(
+        id: 71,
+        name: 'Local icons',
+        icons: [IconSetIcon(name: 'Home', url: 'https://example.com/home.png')],
+      );
+      await testDatabase.iconSetsDao.putAll([iconSet.toCompanion()]);
+      final archive = await backupToKept(actionOf(buildContainer()));
+      await testDatabase.delete(testDatabase.iconSets).go();
+
+      final restored = await actionOf(
+        buildContainer(),
+      ).restore(RestoreOption.all, (_) async => archive);
+
+      expect(restored, isTrue);
+      expect(await testDatabase.iconSetsDao.query().get(), [iconSet]);
+    });
+
+    test('removes old cache when a URL profile backup has no file', () async {
+      final profile = _profile(
+        81,
+        'Restored',
+      ).copyWith(type: ProfileType.url, url: 'https://example.com/new.yaml');
+      await testDatabase.profilesDao.putAll([profile.toCompanion()]);
+      final oldFile = File(await appPath.getProfilePath('81'));
+      if (oldFile.existsSync()) oldFile.deleteSync();
+      final archive = await backupToKept(actionOf(buildContainer()));
+      oldFile
+        ..createSync(recursive: true)
+        ..writeAsStringSync('old subscription');
+
+      final restored = await actionOf(
+        buildContainer(),
+      ).restore(RestoreOption.onlyProfiles, (_) async => archive);
+
+      expect(restored, isTrue);
+      expect(oldFile.existsSync(), isFalse);
+      expect(
+        (await testDatabase.profilesDao.query().get()).single.url,
+        profile.url,
+      );
+    });
+
     test('brings back the attachments of local modules and cleans the '
         'rest', () async {
       final module = MitmModule(

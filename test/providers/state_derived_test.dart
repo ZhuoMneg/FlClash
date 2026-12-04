@@ -145,7 +145,14 @@ void main() {
         .update((state) => state.copyWith(testUrl: testUrl));
     container
         .read(delayDataSourceProvider.notifier)
-        .setDelay(const Delay(url: testUrl, name: 'slow', value: -1));
+        .setDelay(
+          const Delay(
+            url: testUrl,
+            name: 'slow',
+            groupName: 'Visible',
+            value: -1,
+          ),
+        );
 
     expect(
       container.read(visibleGroupsStateProvider).value.single.all,
@@ -209,7 +216,9 @@ void main() {
 
     container
         .read(delayDataSourceProvider.notifier)
-        .setDelay(const Delay(url: testUrl, name: 'b', value: -1));
+        .setDelay(
+          const Delay(url: testUrl, name: 'b', groupName: 'Visible', value: -1),
+        );
     setGroup('c');
     expect(visibleNames(), ['a', 'b', 'c']);
 
@@ -218,7 +227,9 @@ void main() {
 
     container
         .read(delayDataSourceProvider.notifier)
-        .setDelay(const Delay(url: testUrl, name: 'c', value: -1));
+        .setDelay(
+          const Delay(url: testUrl, name: 'c', groupName: 'Visible', value: -1),
+        );
     setGroup('a');
     expect(visibleNames(), ['a', 'c']);
 
@@ -257,7 +268,19 @@ void main() {
     for (final node in nodes) {
       container
           .read(delayDataSourceProvider.notifier)
-          .setDelay(Delay(url: testUrl, name: node.name, value: -1));
+          .setDelay(
+            Delay(url: testUrl, name: node.name, groupName: 'Auto', value: -1),
+          );
+      container
+          .read(delayDataSourceProvider.notifier)
+          .setDelay(
+            Delay(
+              url: testUrl,
+              name: node.name,
+              groupName: 'Balance',
+              value: -1,
+            ),
+          );
     }
     container
         .read(proxiesStyleSettingProvider.notifier)
@@ -301,7 +324,9 @@ void main() {
         .update((state) => state.copyWith(testUrl: testUrl));
     container
         .read(delayDataSourceProvider.notifier)
-        .setDelay(const Delay(url: testUrl, name: 'b', value: -1));
+        .setDelay(
+          const Delay(url: testUrl, name: 'b', groupName: 'HK', value: -1),
+        );
     container
         .read(proxiesStyleSettingProvider.notifier)
         .update((state) => state.copyWith(hideTimeoutProxies: true));
@@ -346,8 +371,12 @@ void main() {
         .read(proxiesStyleSettingProvider.notifier)
         .update((state) => state.copyWith(hideTimeoutProxies: true));
     final delays = container.read(delayDataSourceProvider.notifier);
-    delays.setDelay(const Delay(url: testUrl, name: 'HK 01', value: -1));
-    delays.setDelay(const Delay(url: testUrl, name: 'HK 02', value: -1));
+    delays.setDelay(
+      const Delay(url: testUrl, name: 'HK 01', groupName: 'Proxy', value: -1),
+    );
+    delays.setDelay(
+      const Delay(url: testUrl, name: 'HK 02', groupName: 'Proxy', value: -1),
+    );
 
     List<String> names(String query) => [
       for (final proxy
@@ -358,7 +387,9 @@ void main() {
     expect(names(''), ['JP']);
     expect(names('hk'), ['HK 01', 'HK 02']);
 
-    delays.setDelay(const Delay(url: testUrl, name: 'HK 02', value: 80));
+    delays.setDelay(
+      const Delay(url: testUrl, name: 'HK 02', groupName: 'Proxy', value: 80),
+    );
     container.read(sortNumProvider.notifier).add();
     expect(names('hk'), ['HK 02']);
   });
@@ -701,6 +732,7 @@ void main() {
         .setDelay(
           const Delay(
             name: 'Leaf',
+            groupName: 'Selector',
             url: 'https://www.gstatic.com/generate_204',
             value: 42,
           ),
@@ -742,8 +774,17 @@ void main() {
           ],
         );
     container.read(delayDataSourceProvider.notifier)
-      ..setDelay(const Delay(name: 'Leaf', url: defaultTestUrl, value: 42))
-      ..setDelay(const Delay(name: 'Leaf', url: probeUrl, value: -1));
+      ..setDelay(
+        const Delay(
+          name: 'Leaf',
+          groupName: 'Selector',
+          url: defaultTestUrl,
+          value: 42,
+        ),
+      )
+      ..setDelay(
+        const Delay(name: 'Leaf', groupName: 'Probe', url: probeUrl, value: -1),
+      );
 
     expect(container.read(trayDelaysProvider), {
       'Selector': {'Leaf': 42},
@@ -896,6 +937,19 @@ void main() {
       container.read(sharedStateProvider).vpnOptions?.routeAddress,
       subtractCidrs(const [], privateRouteAddress, wholeWhenEmpty: true),
     );
+  });
+
+  test('shared state keeps the live mixed port for native startup', () async {
+    loadAppLocalizations(const Locale('en'));
+    container.listen(sharedStateProvider, (_, _) {});
+    container
+        .read(patchClashConfigProvider.notifier)
+        .update((state) => state.copyWith(mixedPort: 7901));
+    await container.read(vpnOptionsProvider.future);
+    final shared = container.read(sharedStateProvider);
+    expect(shared.setupParams?.mixedPort, 7901);
+    expect(shared.setupParams?.toJson()['mixed-port'], 7901);
+    expect(shared.vpnOptions?.port, 7901);
   });
 
   test('modules add their routes and bypass domains to the VPN', () async {

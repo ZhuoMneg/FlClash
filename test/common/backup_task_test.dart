@@ -182,6 +182,81 @@ void main() {
       Map<String, Object?> extra = const {},
     }) => {'scripts': scripts, 'rules': rules, 'profiles': profiles, ...extra};
 
+    test('local migration retries use the same record and file IDs', () async {
+      writeFile(join(source.path, 'profiles', 'old-1.yaml'), 'proxies: []');
+      Map<String, Object?> input() => legacyConfig(
+        scripts: [
+          {'id': 'script-a', 'label': 'A', 'content': 'export default 1;'},
+        ],
+        rules: [
+          <String, Object?>{'id': 'rule-a', 'value': 'MATCH,DIRECT'},
+        ],
+        profiles: [
+          <String, Object?>{
+            'id': 'old-1',
+            'label': 'Legacy',
+            'autoUpdateDuration': 0,
+          },
+        ],
+        extra: {'currentProfileId': 'old-1'},
+      );
+      final first = await migrateLegacyConfig(
+        configMap: input(),
+        sourcePath: source.path,
+        targetPath: target.path,
+        stableIds: true,
+      );
+      final retry = await migrateLegacyConfig(
+        configMap: input(),
+        sourcePath: source.path,
+        targetPath: target.path,
+        stableIds: true,
+      );
+      expect(retry.scripts.single.id, first.scripts.single.id);
+      expect(retry.rules.single.id, first.rules.single.id);
+      expect(retry.profiles.single.id, first.profiles.single.id);
+      expect(retry.configMap?['currentProfileId'], first.profiles.single.id);
+    });
+
+    test(
+      'retrying a missing URL profile does not create an empty cache',
+      () async {
+        Map<String, Object?> input() => legacyConfig(
+          profiles: [
+            <String, Object?>{
+              'id': 'remote',
+              'url': 'https://example.com/subscription',
+              'label': 'Remote',
+              'autoUpdateDuration': 0,
+            },
+          ],
+        );
+        final first = await migrateLegacyConfig(
+          configMap: input(),
+          sourcePath: source.path,
+          targetPath: target.path,
+          stableIds: true,
+        );
+        final second = await migrateLegacyConfig(
+          configMap: input(),
+          sourcePath: source.path,
+          targetPath: target.path,
+          stableIds: true,
+        );
+        expect(first.profiles.single.id, second.profiles.single.id);
+        expect(
+          File(join(source.path, 'profiles', 'remote.yaml')).existsSync(),
+          isFalse,
+        );
+        expect(
+          File(
+            join(target.path, 'profiles', '${second.profiles.single.id}.yaml'),
+          ).existsSync(),
+          isFalse,
+        );
+      },
+    );
+
     test(
       'rewrites script ids and writes the content into the target',
       () async {

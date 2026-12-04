@@ -139,6 +139,21 @@ abstract class CoreHandlerInterface {
     );
   }
 
+  Future<String?> validateEffectiveConfig(
+    String path,
+    NetworkTunnelSettings? networkTunnel,
+  ) {
+    return _find(
+      CoreMethod.configValidate,
+      _cast<String>,
+      arguments: {
+        'path': path,
+        'effective': true,
+        if (networkTunnel != null) 'network-tunnel': networkTunnel.toJson(),
+      },
+    );
+  }
+
   Future<String> decryptConfig(String path, String ageSecretKey) {
     return _query(
       CoreMethod.configDecrypt,
@@ -253,25 +268,29 @@ abstract class CoreHandlerInterface {
     return _query(CoreMethod.providerList, _models(ExternalProvider.fromJson));
   }
 
-  Future<ExternalProvider?> getExternalProvider(String name) {
+  Future<ExternalProvider?> getExternalProvider(String name, {String? type}) {
     return _find(
       CoreMethod.providerGet,
       _model(ExternalProvider.fromJson),
-      arguments: {'name': name},
+      arguments: {'name': name, 'type': ?type},
     );
   }
 
-  Future<void> updateExternalProvider(String name) {
-    return _command(CoreMethod.providerUpdate, arguments: {'name': name});
+  Future<void> updateExternalProvider(String name, {String? type}) {
+    return _command(
+      CoreMethod.providerUpdate,
+      arguments: {'name': name, 'type': ?type},
+    );
   }
 
   Future<void> sideLoadExternalProvider({
     required String providerName,
     required String data,
+    String? type,
   }) {
     return _command(
       CoreMethod.providerSideLoad,
-      arguments: {'name': providerName, 'data': data},
+      arguments: {'name': providerName, 'data': data, 'type': ?type},
     );
   }
 

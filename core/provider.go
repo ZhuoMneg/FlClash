@@ -31,22 +31,26 @@ func externalProviders() map[string]cp.Provider {
 	eps := make(map[string]cp.Provider)
 	for n, p := range tunnel.ProvidersSnapshot() {
 		if p.VehicleType() != cp.Compatible {
-			eps[n] = p
+			eps["Proxy\x00"+n] = p
 		}
 	}
 	for n, p := range tunnel.RuleProvidersSnapshot() {
 		if p.VehicleType() != cp.Compatible {
-			eps[n] = p
+			eps["Rule\x00"+n] = p
 		}
 	}
 	return eps
 }
 
-func lookupExternalProvider(name string) (cp.Provider, bool) {
-	if p, exist := tunnel.RuleProvidersSnapshot()[name]; exist && p.VehicleType() != cp.Compatible {
+func lookupExternalProvider(name string, types ...string) (cp.Provider, bool) {
+	typ := ""
+	if len(types) > 0 {
+		typ = types[0]
+	}
+	if p, exist := tunnel.RuleProvidersSnapshot()[name]; exist && (typ == "" || typ == "Rule") && p.VehicleType() != cp.Compatible {
 		return p, true
 	}
-	if p, exist := tunnel.ProvidersSnapshot()[name]; exist && p.VehicleType() != cp.Compatible {
+	if p, exist := tunnel.ProvidersSnapshot()[name]; exist && (typ == "" || typ == "Proxy") && p.VehicleType() != cp.Compatible {
 		return p, true
 	}
 	return nil, false
@@ -106,7 +110,7 @@ func handleGetExternalProviders() []ExternalProvider {
 }
 
 func handleGetExternalProvider(params NameParams) *ExternalProvider {
-	p, exist := lookupExternalProvider(params.Name)
+	p, exist := lookupExternalProvider(params.Name, params.Type)
 	if !exist {
 		return nil
 	}
@@ -250,12 +254,12 @@ func requestMethodError(err error, details map[string]any) *MethodError {
 	return &MethodError{Code: failure.code, Message: err.Error(), Details: details}
 }
 
-func updateExternalProvider(name string, update func(cp.Provider) *MethodError) error {
-	p, exist := lookupExternalProvider(name)
+func updateExternalProvider(name, typ string, update func(cp.Provider) *MethodError) error {
+	p, exist := lookupExternalProvider(name, typ)
 	if !exist {
 		return providerError("provider_not_found", name, errors.New("external provider does not exist"))
 	}
-	key := providerUpdateScope + name
+	key := providerUpdateScope + p.Type().String() + "\x00" + name
 	if !claimUpdate(key) {
 		return providerError("provider_updating", name, errors.New("external provider is updating"))
 	}
@@ -269,7 +273,7 @@ func updateExternalProvider(name string, update func(cp.Provider) *MethodError) 
 
 func handleUpdateExternalProvider(params NameParams) error {
 	name := params.Name
-	return updateExternalProvider(name, func(p cp.Provider) *MethodError {
+	return updateExternalProvider(name, params.Type, func(p cp.Provider) *MethodError {
 		if err := p.Update(); err != nil {
 			return providerUpdateError(name, err)
 		}
@@ -279,7 +283,7 @@ func handleUpdateExternalProvider(params NameParams) error {
 
 func handleSideLoadExternalProvider(params *SideLoadParams) error {
 	name := params.Name
-	return updateExternalProvider(name, func(p cp.Provider) *MethodError {
+	return updateExternalProvider(name, params.Type, func(p cp.Provider) *MethodError {
 		if err := sideUpdateExternalProvider(p, []byte(params.Data)); err != nil {
 			return providerError("provider_update_error", name, err)
 		}

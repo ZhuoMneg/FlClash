@@ -1592,6 +1592,13 @@ class AppLocalizationsKo extends AppLocalizations {
       '지난번 시작하는 중에 앱이 예기치 않게 종료되었습니다. 이번 실행에서는 자동 설정을 건너뛰었으니 직접 시작하여 다시 시도하세요.';
 
   @override
+  String get resetPreferences => '설정 초기화';
+
+  @override
+  String get resetPreferencesTip =>
+      '읽을 수 없는 설정 파일을 백업하고 종료할까요? 프로필과 데이터베이스는 유지됩니다.';
+
+  @override
   String get clearData => '데이터 지우기';
 
   @override

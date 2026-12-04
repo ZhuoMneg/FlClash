@@ -294,24 +294,22 @@ func TestLookupExternalProviderRejectsInlineAndUnknownNames(t *testing.T) {
 	}
 }
 
-// externalProviders writes rule providers last, so one shadows a proxy provider
-// sharing its name. The lookup has to agree with the list the host was given.
-func TestLookupExternalProviderMatchesTheListedPrecedence(t *testing.T) {
+func TestLookupExternalProviderKeepsTypesSeparate(t *testing.T) {
 	const shared = "same-name"
-	ruleProvider := &fakeRuleProvider{name: shared, vehicle: cp.HTTP}
-	withTunnelProviders(t,
-		map[string]cp.ProxyProvider{shared: &fakeProxyProvider{name: shared, vehicle: cp.HTTP}},
-		map[string]cp.RuleProvider{shared: ruleProvider},
-	)
-
-	found, exist := lookupExternalProvider(shared)
-	if !exist {
-		t.Fatal("the shared name resolved to nothing")
+	proxy := &fakeProxyProvider{name: shared, vehicle: cp.HTTP}
+	rule := &fakeRuleProvider{name: shared, vehicle: cp.HTTP}
+	withTunnelProviders(t, map[string]cp.ProxyProvider{shared: proxy}, map[string]cp.RuleProvider{shared: rule})
+	providers := externalProviders()
+	if len(providers) != 2 {
+		t.Fatalf("got %d providers, want 2", len(providers))
 	}
-	if found != externalProviders()[shared] {
-		t.Error("lookupExternalProvider disagrees with the list externalProviders builds")
-	}
-	if found != cp.Provider(ruleProvider) {
-		t.Error("the proxy provider shadowed the rule provider, reversing the listed precedence")
+	for _, tc := range []struct {
+		typ  string
+		want cp.Provider
+	}{{"Proxy", proxy}, {"Rule", rule}} {
+		found, ok := lookupExternalProvider(shared, tc.typ)
+		if !ok || found != tc.want || providers[tc.typ+"\x00"+shared] != tc.want {
+			t.Errorf("wrong %s provider", tc.typ)
+		}
 	}
 }

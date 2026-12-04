@@ -40,7 +40,7 @@ final class CommonActionProvider extends $NotifierProvider<CommonAction, void> {
   }
 }
 
-String _$commonActionHash() => r'f921357830d79628c763059037e78e1e0a3b11a3';
+String _$commonActionHash() => r'11cfebafe7b3d969628fd37dd61c22b89819d0c0';
 
 abstract class _$CommonAction extends $Notifier<void> {
   void build();
@@ -91,7 +91,7 @@ final class SetupActionProvider extends $NotifierProvider<SetupAction, void> {
   }
 }
 
-String _$setupActionHash() => r'85549e1574cd47b67505ef6d5b1e5bd7ea586e0a';
+String _$setupActionHash() => r'2e844ea072a34a96ac72daa60f90643add554f5e';
 
 abstract class _$SetupAction extends $Notifier<void> {
   void build();
@@ -142,7 +142,7 @@ final class BackupActionProvider extends $NotifierProvider<BackupAction, void> {
   }
 }
 
-String _$backupActionHash() => r'19e31a09577dd7ebf63f810b37b65c7dcad68015';
+String _$backupActionHash() => r'2dc244d1e5e529ad22e14eece298eedb473be795';
 
 abstract class _$BackupAction extends $Notifier<void> {
   void build();
@@ -244,7 +244,7 @@ final class SystemActionProvider extends $NotifierProvider<SystemAction, void> {
   }
 }
 
-String _$systemActionHash() => r'9586c03eeb1d0750042a5a8d22a11e8b7b30827b';
+String _$systemActionHash() => r'053230e4a410a4500cb80433a1080ec01dbce35f';
 
 abstract class _$SystemAction extends $Notifier<void> {
   void build();
@@ -398,7 +398,7 @@ final class ProxiesActionProvider
   }
 }
 
-String _$proxiesActionHash() => r'f5ab52e013477fa15b31400f7db32038e222e507';
+String _$proxiesActionHash() => r'6e03f066bb9cccf85c6b44e4a96dce55aaddaf83';
 
 abstract class _$ProxiesAction extends $Notifier<void> {
   void build();
@@ -450,7 +450,7 @@ final class ProfilesActionProvider
   }
 }
 
-String _$profilesActionHash() => r'858cdf92276872e2a4772c4b55f4747690c2be8f';
+String _$profilesActionHash() => r'e2efedbc98261a83de5a1cee6013ba3ead5413ad';
 
 abstract class _$ProfilesAction extends $Notifier<void> {
   void build();
@@ -607,7 +607,7 @@ final class ClashProvidersActionProvider
 }
 
 String _$clashProvidersActionHash() =>
-    r'03877ca6677f0ee8ae7bb59408433a1d83916487';
+    r'd6379a2aa1d1b57fe7162f252eb5562a7f51f641';
 
 abstract class _$ClashProvidersAction extends $Notifier<void> {
   void build();

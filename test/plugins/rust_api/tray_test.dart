@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:rust_api/tray.dart';
 
 import '../../helpers/fake_tray_host.dart';
@@ -361,8 +362,18 @@ void main() {
       await Tray.instance.show(_spec());
 
       expect(
-        host.lastShown!.image.path,
-        endsWith('flutter_assets/assets/images/tray/unix/3.0x/status_1.png'),
+        p.normalize(host.lastShown!.image.path),
+        endsWith(
+          p.joinAll([
+            'flutter_assets',
+            'assets',
+            'images',
+            'tray',
+            'unix',
+            '3.0x',
+            'status_1.png',
+          ]),
+        ),
       );
     });
 
@@ -372,8 +383,17 @@ void main() {
       await Tray.instance.show(_spec());
 
       expect(
-        host.lastShown!.image.path,
-        endsWith('flutter_assets/assets/images/tray/unix/status_1.png'),
+        p.normalize(host.lastShown!.image.path),
+        endsWith(
+          p.joinAll([
+            'flutter_assets',
+            'assets',
+            'images',
+            'tray',
+            'unix',
+            'status_1.png',
+          ]),
+        ),
       );
     });
 

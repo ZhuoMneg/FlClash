@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/database.dart';
@@ -135,11 +135,6 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
       (_) => random.nextInt(256),
     ).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
     _bridge = SkyUiBridge(ref, context);
-    if (!ref.read(safeModeProvider)) {
-      final probe = ref.read(outboundIpProbeProvider.notifier);
-      probe.watch(routedOutbound);
-      _outboundProbe = probe;
-    }
     _channel.setMethodCallHandler(_onMessage);
     dialogs.presentBanner = _presentBanner;
     _startup = _start();
@@ -159,7 +154,9 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
       _opened = true;
       _scheduleBounds();
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        unawaited(_publish(refresh: true));
+        if (_visible && ref.read(appVisibleProvider)) {
+          unawaited(_publish(refresh: true));
+        }
       });
       await _publish();
     } on PlatformException catch (error) {
@@ -219,6 +216,7 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
       final page = args['page'];
       if (page is String && page != _page) {
         _page = page;
+        _syncProbe();
         if (page == 'tunnel') {
           try {
             await _bridge.dispatch('tunnelInterfaces', const {});
@@ -246,7 +244,9 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
         await _send({
           'kind': 'error',
           'action': action,
-          'message': context.appLocalizations.error,
+          'message': error is MessageException
+              ? error.message
+              : context.appLocalizations.error,
         });
       }
     } finally {
@@ -336,7 +336,26 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
         _error == null;
     if (visible == _visible) return;
     _visible = visible;
+    _syncProbe();
     await _channel.invokeMethod<void>('visible', visible);
+  }
+
+  void _syncProbe() {
+    final needed =
+        _visible &&
+        ref.read(appVisibleProvider) &&
+        (_page == 'overview' || _page == 'proxies') &&
+        ref.read(isStartProvider) &&
+        !ref.read(suspendProvider) &&
+        !ref.read(safeModeProvider);
+    if (needed && _outboundProbe == null) {
+      final probe = ref.read(outboundIpProbeProvider.notifier);
+      probe.watch(skyRoutedOutbound);
+      _outboundProbe = probe;
+    } else if (!needed && _outboundProbe != null) {
+      _outboundProbe!.unwatch(skyRoutedOutbound);
+      _outboundProbe = null;
+    }
   }
 
   Future<void> _retry() async {
@@ -358,7 +377,7 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
   @override
   void dispose() {
     _timer?.cancel();
-    _outboundProbe?.unwatch(routedOutbound);
+    _outboundProbe?.unwatch(skyRoutedOutbound);
     dialogs.presentBanner = null;
     _channel.setMethodCallHandler(null);
     unawaited(_close());
@@ -367,6 +386,10 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(isStartProvider, (_, _) => _syncProbe());
+    ref.listen(appVisibleProvider, (_, _) => _syncProbe());
+    ref.listen(suspendProvider, (_, _) => _syncProbe());
+    ref.listen(safeModeProvider, (_, _) => _syncProbe());
     final profileId = ref.watch(currentProfileIdProvider);
     if (profileId != null) {
       ref.listen(profileRulesProvider(profileId), (_, _) {

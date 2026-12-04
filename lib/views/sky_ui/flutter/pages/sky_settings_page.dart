@@ -21,12 +21,14 @@ class SkySettingsPage extends ConsumerStatefulWidget {
     super.key,
     required this.snapshot,
     required this.onDispatch,
+    this.onLogVisibility,
     this.onOpenWebView,
     this.onOpenHome,
   });
 
   final SkySnapshotData snapshot;
   final FutureOr<Object?> Function(String, Map<String, Object?>) onDispatch;
+  final ValueChanged<bool>? onLogVisibility;
   final VoidCallback? onOpenWebView;
   final VoidCallback? onOpenHome;
 
@@ -385,8 +387,14 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
               _row(
                 '实时内核日志',
                 SkyButton(
-                  onPressed: () =>
-                      unawaited(showSkyLogsDrawer(context, _snapshotNotifier)),
+                  onPressed: () async {
+                    widget.onLogVisibility?.call(true);
+                    try {
+                      await showSkyLogsDrawer(context, _snapshotNotifier);
+                    } finally {
+                      if (mounted) widget.onLogVisibility?.call(false);
+                    }
+                  },
                   child: const Text('查看日志'),
                 ),
               ),

@@ -220,13 +220,17 @@ void main() {
     container.read(initProvider.notifier).value = true;
   }
 
-  testWidgets('profile-scoped auto apply ignores a later active profile', (tester) async {
+  testWidgets('profile-scoped auto apply ignores a later active profile', (
+    tester,
+  ) async {
     final guarded = _GuardedApplySetupAction();
-    final scoped = ProviderContainer(overrides: [
-      profilesProvider.overrideWith(TestProfiles.new),
-      currentProfileIdProvider.overrideWithBuild((_, _) => 1),
-      setupActionProvider.overrideWith(() => guarded),
-    ]);
+    final scoped = ProviderContainer(
+      overrides: [
+        profilesProvider.overrideWith(TestProfiles.new),
+        currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+        setupActionProvider.overrideWith(() => guarded),
+      ],
+    );
     addTearDown(scoped.dispose);
     final setup = scoped.read(setupActionProvider.notifier);
     setup.autoApplyProfile(targetProfileId: 1);
@@ -2373,6 +2377,62 @@ void main() {
       expect(evaluated, hasLength(1));
       verify(() => core.readConfig(any())).called(1);
     });
+
+    test(
+      'validates the candidate after its profile script is applied',
+      () async {
+        final originalEvaluator = scriptEvaluator;
+        addTearDown(() => scriptEvaluator = originalEvaluator);
+        scriptEvaluator =
+            ({required String script, required String config}) async =>
+                config.replaceAll('MATCH,missing', 'MATCH,DIRECT');
+        final script = await Script(
+          id: 778,
+          label: 'fix rules',
+          lastUpdateTime: DateTime(2026),
+        ).save('fix rules');
+        final core = _MockCoreHandlerInterface();
+        final candidate = File(await appPath.tempFilePath)
+          ..writeAsStringSync('rules: [MATCH,missing]');
+        addTearDown(() => candidate.deleteSync());
+        when(() => core.validateConfig(any())).thenAnswer((_) async => null);
+        when(() => core.readConfig(any())).thenAnswer(
+          (_) async => {
+            'rule': ['MATCH,missing'],
+          },
+        );
+        when(() => core.validateEffectiveConfig(any(), any())).thenAnswer((
+          call,
+        ) async {
+          final yaml = await File(
+            call.positionalArguments.first as String,
+          ).readAsString();
+          return yaml.contains('MATCH,DIRECT') ? null : 'missing rule target';
+        });
+        final scoped = ProviderContainer(
+          overrides: [
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(SetupAction.new),
+            setupStateProvider.overrideWith(
+              (_, id) => nullProfileSetupState.copyWith(
+                profileId: id,
+                profileType: ProfileType.url,
+                script: script,
+              ),
+            ),
+          ],
+        );
+        addTearDown(scoped.dispose);
+
+        final result = await scoped
+            .read(setupActionProvider.notifier)
+            .validateUpdatedProfile(5, candidate.path, '');
+
+        expect(result, isNull);
+        verify(() => core.readConfig(candidate.path)).called(1);
+        verify(() => core.validateEffectiveConfig(any(), any())).called(1);
+      },
+    );
 
     test('puts the added rules ahead of what the script returns', () async {
       final engine = scriptEvaluator;

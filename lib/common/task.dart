@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/mitm_module.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -60,7 +61,10 @@ Future<List<Group>> buildGroups(ComputeGroupsState state) async {
     if (!GroupTypeExtension.valueList.contains(raw['type'])) continue;
     final memberNames = raw['all'];
     final group = Map<String, dynamic>.from(raw);
-    group['all'] = memberNames is List
+    final members = raw['members'];
+    group['all'] = members is List
+        ? members
+        : memberNames is List
         ? memberNames.map((name) => proxies[name]).nonNulls.toList()
         : const [];
     groups.add(Group.fromJson(group));
@@ -552,6 +556,7 @@ Future<MigrationData> _oldToNowTask(
     configMap: data.configMap,
     sourcePath: data.sourcePath,
     targetPath: data.targetPath,
+    stableIds: true,
   );
 }
 
@@ -559,6 +564,7 @@ Future<MigrationData> migrateLegacyConfig({
   required Map<String, Object?> configMap,
   required String sourcePath,
   required String targetPath,
+  bool stableIds = false,
 }) async {
   final accessControlMap = configMap['accessControl'];
   final isAccessControl = configMap['isAccessControl'];
@@ -587,6 +593,15 @@ Future<MigrationData> migrateLegacyConfig({
     }
   }
   final Map<String, int> idMap = {};
+  int migratedId(String id) => idMap.updateCacheValue(id, () {
+    if (!stableIds) return snowflake.id;
+    final bytes = sha256.convert(utf8.encode(id)).bytes;
+    var value = 0;
+    for (final byte in bytes.take(7)) {
+      value = (value << 8) | byte;
+    }
+    return (1 << 61) | value;
+  });
   final List<Script> scripts = [];
   for (final rawScript in rawScripts) {
     final id = rawScript['id'] as String?;
@@ -595,7 +610,7 @@ Future<MigrationData> migrateLegacyConfig({
     if (id == null || content == null || label == null) {
       continue;
     }
-    final newId = idMap.updateCacheValue(rawScript['id'], () => snowflake.id);
+    final newId = migratedId(id);
     final path = BackupEntries.resolve(targetPath, BackupEntries.script(newId));
     final file = File(path);
     await file.safeWriteAsString(content);
@@ -607,7 +622,7 @@ Future<MigrationData> migrateLegacyConfig({
   final List<Rule> rules = [];
   final List<DisabledRule> disabledRules = [];
   for (final rawRule in rawRules) {
-    final id = idMap.updateCacheValue(rawRule['id'], () => snowflake.id);
+    final id = migratedId(rawRule['id'] as String);
     rawRule['id'] = id;
     final value = rawRule['value'] ?? '';
     rules.add(Rule.parse(value, id: id));
@@ -620,7 +635,7 @@ Future<MigrationData> migrateLegacyConfig({
     if (rawId == null) {
       continue;
     }
-    final profileId = idMap.updateCacheValue(rawId, () => snowflake.id);
+    final profileId = migratedId(rawId);
     rawProfile['id'] = profileId;
     final overwrite = rawProfile['overwrite'] as Map?;
     if (overwrite != null) {
@@ -629,7 +644,7 @@ Future<MigrationData> migrateLegacyConfig({
       if (standardOverwrite != null) {
         final addedRules = standardOverwrite['addedRules'] as List? ?? [];
         for (final addRule in addedRules) {
-          final id = idMap.updateCacheValue(addRule['id'], () => snowflake.id);
+          final id = migratedId(addRule['id'] as String);
           final value = addRule['value'] ?? '';
           rules.add(Rule.parse(value, id: id).copyWith(profileId: profileId));
         }
@@ -667,7 +682,11 @@ Future<MigrationData> migrateLegacyConfig({
       targetPath,
       BackupEntries.profile(profileId),
     );
-    await sourceFile.safeCopy(targetFilePath);
+    if (rawProfile['type'] == 'url' && !await sourceFile.exists()) {
+      await File(targetFilePath).safeDelete();
+    } else {
+      await sourceFile.safeCopy(targetFilePath);
+    }
     profiles.add(Profile.fromJson(rawProfile));
   }
   final currentProfileId = configMap['currentProfileId'];

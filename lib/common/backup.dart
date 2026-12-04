@@ -247,6 +247,7 @@ Future<MigrationData> readBackupArchive({
       database.customProxiesDao.query().get(),
       database.proxyDialers.readable((row) => row.toProxyDialer()).get(),
       database.mitmModulesDao.query().get(),
+      database.iconSetsDao.query().get(),
     ]);
     return MigrationData(
       configMap: configMap,
@@ -259,6 +260,7 @@ Future<MigrationData> readBackupArchive({
       customProxies: results[6].cast<CustomProxy>(),
       proxyDialers: results[7].cast<ProxyDialer>(),
       mitmModules: results[8].cast<MitmModule>(),
+      iconSets: results[9].cast<IconSet>(),
     );
   } finally {
     await database.close();

@@ -2,32 +2,39 @@ part of '../action.dart';
 
 @Riverpod(keepAlive: true)
 class CommonAction extends _$CommonAction {
+  CommonAction({
+    Future<int?> Function(String)? installApk,
+    Future<void> Function() clearStaging = clearUpdateDownloads,
+  }) : _installApk =
+           installApk ??
+           (system.isAndroid
+               ? (path) async => await app?.installPackage(path)
+               : null),
+       _clearStaging = clearStaging;
+
+  final Future<int?> Function(String)? _installApk;
+  final Future<void> Function() _clearStaging;
   CoreController get _core => ref.read(coreHandlerProvider);
   bool _isUpdatingTraffic = false;
   CancelToken? _updateCancelToken;
+  final _updateFiles = UpdateFileOperation();
 
   @override
   void build() {}
 
   void toggleRunning() {
     final running = !ref.read(isStartProvider);
+    unawaited(globalState.safeRun(() => setRunning(running)));
+  }
+
+  Future<bool> setRunning(bool running) {
     if (running && ref.read(coreStatusProvider) == CoreStatus.disconnected) {
       ref.read(setupActionProvider.notifier).resumeOnRestart();
-      unawaited(
-        globalState.safeRun(ref.read(coreActionProvider.notifier).restartCore),
-      );
-      return;
+      return ref.read(coreActionProvider.notifier).restartCore();
     }
-    unawaited(
-      globalState.safeRun(
-        () => ref
-            .read(setupActionProvider.notifier)
-            .setRunning(
-              running,
-              initialize: running && !ref.read(initProvider),
-            ),
-      ),
-    );
+    return ref
+        .read(setupActionProvider.notifier)
+        .setRunning(running, initialize: running && !ref.read(initProvider));
   }
 
   void updateSpeedStatistics() {
@@ -171,7 +178,7 @@ class CommonAction extends _$CommonAction {
         if (asset == null) {
           _openReleasePage(tag);
         } else {
-          unawaited(_downloadUpdate(tag, updateAssetName(tag, asset)));
+          unawaited(startUpdateDownload(tag, updateAssetName(tag, asset)));
         }
       } else if (!isUser && res == false) {
         ref
@@ -196,7 +203,9 @@ class CommonAction extends _$CommonAction {
   Future<void> testUpdateDownload() async {
     if (system.isWindows) return;
     final asset = selfUpdateAsset;
-    if (asset == null || ref.read(updateDownloadStateProvider) != null) {
+    if (asset == null ||
+        _updateFiles.active ||
+        ref.read(updateDownloadStateProvider) != null) {
       return;
     }
     final channel = ref.read(appSettingProvider).updateChannel;
@@ -207,10 +216,13 @@ class CommonAction extends _$CommonAction {
     );
     if (release == null) return;
     final tag = release['tag_name'] as String;
-    await _downloadUpdate(tag, updateAssetName(tag, asset));
+    await startUpdateDownload(tag, updateAssetName(tag, asset));
   }
 
-  Future<void> _downloadUpdate(String tag, String name) async {
+  Future<void> startUpdateDownload(String tag, String name) =>
+      _updateFiles.run(() => _download(tag, name));
+
+  Future<void> _download(String tag, String name) async {
     final download = ref.read(updateDownloadStateProvider.notifier);
     if (download.value != null) return;
     final cancelToken = CancelToken();
@@ -219,7 +231,7 @@ class CommonAction extends _$CommonAction {
     dialogs.showBanner(currentAppLocalizations.updateDownloadStarted);
     try {
       final directory = await appPath.updateDirPath;
-      await clearUpdateDownloads();
+      await _clearStaging();
       await Directory(directory).create(recursive: true);
       var shown = 0;
       final path = await request.downloadVerifiedRelease(
@@ -252,7 +264,14 @@ class CommonAction extends _$CommonAction {
       );
     } catch (error) {
       download.value = null;
-      await clearUpdateDownloads();
+      try {
+        await _clearStaging();
+      } on MacosUpdateException catch (cleanupError) {
+        commonPrint.log(
+          'Update cleanup failed: $cleanupError',
+          logLevel: LogLevel.warning,
+        );
+      }
       if (error is DioException && CancelToken.isCancel(error)) {
         return;
       }
@@ -280,19 +299,27 @@ class CommonAction extends _$CommonAction {
     _updateCancelToken?.cancel();
   }
 
-  Future<void> discardUpdate() async {
+  Future<void> discardUpdate() => _updateFiles.run(_discardUpdate);
+
+  Future<void> _discardUpdate() async {
     if (ref.read(updateDownloadStateProvider) is! UpdateReady) return;
     ref.read(updateDownloadStateProvider.notifier).value = null;
-    await clearUpdateDownloads();
+    await _clearStaging();
   }
 
-  Future<void> installUpdate() async {
+  Future<void> installUpdate() => _updateFiles.run(_installUpdate);
+
+  Future<void> _installUpdate() async {
     final download = ref.read(updateDownloadStateProvider);
     if (download is! UpdateReady) return;
-    if (system.isAndroid) {
+    if (_installApk case final install?) {
       ref.read(updateDownloadStateProvider.notifier).value = null;
-      final status = await app?.installPackage(download.path);
-      await clearUpdateDownloads();
+      final int? status;
+      try {
+        status = await install(download.path);
+      } finally {
+        await _clearStaging();
+      }
       if (status != null && packageInstallFailed(status)) {
         await _showUpdateFailure(
           download.tag,
@@ -343,11 +370,22 @@ class CommonAction extends _$CommonAction {
 
   /// Clears what an earlier update left behind and reports a macOS install
   /// that could not finish after the app quit.
-  Future<void> settleUpdateDownloads() async {
+  Future<void> settleUpdateDownloads() =>
+      _updateFiles.run(_settleUpdateDownloads);
+
+  Future<void> _settleUpdateDownloads() async {
+    if (ref.read(updateDownloadStateProvider) != null) return;
     final failure = system.isMacOS
         ? await takeMacosInstallFailure(await macosInstallFailurePath)
         : null;
-    await clearUpdateDownloads();
+    try {
+      await _clearStaging();
+    } on MacosUpdateException catch (error) {
+      commonPrint.log(
+        'Update cleanup failed: $error',
+        logLevel: LogLevel.warning,
+      );
+    }
     if (failure == null) return;
     commonPrint.log(
       'Update install failed: ${failure.reason}',

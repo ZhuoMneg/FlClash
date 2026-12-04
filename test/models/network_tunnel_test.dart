@@ -81,6 +81,17 @@ void main() {
     );
   });
 
+  test('main token bounds are UTF-8 bytes as in the directory protocol', () {
+    NetworkTunnelSettings parse(String token) => parseNetworkTunnelImport(
+      jsonEncode({...validConfig(), 'token': token}),
+      1,
+    );
+    expect(parse('é' * 20).enabled, isTrue);
+    expect(parse('é' * 256).enabled, isTrue);
+    expect(() => parse('é' * 19), throwsFormatException);
+    expect(() => parse('é' * 257), throwsFormatException);
+  });
+
   test('reject invalid fallbacks with FormatException', () {
     for (final fallbacks in [
       'invalid',

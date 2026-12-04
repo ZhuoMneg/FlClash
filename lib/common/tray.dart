@@ -207,10 +207,18 @@ class AppTray implements TrayPort {
         onSelected: systemAction.updateAutoLaunch,
       ),
       TrayMenuAction(
-        label: appLocalizations.copyEnvVar,
+        label: isWindows
+            ? '${appLocalizations.copyEnvVar} (PowerShell)'
+            : appLocalizations.copyEnvVar,
         detail: shortcut(HotAction.copyEnv),
         onSelected: systemAction.copyProxyEnv,
       ),
+      if (isWindows)
+        TrayMenuAction(
+          label: '${appLocalizations.copyEnvVar} (cmd.exe)',
+          detail: shortcut(HotAction.copyCmdEnv),
+          onSelected: systemAction.copyCmdProxyEnv,
+        ),
       const TrayMenuSeparator(),
       exitItem,
     ];

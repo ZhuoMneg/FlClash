@@ -54,7 +54,7 @@ void main() {
           type: GroupType.Selector,
           testUrl: 'http://test-a.com',
           all: [
-            Proxy(name: 'group-b', type: 'ss'),
+            Proxy(name: 'group-b', type: 'URLTest'),
             Proxy(name: 'proxy-x', type: 'ss'),
           ],
         ),
@@ -134,6 +134,78 @@ void main() {
     });
   });
 
+  test('a node sharing a group name remains a node in its parent', () {
+    const groups = [
+      Group(
+        name: 'Parent',
+        type: GroupType.Selector,
+        all: [Proxy(name: 'Shared', type: 'Direct')],
+      ),
+      Group(
+        name: 'Shared',
+        type: GroupType.Selector,
+        now: 'Other',
+        all: [Proxy(name: 'Other', type: 'Direct')],
+      ),
+    ];
+    final state = computeRealSelectedProxyState(
+      'Shared',
+      groupName: 'Parent',
+      groups: groups,
+      selectedMap: {},
+    );
+    expect(state.proxyName, 'Shared');
+    expect(
+      computeRealSelectedProxyState(
+        'Parent',
+        groups: groups,
+        selectedMap: {'Parent': 'Shared'},
+      ).proxyName,
+      'Shared',
+    );
+    expect(selectedProxyGroup('Shared', 'Parent', groups, {}), 'Parent');
+  });
+
+  test('same named nodes keep delays in their own groups', () {
+    const groups = [
+      Group(
+        name: 'one',
+        type: GroupType.Selector,
+        all: [Proxy(name: 'HK', type: 'ss')],
+      ),
+      Group(
+        name: 'two',
+        type: GroupType.Selector,
+        all: [Proxy(name: 'HK', type: 'ss')],
+      ),
+    ];
+    final delays = {
+      'url': {delayProxyKey('HK', 'one'): 10, delayProxyKey('HK', 'two'): 300},
+    };
+    expect(
+      computeProxyDelayState(
+        proxyName: 'HK',
+        groupName: 'one',
+        testUrl: 'url',
+        groups: groups,
+        selectedMap: {},
+        delayMap: delays,
+      ).delay,
+      10,
+    );
+    expect(
+      computeProxyDelayState(
+        proxyName: 'HK',
+        groupName: 'two',
+        testUrl: 'url',
+        groups: groups,
+        selectedMap: {},
+        delayMap: delays,
+      ).delay,
+      300,
+    );
+  });
+
   group('computeProxyDelayState', () {
     test('returns delay from delayMap for resolved proxy', () {
       final groups = [
@@ -144,7 +216,7 @@ void main() {
         ),
       ];
       final delayMap = <String, Map<String, int?>>{
-        'http://test.com': {'proxy-a': 120},
+        'http://test.com': {'auto\u0000proxy-a': 120},
       };
       final state = computeProxyDelayState(
         proxyName: 'auto',
@@ -178,7 +250,7 @@ void main() {
         ),
       ];
       final delayMap = <String, Map<String, int?>>{
-        'http://group-test.com': {'proxy-a': 50},
+        'http://group-test.com': {'auto\u0000proxy-a': 50},
       };
       final state = computeProxyDelayState(
         proxyName: 'auto',
@@ -199,7 +271,7 @@ void main() {
         ),
       ];
       final delayMap = <String, Map<String, int?>>{
-        'http://default.com': {'proxy-a': 80},
+        'http://default.com': {'auto\u0000proxy-a': 80},
       };
       final state = computeProxyDelayState(
         proxyName: 'auto',
@@ -229,7 +301,11 @@ void main() {
         ),
       ];
       delayMap = <String, Map<String, int?>>{
-        'http://test.com': {'proxy-a': 100, 'proxy-b': 50, 'proxy-c': 0},
+        'http://test.com': {
+          'proxies\u0000proxy-a': 100,
+          'proxies\u0000proxy-b': 50,
+          'proxies\u0000proxy-c': 0,
+        },
       };
     });
 
@@ -380,7 +456,7 @@ void main() {
       final groups = hide(
         groups: [group],
         delayMap: {
-          defaultTestUrl: {'fast': 120, 'slow': -1},
+          defaultTestUrl: {'sel\u0000fast': 120, 'sel\u0000slow': -1},
         },
       );
       expect(groups.single.all.map((proxy) => proxy.name), [
@@ -393,7 +469,7 @@ void main() {
       final groups = hide(
         groups: [group],
         delayMap: {
-          defaultTestUrl: {'slow': -1},
+          defaultTestUrl: {'sel\u0000slow': -1},
         },
         selectedMap: {'sel': 'slow'},
       );
@@ -423,7 +499,11 @@ void main() {
       final groups = hide(
         groups: [withBuiltins, blocked],
         delayMap: {
-          defaultTestUrl: {'slow': -1, 'REJECT': -1, 'PASS': -1},
+          defaultTestUrl: {
+            'sel\u0000slow': -1,
+            'sel\u0000REJECT': -1,
+            'sel\u0000PASS': -1,
+          },
         },
       );
       expect(groups.first.all.map((proxy) => proxy.name), [
@@ -447,7 +527,7 @@ void main() {
         hide(
           groups: [withTestUrl],
           delayMap: {
-            defaultTestUrl: {'slow': -1},
+            defaultTestUrl: {'sel\u0000slow': -1},
           },
         ).single.all,
         hasLength(2),
@@ -456,7 +536,7 @@ void main() {
         hide(
           groups: [withTestUrl],
           delayMap: {
-            'https://group.test': {'slow': -1},
+            'https://group.test': {'sel\u0000slow': -1},
           },
         ).single.all.map((proxy) => proxy.name),
         ['fast'],

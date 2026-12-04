@@ -1583,6 +1583,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get launchInterruptedTip => '应用上次在启动过程中意外退出。已跳过本次自动配置，你可以手动启动重试。';
 
   @override
+  String get resetPreferences => '重置设置';
+
+  @override
+  String get resetPreferencesTip => '将无法读取的设置文件移到备份位置后退出？订阅文件和数据库将保留。';
+
+  @override
   String get clearData => '清除数据';
 
   @override

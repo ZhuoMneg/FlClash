@@ -286,6 +286,31 @@ func TestLoadSetupConfigReadsConfigYamlWithoutABase(t *testing.T) {
 	}
 }
 
+func TestLoadSetupConfigUsesSavedMixedPort(t *testing.T) {
+	home := t.TempDir()
+	previous := constant.Path.HomeDir()
+	constant.SetHomeDir(home)
+	t.Cleanup(func() { constant.SetHomeDir(previous) })
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("mixed-port: 7890\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	port := 7901
+	cfg, err := loadSetupConfig(&SetupParams{MixedPort: &port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.General.MixedPort != port {
+		t.Fatalf("mixed port = %d, want %d", cfg.General.MixedPort, port)
+	}
+	legacy, err := loadSetupConfig(&SetupParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.General.MixedPort != 7890 {
+		t.Fatalf("legacy mixed port = %d, want 7890", legacy.General.MixedPort)
+	}
+}
+
 func TestHandleGetProxyDefinitionReadsTheRunningConfig(t *testing.T) {
 	home := t.TempDir()
 	previous := constant.Path.HomeDir()

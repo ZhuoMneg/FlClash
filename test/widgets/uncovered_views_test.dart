@@ -295,9 +295,7 @@ void main() {
     );
     if (Platform.isWindows) {
       expect(
-        find.text(
-          'ZhuoMneg/FlClash · feat/sky-ui-redesign · Windows artifacts',
-        ),
+        find.text('ZhuoMneg/FlClash · feat/sky-ui-flutter · Windows artifacts'),
         findsOneWidget,
       );
       expect(find.text(l10n.autoCheckUpdate), findsNothing);

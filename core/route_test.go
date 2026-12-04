@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/metacubex/mihomo/adapter"
+	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/component/resolver"
@@ -464,7 +465,7 @@ func TestTheNodeUnderALoadBalancerHoldsOnItsOwn(t *testing.T) {
 
 	hits := []RouteHit{{Host: "example.com:443", Proxy: "Proxy", Exit: exitName(balance)}}
 	through := nodeHits([]string{"node-a", "Balance", "Proxy"}, "Proxy", hits)
-	want := []RouteHit{{Host: "example.com:443", Proxy: "node-a", Exit: exitName(node)}}
+	want := []RouteHit{{Host: "example.com:443", Proxy: "node-a", Group: "Balance", Exit: exitName(node)}}
 	if !slices.Equal(through, want) {
 		t.Fatalf("node hits = %+v, want %+v", through, want)
 	}
@@ -536,5 +537,34 @@ func TestStopRouteWatchOutranksEarlierWatches(t *testing.T) {
 	handleWatchRoute(false, methodCallSeq.Add(1))
 	if !polling {
 		t.Error("a watch issued after the stop was ignored")
+	}
+}
+
+func TestCheckRoutesUsesScopedProxyIdentity(t *testing.T) {
+	a := namedProxy("HK")
+	b := adapter.NewProxy(outbound.NewRejectWithOption(outbound.RejectOption{Name: "HK"}))
+	groupA, groupB := selectorOver(t, "A", a), selectorOver(t, "B", b)
+	tunnel.UpdateProxies(map[string]constant.Proxy{"A": groupA, "B": groupB, "HK": a}, nil)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+	hit := RouteHit{Host: "example.com:443", Proxy: "HK", Group: "B", Exit: exitName(b)}
+	got := handleCheckRoutes(&CheckRoutesParams{Routes: [][]RouteHit{{hit}}})
+	if !got.Held[0] {
+		t.Fatal("route check resolved the scoped proxy through the global name")
+	}
+	hit.Group = "A"
+	got = handleCheckRoutes(&CheckRoutesParams{Routes: [][]RouteHit{{hit}}})
+	if got.Held[0] {
+		t.Fatal("different group incorrectly retained the old exit")
+	}
+}
+
+func TestExitOfChainsUsesMemberFromDirectGroup(t *testing.T) {
+	a := namedProxy("HK")
+	b := adapter.NewProxy(outbound.NewRejectWithOption(outbound.RejectOption{Name: "HK"}))
+	group := selectorOver(t, "B", b)
+	tunnel.UpdateProxies(map[string]constant.Proxy{"B": group, "HK": a}, nil)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+	if got := exitOfChains([]string{"HK", "B"}); got != exitName(b) {
+		t.Fatalf("exit = %q, want %q", got, exitName(b))
 	}
 }

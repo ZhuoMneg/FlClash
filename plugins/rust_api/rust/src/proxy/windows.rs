@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{LazyLock, Mutex, MutexGuard, Once};
 use std::time::Duration;
 
 use windows_sys::core::PWSTR;
@@ -35,33 +35,95 @@ use super::{Target, PROXY_HOST};
 
 static APPLIED: AtomicBool = AtomicBool::new(false);
 static SETTINGS: Mutex<()> = Mutex::new(());
+static CURRENT_TARGETS: LazyLock<Mutex<HashMap<Option<Vec<u16>>, AppliedTarget>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AppliedTarget {
+    Manual { server: String, bypass: String },
+    Pac { url: String },
+}
+
+fn record_applied(
+    targets: &mut HashMap<Option<Vec<u16>>, AppliedTarget>,
+    connection: Option<Vec<u16>>,
+    target: &AppliedTarget,
+    success: bool,
+) {
+    if success {
+        targets.insert(connection, target.clone());
+    }
+}
+
+fn matching_proxy_flags(
+    target: &AppliedTarget,
+    flags: u32,
+    server: &str,
+    bypass: &str,
+    pac: &str,
+) -> u32 {
+    match target {
+        AppliedTarget::Manual {
+            server: expected,
+            bypass: expected_bypass,
+        } if flags & PROXY_TYPE_PROXY != 0 && server == expected && bypass == expected_bypass => {
+            PROXY_TYPE_PROXY
+        }
+        AppliedTarget::Pac { url } if flags & PROXY_TYPE_AUTO_PROXY_URL != 0 && pac == url => {
+            PROXY_TYPE_AUTO_PROXY_URL
+        }
+        _ => 0,
+    }
+}
 
 pub fn start(target: &Target) -> bool {
     watch_session_end();
     let _settings = lock_settings();
-    // A start that reports failure can still have written the setting.
     APPLIED.store(true, Ordering::SeqCst);
-    match target {
+    let applied_target = match target {
+        Target::Manual {
+            port,
+            bypass_domain,
+        } => AppliedTarget::Manual {
+            server: format!("{PROXY_HOST}:{port}"),
+            bypass: manual_bypass_list(*port, bypass_domain),
+        },
+        Target::Pac { url } => AppliedTarget::Pac { url: url.clone() },
+    };
+    let mut targets = CURRENT_TARGETS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let result = match target {
         Target::Manual {
             port,
             bypass_domain,
         } => {
             let mut server = wide(&format!("{PROXY_HOST}:{port}"));
             let mut bypass = wide(&manual_bypass_list(*port, bypass_domain));
-            apply_to_connections(&mut [
-                flags_option(PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY),
-                string_option(INTERNET_PER_CONN_PROXY_SERVER, server.as_mut_ptr()),
-                string_option(INTERNET_PER_CONN_PROXY_BYPASS, bypass.as_mut_ptr()),
-            ])
+            apply_to_connections(
+                &mut [
+                    flags_option(PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY),
+                    string_option(INTERNET_PER_CONN_PROXY_SERVER, server.as_mut_ptr()),
+                    string_option(INTERNET_PER_CONN_PROXY_BYPASS, bypass.as_mut_ptr()),
+                ],
+                &applied_target,
+                &mut targets,
+            )
         }
         Target::Pac { url } => {
             let mut url = wide(url);
-            apply_to_connections(&mut [
-                flags_option(PROXY_TYPE_DIRECT | PROXY_TYPE_AUTO_PROXY_URL),
-                string_option(INTERNET_PER_CONN_AUTOCONFIG_URL, url.as_mut_ptr()),
-            ])
+            apply_to_connections(
+                &mut [
+                    flags_option(PROXY_TYPE_DIRECT | PROXY_TYPE_AUTO_PROXY_URL),
+                    string_option(INTERNET_PER_CONN_AUTOCONFIG_URL, url.as_mut_ptr()),
+                ],
+                &applied_target,
+                &mut targets,
+            )
         }
-    }
+    };
+    APPLIED.store(!targets.is_empty(), Ordering::SeqCst);
+    result
 }
 
 pub fn stop() -> bool {
@@ -70,11 +132,114 @@ pub fn stop() -> bool {
 }
 
 fn stop_locked() -> bool {
-    let stopped = apply_to_connections(&mut [flags_option(PROXY_TYPE_DIRECT)]);
-    if stopped {
-        APPLIED.store(false, Ordering::SeqCst);
+    if !APPLIED.load(Ordering::SeqCst) {
+        return true;
     }
-    stopped
+    let mut targets = CURRENT_TARGETS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let mut visited = HashSet::new();
+    let cleared = for_each_connection(|connection| {
+        let key = connection_key(connection);
+        visited.insert(key.clone());
+        let Some(target) = targets.get(&key) else {
+            return true;
+        };
+        let success = clear_matching_for_connection(connection, |flags, server, bypass, pac| {
+            matching_proxy_flags(target, flags, server, bypass, pac)
+        });
+        if success {
+            targets.remove(&key);
+        }
+        success
+    });
+    if cleared {
+        targets.retain(|key, _| visited.contains(key));
+    }
+    APPLIED.store(!targets.is_empty(), Ordering::SeqCst);
+    cleared && notify_settings_changed()
+}
+
+#[cfg(test)]
+mod owned_proxy_tests {
+    use super::*;
+
+    #[test]
+    fn stopping_clears_only_the_proxy_this_process_set() {
+        let manual = AppliedTarget::Manual {
+            server: "127.0.0.1:7890".into(),
+            bypass: "flclash-proxy-7890.invalid".into(),
+        };
+        let flags = PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY;
+        assert_eq!(
+            matching_proxy_flags(
+                &manual,
+                flags,
+                "127.0.0.1:7890",
+                "flclash-proxy-7890.invalid",
+                ""
+            ),
+            PROXY_TYPE_PROXY,
+        );
+        assert_eq!(
+            matching_proxy_flags(&manual, flags, "127.0.0.1:8080", "other", ""),
+            0,
+        );
+        let pac = AppliedTarget::Pac {
+            url: "http://127.0.0.1:1234/flclash.pac".into(),
+        };
+        assert_eq!(
+            matching_proxy_flags(
+                &pac,
+                PROXY_TYPE_AUTO_PROXY_URL,
+                "",
+                "",
+                "http://example.org/proxy.pac"
+            ),
+            0,
+        );
+    }
+
+    #[test]
+    fn failed_connection_update_keeps_its_previous_owned_target() {
+        let mut targets = HashMap::new();
+        let lan = None;
+        let ras = Some("vpn".encode_utf16().collect());
+        let old = AppliedTarget::Manual {
+            server: "127.0.0.1:7890".into(),
+            bypass: "flclash-proxy-7890.invalid".into(),
+        };
+        let new = AppliedTarget::Manual {
+            server: "127.0.0.1:7901".into(),
+            bypass: "flclash-proxy-7901.invalid".into(),
+        };
+        record_applied(&mut targets, lan.clone(), &old, true);
+        record_applied(&mut targets, ras.clone(), &old, true);
+        record_applied(&mut targets, lan.clone(), &new, true);
+        record_applied(&mut targets, ras.clone(), &new, false);
+        assert_eq!(targets.get(&lan), Some(&new));
+        assert_eq!(targets.get(&ras), Some(&old));
+        assert_eq!(
+            matching_proxy_flags(
+                targets.get(&ras).unwrap(),
+                PROXY_TYPE_PROXY,
+                "127.0.0.1:7890",
+                "flclash-proxy-7890.invalid",
+                ""
+            ),
+            PROXY_TYPE_PROXY,
+        );
+        assert_eq!(
+            matching_proxy_flags(
+                targets.get(&ras).unwrap(),
+                PROXY_TYPE_PROXY,
+                "127.0.0.1:8080",
+                "other",
+                ""
+            ),
+            0,
+        );
+    }
 }
 
 /// Clears a FlClash-owned proxy only after its listener has released the port.
@@ -141,10 +306,32 @@ fn set_options(connection: PWSTR, options: &mut [INTERNET_PER_CONN_OPTIONW]) -> 
     }
 }
 
-fn apply_to_connections(options: &mut [INTERNET_PER_CONN_OPTIONW]) -> bool {
-    let applied = for_each_connection(|connection| set_options(connection, options));
+fn apply_to_connections(
+    options: &mut [INTERNET_PER_CONN_OPTIONW],
+    target: &AppliedTarget,
+    targets: &mut HashMap<Option<Vec<u16>>, AppliedTarget>,
+) -> bool {
+    let applied = for_each_connection(|connection| {
+        let key = connection_key(connection);
+        let success = set_options(connection, options);
+        record_applied(targets, key, target, success);
+        success
+    });
     let notified = notify_settings_changed();
     applied && notified
+}
+
+fn connection_key(connection: PWSTR) -> Option<Vec<u16>> {
+    if connection.is_null() {
+        return None;
+    }
+    let mut len = 0;
+    unsafe {
+        while *connection.add(len) != 0 {
+            len += 1;
+        }
+        Some(std::slice::from_raw_parts(connection, len).to_vec())
+    }
 }
 
 fn notify_settings_changed() -> bool {
@@ -188,6 +375,31 @@ fn for_each_connection(mut visit: impl FnMut(PWSTR) -> bool) -> bool {
 }
 
 fn clear_stale_for_connection(connection: PWSTR, released: &mut HashMap<u16, bool>) -> bool {
+    clear_matching_for_connection(connection, |flags, server, bypass, pac_url| {
+        let mut is_released = |port: u16| {
+            *released
+                .entry(port)
+                .or_insert_with(|| is_port_released(port))
+        };
+        let mut clear = 0;
+        if flags & PROXY_TYPE_PROXY != 0
+            && owned_manual_proxy_port(server, bypass).is_some_and(&mut is_released)
+        {
+            clear |= PROXY_TYPE_PROXY;
+        }
+        if flags & PROXY_TYPE_AUTO_PROXY_URL != 0
+            && local_pac_port(pac_url).is_some_and(&mut is_released)
+        {
+            clear |= PROXY_TYPE_AUTO_PROXY_URL;
+        }
+        clear
+    })
+}
+
+fn clear_matching_for_connection(
+    connection: PWSTR,
+    matches: impl FnOnce(u32, &str, &str, &str) -> u32,
+) -> bool {
     let mut options = [
         flags_option(0),
         string_option(INTERNET_PER_CONN_PROXY_SERVER, null_mut()),
@@ -211,22 +423,7 @@ fn clear_stale_for_connection(connection: PWSTR, released: &mut HashMap<u16, boo
     let server = unsafe { take_global_string(options[1].Value.pszValue) };
     let pac_url = unsafe { take_global_string(options[2].Value.pszValue) };
     let bypass = unsafe { take_global_string(options[3].Value.pszValue) };
-    let mut is_released = |port: u16| {
-        *released
-            .entry(port)
-            .or_insert_with(|| is_port_released(port))
-    };
-    let mut cleared = flags;
-    if flags & PROXY_TYPE_PROXY != 0
-        && owned_manual_proxy_port(&server, &bypass).is_some_and(&mut is_released)
-    {
-        cleared &= !PROXY_TYPE_PROXY;
-    }
-    if flags & PROXY_TYPE_AUTO_PROXY_URL != 0
-        && local_pac_port(&pac_url).is_some_and(&mut is_released)
-    {
-        cleared &= !PROXY_TYPE_AUTO_PROXY_URL;
-    }
+    let cleared = flags & !matches(flags, &server, &bypass, &pac_url);
     if cleared == flags {
         return true;
     }

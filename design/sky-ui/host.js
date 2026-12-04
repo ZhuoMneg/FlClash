@@ -185,9 +185,10 @@
 
   currentExit = function () {
     const mode = MODES[S.mode][0];
-    const group = S.mode === 'global' ? S.groups.find(g => g.name === 'GLOBAL') : S.groups[0];
+    const group = S.mode === 'global' ? S.groups.find(g => g.name === 'GLOBAL') : null;
     if (!S.running) return {mode, group, name: '核心已停止', detail: '启动后显示当前出口'};
     if (S.mode === 'direct') return {mode, name: '直连', detail: '直接连接目的地址', ip: S.exitIp};
+    if (S.mode === 'rule') return {mode, name: S.exitNode || '待探测', detail: '出口 IP 探测所用线路', ip: S.exitIp};
     const name = group && resolveNode(group.now);
     const node = name && findNode(name);
     const detail = group ? group.name : node?.proto;

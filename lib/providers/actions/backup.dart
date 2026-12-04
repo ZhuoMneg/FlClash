@@ -124,6 +124,9 @@ class BackupAction extends _$BackupAction {
         customProxies: data.customProxies,
         proxyDialers: data.proxyDialers,
         mitmModules: data.mitmModules,
+        iconSets: option == RestoreOption.onlyProfiles || !hasDatabaseSnapshot
+            ? null
+            : data.iconSets,
         isOverride: isOverride,
         allowEmptyOverride: hasDatabaseSnapshot,
       );
@@ -210,9 +213,24 @@ class BackupAction extends _$BackupAction {
     }
 
     try {
+      final missingUrlProfiles = {
+        for (final profile in data.profiles)
+          if (profile.type == ProfileType.url)
+            BackupEntries.profile(profile.id),
+      };
       for (final entry in BackupEntries.ofData(data)) {
         final staged = File(BackupEntries.resolve(stagingDirPath, entry));
         if (!await staged.exists()) {
+          if (missingUrlProfiles.contains(entry)) {
+            final target = File(BackupEntries.resolve(homeDirPath, entry));
+            if (await target.exists()) {
+              await target.safeCopy(
+                BackupEntries.resolve(replacedDirPath, entry),
+              );
+              copied[entry] = true;
+              await target.delete();
+            }
+          }
           continue;
         }
         final target = File(BackupEntries.resolve(homeDirPath, entry));

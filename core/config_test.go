@@ -34,6 +34,28 @@ func withCurrentConfig(t *testing.T, cfg *config.Config) {
 	t.Cleanup(func() { currentConfig = previous })
 }
 
+func TestValidateEffectiveConfigKeepsRunningState(t *testing.T) {
+	previousNames := config.GetProxyNameList()
+	config.SetProxyNameList([]string{"existing"})
+	t.Cleanup(func() { config.SetProxyNameList(previousNames) })
+	running := currentConfig
+
+	broken := "proxies: []\nrules:\n  - MATCH,missing\n"
+	if err := validateEffectiveConfig(broken, nil); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("invalid effective config returned %v", err)
+	}
+	valid := "proxies:\n  - name: corrected\n    type: direct\nrules:\n  - MATCH,corrected\n"
+	if err := validateEffectiveConfig(valid, nil); err != nil {
+		t.Fatalf("corrected effective config rejected: %v", err)
+	}
+	if currentConfig != running {
+		t.Fatal("validation replaced the running configuration")
+	}
+	if names := config.GetProxyNameList(); len(names) != 1 || names[0] != "existing" {
+		t.Fatalf("validation changed running proxy names: %v", names)
+	}
+}
+
 func TestRouteConfigCarriesControllerCredentials(t *testing.T) {
 	cfg := &config.Config{
 		General: &config.General{LogLevel: log.DEBUG},

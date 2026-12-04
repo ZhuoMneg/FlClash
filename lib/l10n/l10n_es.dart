@@ -1649,6 +1649,13 @@ class AppLocalizationsEs extends AppLocalizations {
       'La última vez, la app se cerró inesperadamente mientras se iniciaba. En este inicio se ha omitido la configuración automática; puedes iniciarla manualmente para reintentarlo.';
 
   @override
+  String get resetPreferences => 'Restablecer ajustes';
+
+  @override
+  String get resetPreferencesTip =>
+      '¿Guardar aparte el archivo de ajustes ilegible y salir? Se conservarán los perfiles y la base de datos.';
+
+  @override
   String get clearData => 'Borrar datos';
 
   @override

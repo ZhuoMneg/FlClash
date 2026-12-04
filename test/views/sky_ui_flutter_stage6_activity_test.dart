@@ -1,14 +1,34 @@
 import 'dart:async';
 
+import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/sky_preview_main.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/sky_ui/flutter/models/sky_snapshot.dart';
 import 'package:fl_clash/views/sky_ui/flutter/pages/sky_activity_page.dart';
+import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
+import 'package:fl_clash/views/sky_ui/flutter/sky_shell.dart';
 import 'package:fl_clash/views/sky_ui/flutter/tokens/sky_theme.dart';
 import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_button.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+class _SamplingCore extends Mock implements CoreHandlerInterface {
+  int samples = 0;
+
+  @override
+  Future<R> getConnectionsWith<R>(R Function(List<TrackerInfo>) present) async {
+    samples++;
+    return present(const []);
+  }
+}
 
 const _connections = <Map<String, Object?>>[
   {
@@ -119,8 +139,10 @@ void _size(WidgetTester tester, [Size size = const Size(1280, 940)]) {
 
 Widget _app(
   Map<String, Object?> data,
-  FutureOr<Object?> Function(String, Map<String, Object?>) dispatch,
-) => WidgetsApp(
+  FutureOr<Object?> Function(String, Map<String, Object?>) dispatch, {
+  ValueChanged<String>? onTabChanged,
+  ValueChanged<bool>? onLogVisibility,
+}) => WidgetsApp(
   color: const Color(0xffffffff),
   builder: (_, _) => SkyTheme(
     data: const SkyThemeData(),
@@ -129,6 +151,8 @@ Widget _app(
         child: SkyActivityPage(
           snapshot: SkySnapshotData.fromMap(data),
           onDispatch: dispatch,
+          onTabChanged: onTabChanged,
+          onLogVisibility: onLogVisibility,
         ),
       ),
     ),
@@ -210,6 +234,99 @@ void main() {
     await tester.pump();
     expect(find.text('dns.example'), findsNothing);
     await _text(tester, '实时连接');
+  });
+
+  testWidgets('reports the selected tab and logs drawer visibility', (
+    tester,
+  ) async {
+    _size(tester);
+    final tabs = <String>[];
+    final logs = <bool>[];
+    await tester.pumpWidget(
+      _app(
+        _data(),
+        dispatch,
+        onTabChanged: tabs.add,
+        onLogVisibility: logs.add,
+      ),
+    );
+    await _text(tester, '连接历史');
+    await _text(tester, 'DNS 查询');
+    expect(tabs, ['history', 'dns']);
+    await _text(tester, '内核日志');
+    expect(logs, [true]);
+    await _tap(tester, find.bySemanticsLabel('关闭日志'));
+    expect(logs, [true, false]);
+  });
+
+  testWidgets('DNS updates from its provider without sampling connections', (
+    tester,
+  ) async {
+    _size(tester);
+    PackageInfo previous;
+    try {
+      previous = globalState.packageInfo;
+    } catch (_) {
+      previous = PackageInfo(
+        appName: '',
+        packageName: '',
+        version: '',
+        buildNumber: '',
+      );
+    }
+    addTearDown(() => globalState.packageInfo = previous);
+    globalState.packageInfo = PackageInfo(
+      appName: 'test',
+      packageName: 'test',
+      version: '1',
+      buildNumber: '1',
+    );
+    final core = _SamplingCore();
+    final container = ProviderContainer(
+      overrides: [
+        coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xffffffff),
+        builder: (_, _) => UncontrolledProviderScope(
+          container: container,
+          child: const SkyNativeView(
+            initialDestination: SkyDestination.activity,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(core.samples, greaterThan(0));
+    await _text(tester, 'DNS 查询');
+    final before = core.samples;
+    await tester.pump(const Duration(seconds: 3));
+    expect(core.samples, before);
+    container
+        .read(dnsQueriesProvider.notifier)
+        .addQuery(
+          DnsQuery(
+            domain: 'live-dns.example',
+            type: 'A',
+            time: DateTime.utc(2026),
+          ),
+        );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('live-dns.example'), findsOneWidget);
+    await _text(tester, '内核日志');
+    await tester.pump(const Duration(seconds: 2));
+    expect(core.samples, before);
+    await _tap(tester, find.bySemanticsLabel('关闭日志'));
+    await _text(tester, '实时连接');
+    await tester.pump();
+    expect(core.samples, greaterThan(before));
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('pause freezes only live connections until resumed', (tester) async {

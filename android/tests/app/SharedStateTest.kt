@@ -24,6 +24,16 @@ class SharedStateTest {
     }
 
     @Test
+    fun `saved mixed port reaches native setup and vpn together`() {
+        val state = gson.fromJson(
+            """{"setupParams":{"mixed-port":7901},"vpnOptions":{"port":7901}}""",
+            SharedState::class.java,
+        )
+        assertEquals(7901, state.setupParams?.get("mixed-port")?.asInt)
+        assertEquals(7901, state.vpnOptions?.port)
+    }
+
+    @Test
     fun `a full payload round-trips including nested vpn options`() {
         val json = """
             {

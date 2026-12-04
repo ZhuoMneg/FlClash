@@ -4,8 +4,20 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 
+Future<void> resetUnreadablePreferences() async {
+  final file = File(await appPath.sharedPreferencesPath);
+  if (await file.exists()) await file.rename('${file.path}.$uniqueId.previous');
+}
+
 Future<void> clearAppData() async {
-  await preferences.clearPreferences();
+  if (await preferences.isInit) {
+    await preferences.clearPreferences();
+  } else if (system.isWindows || system.isLinux) {
+    final file = File(await appPath.sharedPreferencesPath);
+    if (await file.exists()) await file.delete();
+  } else {
+    await preferences.clearPreferences();
+  }
   try {
     await database.close();
   } catch (error) {

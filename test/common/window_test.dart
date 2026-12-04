@@ -12,6 +12,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FakeDesktopWindow fake;
+  late Window subject;
   late bool isVisible;
   late bool isMaximized;
   late bool isFullScreen;
@@ -19,6 +20,7 @@ void main() {
   late Rect bounds;
 
   setUp(() {
+    subject = Window.scoped();
     isVisible = true;
     isMaximized = false;
     isFullScreen = false;
@@ -44,7 +46,7 @@ void main() {
   testWidgets('show raises the window and puts it back on the taskbar', (
     tester,
   ) async {
-    await Window().show();
+    await subject.show();
 
     expect(
       fake.methods,
@@ -54,7 +56,7 @@ void main() {
   });
 
   test('hide drops the window off the taskbar', () async {
-    await Window().hide();
+    await subject.hide();
 
     expect(
       fake.methods,
@@ -63,15 +65,14 @@ void main() {
   });
 
   testWidgets('shown follows the last show or hide', (tester) async {
-    await Window().show();
-    expect(Window().shown.value, isTrue);
+    await subject.show();
+    expect(subject.shown.value, isTrue);
 
-    await Window().hide();
-    expect(Window().shown.value, isFalse);
+    await subject.hide();
+    expect(subject.shown.value, isFalse);
     await tester.pump(const Duration(seconds: 1));
   });
 
-  // Runs before any probe succeeds: the singleton caches a supported effect.
   test('an unsupported probe is retried the next time blur is on', () async {
     const tint = Color(0xFF112233);
     if (Platform.isLinux) {
@@ -82,13 +83,13 @@ void main() {
       return call.method == 'isEffectSupported' ? supported : null;
     };
 
-    final first = await Window().setBlur(
+    final first = await subject.setBlur(
       enabled: true,
       brightness: Brightness.dark,
       tint: tint,
     );
     supported = true;
-    final second = await Window().setBlur(
+    final second = await subject.setBlur(
       enabled: true,
       brightness: Brightness.dark,
       tint: tint,
@@ -98,14 +99,14 @@ void main() {
     expect(second, 0.5);
     expect(
       fake.calls.where((call) => call.method == 'isEffectSupported'),
-      hasLength(Platform.isWindows ? 4 : 3),
+      hasLength(3),
     );
     expect(fake.calls.last.arguments['effect'], isNot('none'));
   });
 
   test('blur respects the platform effect support and brightness', () async {
     const tint = Color(0xFF112233);
-    final active = await Window().setBlur(
+    final active = await subject.setBlur(
       enabled: true,
       brightness: Brightness.dark,
       tint: tint,
@@ -130,7 +131,7 @@ void main() {
 
   test('blur off sets the effect back to none', () async {
     const tint = Color(0xFF112233);
-    final active = await Window().setBlur(
+    final active = await subject.setBlur(
       enabled: false,
       brightness: Brightness.light,
       tint: tint,
@@ -152,7 +153,7 @@ void main() {
   });
 
   test('close asks the platform to close the window', () async {
-    await Window().close();
+    await subject.close();
 
     expect(fake.methods, ['close']);
   });
@@ -160,7 +161,7 @@ void main() {
   testWidgets('toggle hides a visible window and shows a hidden one', (
     tester,
   ) async {
-    await Window().toggle();
+    await subject.toggle();
 
     expect(
       fake.methods,
@@ -169,7 +170,7 @@ void main() {
 
     fake.calls.clear();
     isVisible = false;
-    await Window().toggle();
+    await subject.toggle();
 
     expect(
       fake.methods,
@@ -183,7 +184,7 @@ void main() {
     () async {
       const current = WindowProps(width: 800, height: 600, left: 90, top: 70);
 
-      final geometry = await Window().captureNormalGeometry(current);
+      final geometry = await subject.captureNormalGeometry(current);
 
       expect(
         geometry,
@@ -451,23 +452,23 @@ void main() {
   test('maximized geometry is not captured', () async {
     isMaximized = true;
 
-    expect(await Window().captureNormalGeometry(const WindowProps()), isNull);
+    expect(await subject.captureNormalGeometry(const WindowProps()), isNull);
     expect(fake.methods, isNot(contains('getBounds')));
   });
 
   test('fullscreen and minimized geometry are not captured', () async {
     isFullScreen = true;
-    expect(await Window().captureNormalGeometry(const WindowProps()), isNull);
+    expect(await subject.captureNormalGeometry(const WindowProps()), isNull);
 
     isFullScreen = false;
     isMinimized = true;
-    expect(await Window().captureNormalGeometry(const WindowProps()), isNull);
+    expect(await subject.captureNormalGeometry(const WindowProps()), isNull);
   });
 
   test('the init failure window closes and quits through onExit', () async {
     var exits = 0;
 
-    await Window().showInitFailure(onExit: () async => exits++);
+    await subject.showInitFailure(onExit: () async => exits++);
 
     MethodCall callOf(String method) =>
         fake.calls.firstWhere((call) => call.method == method);

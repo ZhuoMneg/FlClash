@@ -8,9 +8,9 @@ Windows 桌面定制版的 Sky UI 分支，支持在 Sky 与原版首页之间�
 
 [English](README.md) · **简体中文**
 
-[Windows 构建与下载](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-redesign) · [定制内容](MODIFICATIONS.md) · [GPL-3.0](LICENSE)
+[Windows 构建与下载](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-flutter) · [定制内容](MODIFICATIONS.md) · [GPL-3.0](LICENSE)
 
-`ZhuoMneg/FlClash` · `feat/sky-ui-redesign` · Windows x64
+`ZhuoMneg/FlClash` · `feat/sky-ui-flutter` · Windows x64
 
 </div>
 
@@ -32,7 +32,7 @@ Windows 桌面定制版的 Sky UI 分支，支持在 Sky 与原版首页之间�
 
 ## 下载
 
-打开[本分支的 Windows 构建](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-redesign)，选择成功的运行，从 Artifacts 下载含安装版 EXE 和便携 ZIP 的压缩包。请核对运行页面的分支与提交。
+打开[本分支的 Windows 构建](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-flutter)，选择成功的运行，从 Artifacts 下载含安装版 EXE 和便携 ZIP 的压缩包。请核对运行页面的分支与提交。
 
 ### 上游项目与其他平台
 

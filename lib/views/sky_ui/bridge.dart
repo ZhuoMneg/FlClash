@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/network_tunnel.dart';
-import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
@@ -141,7 +140,14 @@ class SkyUiBridge {
     'checkUpdate',
   ];
 
-  Map<String, Object?> snapshot() {
+  Map<String, Object?> snapshot({
+    String? page,
+    bool includeSettingsLogs = false,
+    String? activityTab,
+    bool includeActivityLogs = false,
+  }) {
+    final activity = page == null || page == 'activity';
+    final profiles = page == null || page == 'profiles';
     final coreStatus = ref.read(coreStatusProvider);
     final runTime = ref.read(runTimeProvider);
     if (runTime == null) {
@@ -168,8 +174,14 @@ class SkyUiBridge {
     final ipv6 = patch.generalOverrideKeys.contains(GeneralOverrideKey.ipv6)
         ? patch.ipv6
         : runningIpv6 ?? patch.ipv6;
-    final groups = ref.read(groupsProvider);
-    final currentGroups = ref.read(currentGroupsStateProvider).value;
+    final needsGroups =
+        profiles ||
+        page == 'proxies' ||
+        page == 'overview' && patch.mode == Mode.global;
+    final groups = needsGroups ? ref.read(groupsProvider) : <Group>[];
+    final currentGroups = needsGroups
+        ? ref.read(currentGroupsStateProvider).value
+        : <Group>[];
     final groupName = ref.read(currentProfileProvider)?.currentGroupName;
     final activeGroup = _visibleGroup(currentGroups, groupName);
     final selected = ref.read(selectedMapProvider);
@@ -182,15 +194,35 @@ class SkyUiBridge {
           {
             'name': node.name,
             'proto': node.type,
-            'isGroup': groups.getGroup(node.name) != null,
-            'delay': ref.read(delayProvider(proxyName: node.name, testUrl: group.testUrl)),
-            'testing': ref.read(delayTestPhaseProvider(proxyName: node.name, testUrl: group.testUrl)) != null,
+            'isGroup': GroupType.values.any((type) => type.name == node.type),
+            'delay': ref.read(
+              delayProvider(
+                proxyName: node.name,
+                testUrl: group.testUrl,
+                groupName: group.name,
+              ),
+            ),
+            'testing':
+                ref.read(
+                  delayTestPhaseProvider(
+                    proxyName: node.name,
+                    testUrl: group.testUrl,
+                    groupName: group.name,
+                  ),
+                ) !=
+                null,
           },
       ],
     };
     final visibleNames = currentGroups.map((group) => group.name).toSet();
-    final connections = ref.read(requestsProvider).list;
-    final exit = ref.read(outboundIpProbeProvider).entryOf(routedOutbound);
+    final allActivity = activity && activityTab == null;
+    final needLive = activity && (allActivity || activityTab == 'live');
+    final needHistory = activity && (allActivity || activityTab == 'history');
+    final connections = needLive || needHistory
+        ? ref.read(requestsProvider)
+        : null;
+    final exit = ref.read(outboundIpProbeProvider).entryOf(skyRoutedOutbound);
+    final dnsOverrides = ref.read(profileOverridesProvider(profileId));
     return {
       'actions': _actions,
       'version': globalState.packageInfo.version,
@@ -202,9 +234,10 @@ class SkyUiBridge {
       'sysProxy': network.systemProxy,
       'tun': patch.tun.enable,
       'mixedPort': patch.mixedPort,
-      'dnsMode': !patch.dnsOverrideKeys.contains(DnsOverrideKey.enhancedMode)
+      'dnsMode':
+          !dnsOverrides.dnsOverrideKeys.contains(DnsOverrideKey.enhancedMode)
           ? 'inherit'
-          : switch (patch.dns.enhancedMode) {
+          : switch (dnsOverrides.dns.enhancedMode) {
               DnsMode.fakeIp => 'fake-ip',
               DnsMode.redirHost => 'redir-host',
               final mode => mode.name,
@@ -220,6 +253,7 @@ class SkyUiBridge {
       'memMb': coreStatus == CoreStatus.connected ? _memoryMb : null,
       'exitIp': runTime == null ? null : exit.value?.ip,
       'exitPhase': exit.phase.name,
+      'exitNode': runTime == null ? null : exit.value?.exitNode,
       'groupName': activeGroup?.name,
       'favorites':
           _favorites[(profileId, activeGroup?.name)]?.toList() ??
@@ -233,39 +267,49 @@ class SkyUiBridge {
       ],
       'activeProfileId': profileId?.toString(),
       'profiles': [
-        for (final profile in ref.read(profilesProvider)) _profileRow(profile),
+        if (profiles || page == 'tunnel')
+          for (final profile in ref.read(profilesProvider))
+            _profileRow(profile),
       ],
-      'rules': _rules(profileId),
-      'profileRuleTargets': _profileRuleTargets(profileId).toList(),
+      'rules': profiles ? _rules(profileId) : const [],
+      'profileRuleTargets': profiles
+          ? _profileRuleTargets(profileId).toList()
+          : const [],
       'conns': [
-        for (final item in connections.reversed)
-          if (item.isActive) _connectionRow(item),
+        if (needLive)
+          for (final item in connections!.active.reversed) _connectionRow(item),
       ],
       'history': [
-        for (final item in connections.reversed)
-          if (!item.isActive) _connectionRow(item),
+        if (needHistory)
+          for (final item in connections!.history.reversed)
+            _connectionRow(item),
       ],
       'dnsList': [
-        for (final item in ref.read(dnsQueriesProvider).list.reversed)
-          {
-            'time': item.time.showTime,
-            'domain': item.domain,
-            'qtype': item.type,
-            'answer': item.summary,
-            'server': _publicAddress(item.upstream),
-            'ms': item.delay,
-          },
+        if (activity && (allActivity || activityTab == 'dns'))
+          for (final item in ref.read(dnsQueriesProvider).list.reversed)
+            {
+              'time': item.time.showTime,
+              'domain': item.domain,
+              'qtype': item.type,
+              'answer': item.summary,
+              'server': _publicAddress(item.upstream),
+              'ms': item.delay,
+            },
       ],
       'logs': [
-        for (final item in ref.read(logsProvider).list)
-          {
-            'time': item.dateTime,
-            'lv': item.logLevel.name == 'warning' ? 'warn' : item.logLevel.name,
-            'msg': item.payload.replaceAllMapped(
-              _logUrl,
-              (match) => _publicAddress(match[0]!),
-            ),
-          },
+        if (activity && (allActivity || includeActivityLogs) ||
+            page == 'settings' && includeSettingsLogs)
+          for (final item in ref.read(logsProvider).list)
+            {
+              'time': item.dateTime,
+              'lv': item.logLevel.name == 'warning'
+                  ? 'warn'
+                  : item.logLevel.name,
+              'msg': item.payload.replaceAllMapped(
+                _logUrl,
+                (match) => _publicAddress(match[0]!),
+              ),
+            },
       ],
       'tunnel': _tunnelSnapshot(network.networkTunnel, profileId, coreStatus),
     };
@@ -432,14 +476,20 @@ class SkyUiBridge {
       case 'refresh':
         await _refresh(args['page'] as String);
       case 'power':
-        return setup.setRunning(args['enabled'] as bool);
+        return ref
+            .read(commonActionProvider.notifier)
+            .setRunning(args['enabled'] as bool);
       case 'mode':
         setup.changeMode(Mode.values.byName(args['mode'] as String));
       case 'takeover':
         _takeover(args['key'] as String, args['enabled'] as bool);
       case 'refreshExit':
-        if (!ref.read(safeModeProvider)) {
-          ref.read(outboundIpProbeProvider.notifier).refresh([routedOutbound]);
+        if (!ref.read(safeModeProvider) &&
+            ref.read(isStartProvider) &&
+            !ref.read(suspendProvider)) {
+          ref.read(outboundIpProbeProvider.notifier).refresh([
+            skyRoutedOutbound,
+          ]);
         }
       case 'selectGroup':
         proxies.updateCurrentGroupName(_group(args).name);
@@ -468,7 +518,11 @@ class SkyUiBridge {
         await proxies.delayTestPageGroup(_group(args).name, matchSearch: false);
       case 'testNode':
         final group = _group(args);
-        await proxies.proxyDelayTest(_node(group, args), group.testUrl);
+        await proxies.proxyDelayTest(
+          _node(group, args),
+          group.testUrl,
+          group.name,
+        );
       case 'profileSelect':
         ref.read(currentProfileIdProvider.notifier).value = _profile(args).id;
       case 'profileUpdate':
@@ -740,31 +794,43 @@ class SkyUiBridge {
           ),
         );
       case 'dnsMode':
-        if (value == 'inherit') {
-          patch.update(
-            (state) => state.copyWith(
-              dnsOverrideKeys: {...state.dnsOverrideKeys}
-                ..remove(DnsOverrideKey.enhancedMode),
-            ),
-          );
-          return;
-        }
         final mode = switch (value) {
+          'inherit' => null,
           'normal' => DnsMode.normal,
           'fake-ip' => DnsMode.fakeIp,
           'redir-host' => DnsMode.redirHost,
           'hosts' => DnsMode.hosts,
           _ => throw ArgumentError.value(value, 'value'),
         };
-        patch.update(
-          (state) => state.copyWith(
-            dns: state.dns.copyWith(enhancedMode: mode),
-            dnsOverrideKeys: {
-              ...state.dnsOverrideKeys,
-              DnsOverrideKey.enhancedMode,
-            },
-          ),
-        );
+        Set<DnsOverrideKey> keys(Set<DnsOverrideKey> old) => mode == null
+            ? ({...old}..remove(DnsOverrideKey.enhancedMode))
+            : {...old, DnsOverrideKey.enhancedMode};
+        final profile = ref.read(currentProfileProvider);
+        if (profile != null && profile.type == ProfileType.custom) {
+          final before = profile.overrides;
+          final after = before.copyWith(
+            dns: mode == null
+                ? before.dns
+                : before.dns.copyWith(enhancedMode: mode),
+            dnsOverrideKeys: keys(before.dnsOverrideKeys),
+          );
+          if (after == before) return;
+          ref
+              .read(profilesProvider.notifier)
+              .updateProfile(profile.id, (p) => p.copyWith(overrides: after));
+          ref
+              .read(setupActionProvider.notifier)
+              .autoApplyProfile(targetProfileId: profile.id);
+        } else {
+          patch.update(
+            (state) => state.copyWith(
+              dns: mode == null
+                  ? state.dns
+                  : state.dns.copyWith(enhancedMode: mode),
+              dnsOverrideKeys: keys(state.dnsOverrideKeys),
+            ),
+          );
+        }
       case 'hideIp':
         ref
             .read(appSettingProvider.notifier)

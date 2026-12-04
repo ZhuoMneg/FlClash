@@ -364,6 +364,7 @@ const _$HotActionEnumMap = {
   HotAction.updateProfiles: 'updateProfiles',
   HotAction.copyEnv: 'copyEnv',
   HotAction.exit: 'exit',
+  HotAction.copyCmdEnv: 'copyCmdEnv',
 };
 
 const _$KeyboardModifierEnumMap = {

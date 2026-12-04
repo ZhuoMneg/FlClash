@@ -153,6 +153,8 @@ class _HotKeyManagerState extends ConsumerState<HotKeyManager> {
         );
       case HotAction.copyEnv:
         unawaited(systemAction.copyProxyEnv());
+      case HotAction.copyCmdEnv:
+        if (system.isWindows) unawaited(systemAction.copyCmdProxyEnv());
       case HotAction.exit:
         unawaited(systemAction.handleExit());
     }

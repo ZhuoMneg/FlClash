@@ -242,7 +242,7 @@ void main() {
       _group('Media', ['JP-01'], now: 'JP-01'),
     ];
     container.read(delayDataSourceProvider.notifier).value = {
-      _testUrl: {'HK-01': 48, 'JP-01': -1},
+      _testUrl: {'Auto\u0000HK-01': 48, 'Media\u0000JP-01': -1},
     };
     await pumpCard(tester);
 

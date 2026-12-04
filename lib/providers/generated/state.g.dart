@@ -285,7 +285,7 @@ final class TrayDelaysProvider
   }
 }
 
-String _$trayDelaysHash() => r'e0c9bc51a20c911d9b4cbb6ee667f38e9b9218d5';
+String _$trayDelaysHash() => r'af86de073ec6916a6167bcc9a7634d020a268138';
 
 @ProviderFor(trayTitleState)
 final trayTitleStateProvider = TrayTitleStateProvider._();
@@ -444,7 +444,7 @@ final class SharedStateProvider
   }
 }
 
-String _$sharedStateHash() => r'811d90580b23289e745bbeaad4e8409d055dc2ee';
+String _$sharedStateHash() => r'eae62a50a70cfdf9a87ba7d63707157874970af6';
 
 @ProviderFor(vpnRouteAddress)
 final vpnRouteAddressProvider = VpnRouteAddressProvider._();
@@ -521,7 +521,7 @@ final class VpnOptionsProvider
   }
 }
 
-String _$vpnOptionsHash() => r'8572d43f4359f7089aa0aae9adee755ee224b06b';
+String _$vpnOptionsHash() => r'56c87875dae6bb1d913f8b4b31ab743dba4c9216';
 
 @ProviderFor(AccessControlState)
 final accessControlStateProvider = AccessControlStateProvider._();
@@ -2468,7 +2468,8 @@ final class DelayProvider extends $FunctionalProvider<int?, int?, int?>
     with $Provider<int?> {
   DelayProvider._({
     required DelayFamily super.from,
-    required ({String proxyName, String? testUrl}) super.argument,
+    required ({String proxyName, String? testUrl, String groupName})
+    super.argument,
   }) : super(
          retry: null,
          name: r'delayProvider',
@@ -2494,8 +2495,15 @@ final class DelayProvider extends $FunctionalProvider<int?, int?, int?>
 
   @override
   int? create(Ref ref) {
-    final argument = this.argument as ({String proxyName, String? testUrl});
-    return delay(ref, proxyName: argument.proxyName, testUrl: argument.testUrl);
+    final argument =
+        this.argument
+            as ({String proxyName, String? testUrl, String groupName});
+    return delay(
+      ref,
+      proxyName: argument.proxyName,
+      testUrl: argument.testUrl,
+      groupName: argument.groupName,
+    );
   }
 
   /// {@macro riverpod.override_with_value}
@@ -2517,11 +2525,14 @@ final class DelayProvider extends $FunctionalProvider<int?, int?, int?>
   }
 }
 
-String _$delayHash() => r'3cbaa758ea602519d2958a4e413c705b062bce32';
+String _$delayHash() => r'e0d3dc40009a2cc8e4ee9331590ff164bcf11000';
 
 final class DelayFamily extends $Family
     with
-        $FunctionalFamilyOverride<int?, ({String proxyName, String? testUrl})> {
+        $FunctionalFamilyOverride<
+          int?,
+          ({String proxyName, String? testUrl, String groupName})
+        > {
   DelayFamily._()
     : super(
         retry: null,
@@ -2531,11 +2542,14 @@ final class DelayFamily extends $Family
         isAutoDispose: true,
       );
 
-  DelayProvider call({required String proxyName, String? testUrl}) =>
-      DelayProvider._(
-        argument: (proxyName: proxyName, testUrl: testUrl),
-        from: this,
-      );
+  DelayProvider call({
+    required String proxyName,
+    String? testUrl,
+    String groupName = '',
+  }) => DelayProvider._(
+    argument: (proxyName: proxyName, testUrl: testUrl, groupName: groupName),
+    from: this,
+  );
 
   @override
   String toString() => r'delayProvider';
@@ -2550,7 +2564,8 @@ final class DelayTestPhaseProvider
     with $Provider<DelayTestPhase?> {
   DelayTestPhaseProvider._({
     required DelayTestPhaseFamily super.from,
-    required ({String proxyName, String? testUrl}) super.argument,
+    required ({String proxyName, String? testUrl, String groupName})
+    super.argument,
   }) : super(
          retry: null,
          name: r'delayTestPhaseProvider',
@@ -2576,11 +2591,14 @@ final class DelayTestPhaseProvider
 
   @override
   DelayTestPhase? create(Ref ref) {
-    final argument = this.argument as ({String proxyName, String? testUrl});
+    final argument =
+        this.argument
+            as ({String proxyName, String? testUrl, String groupName});
     return delayTestPhase(
       ref,
       proxyName: argument.proxyName,
       testUrl: argument.testUrl,
+      groupName: argument.groupName,
     );
   }
 
@@ -2603,13 +2621,13 @@ final class DelayTestPhaseProvider
   }
 }
 
-String _$delayTestPhaseHash() => r'e757e70a0e180c01a4e660e1f16ce77a4547f4cf';
+String _$delayTestPhaseHash() => r'009a8e938fc8c9be43f6d0ad2ec64838cbd655ad';
 
 final class DelayTestPhaseFamily extends $Family
     with
         $FunctionalFamilyOverride<
           DelayTestPhase?,
-          ({String proxyName, String? testUrl})
+          ({String proxyName, String? testUrl, String groupName})
         > {
   DelayTestPhaseFamily._()
     : super(
@@ -2620,11 +2638,14 @@ final class DelayTestPhaseFamily extends $Family
         isAutoDispose: true,
       );
 
-  DelayTestPhaseProvider call({required String proxyName, String? testUrl}) =>
-      DelayTestPhaseProvider._(
-        argument: (proxyName: proxyName, testUrl: testUrl),
-        from: this,
-      );
+  DelayTestPhaseProvider call({
+    required String proxyName,
+    String? testUrl,
+    String groupName = '',
+  }) => DelayTestPhaseProvider._(
+    argument: (proxyName: proxyName, testUrl: testUrl, groupName: groupName),
+    from: this,
+  );
 
   @override
   String toString() => r'delayTestPhaseProvider';
@@ -2731,7 +2752,7 @@ final class RealSelectedProxyStateProvider
     with $Provider<SelectedProxyState> {
   RealSelectedProxyStateProvider._({
     required RealSelectedProxyStateFamily super.from,
-    required String super.argument,
+    required (String, String) super.argument,
   }) : super(
          retry: null,
          name: r'realSelectedProxyStateProvider',
@@ -2747,7 +2768,7 @@ final class RealSelectedProxyStateProvider
   String toString() {
     return r'realSelectedProxyStateProvider'
         ''
-        '($argument)';
+        '$argument';
   }
 
   @$internal
@@ -2758,8 +2779,8 @@ final class RealSelectedProxyStateProvider
 
   @override
   SelectedProxyState create(Ref ref) {
-    final argument = this.argument as String;
-    return realSelectedProxyState(ref, argument);
+    final argument = this.argument as (String, String);
+    return realSelectedProxyState(ref, argument.$1, argument.$2);
   }
 
   /// {@macro riverpod.override_with_value}
@@ -2783,10 +2804,10 @@ final class RealSelectedProxyStateProvider
 }
 
 String _$realSelectedProxyStateHash() =>
-    r'42fa131419f0a26e30c4f5269bf020893b7f828c';
+    r'4a041d106fc40f4d74122129b62792cc7559c876';
 
 final class RealSelectedProxyStateFamily extends $Family
-    with $FunctionalFamilyOverride<SelectedProxyState, String> {
+    with $FunctionalFamilyOverride<SelectedProxyState, (String, String)> {
   RealSelectedProxyStateFamily._()
     : super(
         retry: null,
@@ -2796,8 +2817,13 @@ final class RealSelectedProxyStateFamily extends $Family
         isAutoDispose: true,
       );
 
-  RealSelectedProxyStateProvider call(String proxyName) =>
-      RealSelectedProxyStateProvider._(argument: proxyName, from: this);
+  RealSelectedProxyStateProvider call(
+    String proxyName, [
+    String groupName = '',
+  ]) => RealSelectedProxyStateProvider._(
+    argument: (proxyName, groupName),
+    from: this,
+  );
 
   @override
   String toString() => r'realSelectedProxyStateProvider';

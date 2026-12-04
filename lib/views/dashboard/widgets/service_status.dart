@@ -854,10 +854,13 @@ class _ServiceRowState extends ConsumerState<_ServiceRow>
     final loading = entry.isLoading;
     final serviceIp = check?.ip;
     final node = check?.node;
-    _showNode(serviceIp == null ? node : null);
+    final nodeKey = node != null && check!.chains.length > 1
+        ? '${check.chains[1]}\u0000$node'
+        : node;
+    _showNode(serviceIp == null ? nodeKey : null);
     final ipEntry = serviceIp == null && node != null
         ? ref.watch(
-            outboundIpProbeProvider.select((state) => state.entryOf(node)),
+            outboundIpProbeProvider.select((state) => state.entryOf(nodeKey!)),
           )
         : null;
     final outboundIp = ipEntry?.value;

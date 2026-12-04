@@ -112,22 +112,47 @@ class MacosAppUpdate {
     this.bundle, {
     @visibleForTesting ProcessRunner? runProcess,
     @visibleForTesting String opener = '/usr/bin/open',
+    @visibleForTesting bool Function(String)? canWrite,
   }) : _runProcess = runProcess ?? Process.run,
-       _opener = opener;
+       _opener = opener,
+       _canWrite = canWrite ?? _writable;
 
   final String bundle;
 
   final ProcessRunner _runProcess;
 
   final String _opener;
+  final bool Function(String) _canWrite;
 
   var _installing = false;
 
   /// A standard user's `/Applications`, a mounted dmg and a translocated app
   /// all fail this.
-  bool get canReplace => _writable(bundle) && _writable(dirname(bundle));
+  bool get canReplace => _canWrite(bundle) && _canWrite(dirname(bundle));
+
+  /// A failed detach leaves the image mounted across retries and restarts.
+  Future<void> releaseStagedMount(String directory) async {
+    final mount = Directory(join(directory, 'mount'));
+    if (!await mount.exists()) return;
+    final result = await _run('/usr/bin/stat', [
+      '-f',
+      '%d',
+      mount.path,
+      directory,
+    ]);
+    final devices = result.stdout.toString().trim().split(RegExp(r'\s+'));
+    if (devices.length != 2 || devices.any((id) => int.tryParse(id) == null)) {
+      throw const MacosUpdateException(
+        'Cannot determine whether the update image is mounted',
+      );
+    }
+    if (devices.first != devices.last) {
+      await _run('hdiutil', ['detach', mount.path, '-force']);
+    }
+  }
 
   Future<String> stage(String dmg, String directory) async {
+    await releaseStagedMount(directory);
     final mount = join(directory, 'mount');
     final staged = join(directory, basename(bundle));
     await Directory(mount).create();
@@ -151,7 +176,7 @@ class MacosAppUpdate {
       }
       await _run('ditto', [apps.single.path, staged]);
     } finally {
-      await _runProcess('hdiutil', ['detach', mount, '-force']);
+      await _run('hdiutil', ['detach', mount, '-force']);
     }
     await File(dmg).delete();
     final want = await _bundleId(bundle);

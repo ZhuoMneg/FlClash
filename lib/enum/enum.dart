@@ -425,6 +425,7 @@ enum HotAction {
   updateProfiles,
   copyEnv,
   exit,
+  copyCmdEnv,
 }
 
 enum ProxiesIconStyle { filled, plain, hidden }

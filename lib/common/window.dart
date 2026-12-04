@@ -29,6 +29,9 @@ class Window implements WindowPort {
 
   Window._internal();
 
+  @visibleForTesting
+  Window.scoped();
+
   factory Window() {
     _instance ??= Window._internal();
     return _instance!;

@@ -146,6 +146,13 @@ class RouteAddressTest {
 
 class TunOptionsTest {
     @Test
+    fun `distinguishes legacy default routes from an explicitly empty set`() {
+        val legacy = optionsWithRoutes(emptyList())
+        assertTrue(legacy.routeAll)
+        assertEquals(false, legacy.copy(routeAddressExplicit = true).routeAll)
+    }
+
+    @Test
     fun `an unset mtu falls back to the core default`() {
         assertEquals(9000, optionsWithRoutes(emptyList()).tunMtu)
         assertEquals(1400, optionsWithRoutes(emptyList()).copy(mtu = 1400).tunMtu)

@@ -97,7 +97,7 @@ class AboutView extends ConsumerWidget {
               title: appLocalizations.update,
               url: customWindowsBuilds,
               label:
-                  'ZhuoMneg/FlClash · feat/sky-ui-redesign · Windows artifacts',
+                  'ZhuoMneg/FlClash · feat/sky-ui-flutter · Windows artifacts',
             )
           else
             generateSection(

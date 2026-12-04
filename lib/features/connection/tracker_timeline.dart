@@ -283,7 +283,11 @@ class TrackerTimeline extends ConsumerWidget {
         : null;
     final delay = chains.length > 1
         ? ref.watch(
-            delayProvider(proxyName: chains.first, testUrl: pickedBy?.testUrl),
+            delayProvider(
+              proxyName: chains.first,
+              testUrl: pickedBy?.testUrl,
+              groupName: chains.elementAtOrNull(1) ?? '',
+            ),
           )
         : null;
     var exchanges = const <MitmExchangeSummary>[];

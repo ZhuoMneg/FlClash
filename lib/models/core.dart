@@ -12,6 +12,7 @@ abstract class SetupParams with _$SetupParams {
     @JsonKey(includeIfNull: false) SetupBase? base,
     @JsonKey(name: 'selected-map') required Map<String, String> selectedMap,
     required CoreOptions options,
+    @JsonKey(name: 'mixed-port', includeIfNull: false) int? mixedPort,
     @JsonKey(name: 'network-tunnel', includeIfNull: false)
     NetworkTunnelSettings? networkTunnel,
   }) = _SetupParams;
@@ -377,6 +378,7 @@ abstract class VpnOptions with _$VpnOptions {
     required List<String> bypassDomain,
     required String stack,
     @Default([]) List<String> routeAddress,
+    @Default(false) bool routeAddressExplicit,
     @Default(0) int mtu,
     @Default('') String congestionController,
   }) = _VpnOptions;
@@ -469,6 +471,7 @@ abstract class RouteHit with _$RouteHit {
   const factory RouteHit({
     @Default('') String host,
     @Default('') String proxy,
+    @Default('') String group,
     @Default('') String exit,
   }) = _RouteHit;
 
@@ -510,6 +513,7 @@ abstract class CoreEvent with _$CoreEvent {
 abstract class TestDelayParams with _$TestDelayParams {
   const factory TestDelayParams({
     @JsonKey(name: 'proxy-name') required String proxyName,
+    @JsonKey(name: 'group-name') @Default('') String groupName,
     @JsonKey(name: 'test-url') required String testUrl,
     required int timeout,
   }) = _TestDelayParams;
@@ -520,8 +524,12 @@ abstract class TestDelayParams with _$TestDelayParams {
 
 @freezed
 abstract class Delay with _$Delay {
-  const factory Delay({required String name, required String url, int? value}) =
-      _Delay;
+  const factory Delay({
+    required String name,
+    required String url,
+    @Default('') String groupName,
+    int? value,
+  }) = _Delay;
 
   factory Delay.fromJson(Map<String, Object?> json) => _$DelayFromJson(json);
 }
@@ -530,7 +538,9 @@ abstract class Delay with _$Delay {
 abstract class OutboundIpParams with _$OutboundIpParams {
   const factory OutboundIpParams({
     @JsonKey(name: 'proxy-name') @Default('') String proxyName,
+    @JsonKey(name: 'group-name') @Default('') String groupName,
     @Default([]) List<String> urls,
+    @JsonKey(name: 'require-running') @Default(false) bool requireRunning,
     required int timeout,
   }) = _OutboundIpParams;
 
@@ -633,7 +643,7 @@ abstract class ExternalProvider with _$ExternalProvider {
 }
 
 extension ExternalProviderExt on ExternalProvider {
-  String get updatingKey => 'provider_$name';
+  String get updatingKey => 'provider_${type}_$name';
 }
 
 @freezed

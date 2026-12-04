@@ -134,11 +134,18 @@ void main() {
     expect(horizontal.position.maxScrollExtent, 0);
 
     vertical.jumpTo(140 * editorLineHeight);
-    await settle(tester, 2);
+    const expectedExtent = _gutterWidth + 100 * _glyphWidth - 400;
+    for (
+      var frame = 0;
+      frame < 10 && horizontal.position.maxScrollExtent < expectedExtent;
+      frame++
+    ) {
+      await tester.pump();
+    }
 
     expect(
       horizontal.position.maxScrollExtent,
-      greaterThanOrEqualTo(_gutterWidth + 100 * _glyphWidth - 400),
+      greaterThanOrEqualTo(expectedExtent),
     );
   });
 }

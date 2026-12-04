@@ -108,6 +108,41 @@ void main() {
     },
   );
 
+  test('groups retain metadata of their own same-named members', () async {
+    final groups = await buildGroups(
+      const ComputeGroupsState(
+        proxiesData: ProxiesData(
+          all: ['A', 'B'],
+          proxies: {
+            'A': {
+              'name': 'A',
+              'type': 'Selector',
+              'all': ['HK'],
+              'members': [
+                {'name': 'HK', 'type': 'Direct', 'provider-name': 'one'},
+              ],
+            },
+            'B': {
+              'name': 'B',
+              'type': 'Selector',
+              'all': ['HK'],
+              'members': [
+                {'name': 'HK', 'type': 'Reject', 'provider-name': 'two'},
+              ],
+            },
+            'HK': {'name': 'HK', 'type': 'Direct'},
+          },
+        ),
+        sortType: ProxiesSortType.none,
+        delayMap: {},
+        selectedMap: {},
+        defaultTestUrl: '',
+      ),
+    );
+    expect(groups.map((g) => g.all.single.type), ['Direct', 'Reject']);
+    expect(groups.map((g) => g.all.single.providerName), ['one', 'two']);
+  });
+
   test('toGroupsTask leaves the source proxy map untouched', () async {
     final proxies = <String, dynamic>{
       'Selector': {
@@ -215,11 +250,13 @@ void main() {
       expect(config['sniffer']['sniff']['HTTP']['ports'], ['80', '443']);
       expect(
         config['proxy-providers']['remote']['path'],
-        startsWith('/profiles/providers/7/proxies/'),
+        startsWith(
+          '${join('/profiles', 'providers', '7', 'proxies')}$separator',
+        ),
       );
       expect(
         config['rule-providers']['remote']['path'],
-        startsWith('/profiles/providers/7/rules/'),
+        startsWith('${join('/profiles', 'providers', '7', 'rules')}$separator'),
       );
       expect(config['rules'], [
         'DOMAIN-SUFFIX,added.example,Original',

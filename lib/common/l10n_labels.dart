@@ -1,4 +1,5 @@
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/common/system.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/color.dart';
 
@@ -90,7 +91,11 @@ extension HotActionL10n on HotAction {
       HotAction.directMode => appLocalizations.actionDirectMode,
       HotAction.delayTest => appLocalizations.actionDelayTest,
       HotAction.updateProfiles => appLocalizations.actionUpdateProfiles,
-      HotAction.copyEnv => appLocalizations.copyEnvVar,
+      HotAction.copyEnv =>
+        system.isWindows
+            ? '${appLocalizations.copyEnvVar} (PowerShell)'
+            : appLocalizations.copyEnvVar,
+      HotAction.copyCmdEnv => '${appLocalizations.copyEnvVar} (cmd.exe)',
       HotAction.exit => appLocalizations.exit,
     };
   }

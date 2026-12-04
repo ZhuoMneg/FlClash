@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/common/app_update.dart';
+import 'package:fl_clash/common/dialog.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
@@ -17,13 +20,113 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:riverpod/riverpod.dart';
 
+import '../helpers/app_paths.dart';
 import '../helpers/test_profiles.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
+class _BatchProfilesAction extends ProfilesAction {
+  final attempted = <int>[];
+
+  @override
+  Future<void> updateProfile(
+    Profile profile, {
+    bool showLoading = false,
+  }) async {
+    attempted.add(profile.id);
+    if (attempted.length == 1) throw StateError('subscription failed');
+  }
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'staging cleanup cannot overlap the Android installer or its cleanup',
+    () async {
+      final installer = Completer<int?>();
+      final cleaning = Completer<void>();
+      final release = Completer<void>();
+      var cleans = 0;
+      final container = ProviderContainer(
+        overrides: [
+          commonActionProvider.overrideWith(
+            () => CommonAction(
+              installApk: (_) => installer.future,
+              clearStaging: () async {
+                cleans++;
+                if (installer.isCompleted) {
+                  if (!cleaning.isCompleted) cleaning.complete();
+                  await release.future;
+                }
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final state = container.read(updateDownloadStateProvider.notifier);
+      final action = container.read(commonActionProvider.notifier);
+      state.value = const UpdateReady('first', 'fake.apk');
+      final installing = action.installUpdate();
+      await action.startUpdateDownload('second', 'second.apk');
+      await action.settleUpdateDownloads();
+      expect(state.value, isNull);
+      expect(cleans, 0);
+      installer.complete(null);
+      await cleaning.future;
+      await action.startUpdateDownload('second', 'second.apk');
+      await action.settleUpdateDownloads();
+      expect(cleans, 1);
+      release.complete();
+      await installing;
+      await action.settleUpdateDownloads();
+      expect(cleans, 2);
+    },
+  );
+
   group('ProfilesAction', () {
+    test(
+      'updates later subscriptions and reports an earlier failure',
+      () async {
+        loadAppLocalizations(const Locale('en'));
+        final first = Profile.normal(
+          label: 'First',
+          url: 'https://example.com/one',
+        );
+        final second = Profile.normal(
+          label: 'Second',
+          url: 'https://example.com/two',
+        );
+        final action = _BatchProfilesAction();
+        final messages = <String>[];
+        final previousBanner = dialogs.presentBanner;
+        dialogs.presentBanner = (text, _, _) {
+          messages.add(text);
+          return true;
+        };
+        addTearDown(() => dialogs.presentBanner = previousBanner);
+        final container = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([first, second])),
+            profilesActionProvider.overrideWith(() => action),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await container.read(profilesActionProvider.notifier).updateProfiles();
+
+        expect(action.attempted, [first.id, second.id]);
+        expect(messages, hasLength(1));
+        expect(messages.single, contains('First'));
+      },
+    );
+
     test('keeps edited profile data when remote update fails', () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'flclash-profile-test',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      await useAppPaths(temp);
       final original = Profile.normal(label: 'old label', url: 'bad-url');
       final edited = original.copyWith(
         label: 'new label',
@@ -438,7 +541,10 @@ void main() {
         container.read(coreStatusProvider.notifier).value =
             CoreStatus.disconnected;
 
-        container.read(commonActionProvider.notifier).toggleRunning();
+        expect(
+          await container.read(commonActionProvider.notifier).setRunning(true),
+          isTrue,
+        );
         await pumpEventQueue();
 
         expect(coreAction.lifecycleRestartCount, 1);

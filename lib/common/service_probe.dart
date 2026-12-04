@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/core/controller.dart';
@@ -189,14 +190,33 @@ Future<OutboundIpResult> lookupOutboundIp(
   CoreController core,
   String proxyName, {
   Duration timeout = outboundIpTimeoutDuration,
-}) {
-  return core.outboundIp(
-    OutboundIpParams(
-      proxyName: proxyName,
-      urls: ipInfoSources.keys.toList(),
-      timeout: timeout.inMilliseconds,
-    ),
-  );
+  String groupName = '',
+  bool Function()? routeActive,
+}) async {
+  final remaining = ipInfoSources.keys.toList();
+  final stopwatch = Stopwatch()..start();
+  OutboundIpResult result = const OutboundIpResult(error: 'timeout');
+  while (remaining.isNotEmpty) {
+    if (routeActive != null && !routeActive()) {
+      return const OutboundIpResult(error: 'stopped');
+    }
+    final budget = timeout - stopwatch.elapsed;
+    if (budget.inMilliseconds <= 0) {
+      return const OutboundIpResult(error: probeErrorTimeout);
+    }
+    result = await core.outboundIp(
+      OutboundIpParams(
+        proxyName: proxyName,
+        groupName: groupName,
+        urls: List.of(remaining),
+        requireRunning: routeActive != null,
+        timeout: budget.inMilliseconds,
+      ),
+    );
+    if (result.error != null || parseOutboundIp(result) != null) break;
+    if (!remaining.remove(result.url)) break;
+  }
+  return result;
 }
 
 IpInfo? parseOutboundIp(OutboundIpResult result) {
@@ -206,7 +226,8 @@ IpInfo? parseOutboundIp(OutboundIpResult result) {
   final parse = ipInfoSources[result.url];
   if (parse == null) return null;
   try {
-    return parse(result.body);
+    final info = parse(result.body);
+    return InternetAddress.tryParse(info.ip) == null ? null : info;
   } on FormatException {
     return null;
   } on TypeError {

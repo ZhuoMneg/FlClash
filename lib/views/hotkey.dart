@@ -20,7 +20,7 @@ Glyph _glyphOf(HotAction action) {
     HotAction.directMode => AppGlyphs.target,
     HotAction.proxy => AppGlyphs.shuffle,
     HotAction.tun => AppGlyphs.vpn,
-    HotAction.copyEnv => AppGlyphs.code,
+    HotAction.copyEnv || HotAction.copyCmdEnv => AppGlyphs.code,
     HotAction.delayTest => AppGlyphs.bolt,
     HotAction.updateProfiles => AppGlyphs.sync,
   };
@@ -43,7 +43,12 @@ List<(String, List<HotAction>)> _sections(AppLocalizations appLocalizations) {
     ),
     (
       appLocalizations.network,
-      const [HotAction.proxy, HotAction.tun, HotAction.copyEnv],
+      [
+        HotAction.proxy,
+        HotAction.tun,
+        HotAction.copyEnv,
+        if (system.isWindows) HotAction.copyCmdEnv,
+      ],
     ),
     (
       appLocalizations.proxies,

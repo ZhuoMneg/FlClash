@@ -529,6 +529,8 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'totalDown': _totalDown,
     'memMb': _memMb,
     'exitIp': _exitIps[_exitIndex],
+    'exitNode':
+        _proxySelection[_proxySelection['Proxy']] ?? _proxySelection['Proxy'],
     'exitPhase': _exitPhase,
     'groupName': _groupName,
     'favorites': _favorites.toList(),
@@ -740,9 +742,16 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       return node is String && _nodeProtocols.containsKey(node) && _testNodes([node]);
     },
     'settings': (args) => switch ((args['key'], args['value'])) {
-      ('mixedPort', final int port) when port >= 1 && port <= 65535 =>
-        _change(() => _mixedPort = port),
-      ('dnsMode', final String mode) when const {'inherit', 'fake-ip', 'redir-host'}.contains(mode) =>
+      ('mixedPort', final int port) when port >= 1 && port <= 65535 => _change(
+        () => _mixedPort = port,
+      ),
+      ('dnsMode', final String mode)
+          when const {
+            'inherit',
+            'normal',
+            'fake-ip',
+            'redir-host',
+          }.contains(mode) =>
         _change(() => _dnsMode = mode),
       ('ipv6', final bool value) => _change(() => _ipv6 = value),
       ('hideIp', final bool value) => _change(() => _hideIp = value),

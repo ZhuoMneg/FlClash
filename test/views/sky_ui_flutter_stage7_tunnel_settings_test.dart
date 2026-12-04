@@ -1008,6 +1008,12 @@ void main() {
     await tester.enterText(port, '8888');
     await _tap(tester, find.text('应用'));
     expect(find.textContaining('127.0.0.1:8888'), findsOneWidget);
+    final dns = find.byWidgetPredicate(
+      (w) => w is SkySelect<String> && w.label == 'DNS 模式',
+    );
+    await _tap(tester, dns);
+    await _tap(tester, find.text('normal').last);
+    expect((tester.widget(dns) as SkySelect<String>).value, 'normal');
     final beforeGc =
         find.textContaining('当前内存占用').evaluate().single.widget as Text;
     await _tap(tester, find.text('释放内存'));

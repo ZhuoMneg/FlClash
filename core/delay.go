@@ -79,13 +79,13 @@ func handleTestDelay(params *TestDelayParams) *Delay {
 	}
 	result := &Delay{Name: params.ProxyName, Url: url, Value: delayFailed}
 
-	proxy := lookupProxy(params.ProxyName)
+	proxy := lookupGroupProxy(params.GroupName, params.ProxyName)
 	if proxy == nil {
 		reportMissingDelayTestProxy(params.ProxyName)
 		return result
 	}
 
-	timeout, configured := configuredTestTimeout(proxy.Name(), url)
+	timeout, configured := configuredTestTimeout(proxy, url)
 	if !configured {
 		timeout = timeoutFromMillis(params.Timeout, defaultDelayTestTimeout)
 	}
@@ -109,7 +109,7 @@ type testTimeoutProvider interface {
 }
 
 // The longest stands, so no scheduled check passes a node the manual test fails.
-func configuredTestTimeout(name, url string) (time.Duration, bool) {
+func configuredTestTimeout(proxy constant.Proxy, url string) (time.Duration, bool) {
 	var longest time.Duration
 	for _, pd := range tunnel.ProvidersSnapshot() {
 		timed, ok := pd.(testTimeoutProvider)
@@ -120,7 +120,7 @@ func configuredTestTimeout(name, url string) (time.Duration, bool) {
 		if !ok || timeout <= longest {
 			continue
 		}
-		if slices.ContainsFunc(pd.Proxies(), func(p constant.Proxy) bool { return p.Name() == name }) {
+		if slices.ContainsFunc(pd.Proxies(), func(p constant.Proxy) bool { return p == proxy }) {
 			longest = timeout
 		}
 	}

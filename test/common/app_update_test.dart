@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
@@ -8,6 +9,36 @@ import 'package:fl_clash/common/release_asset.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'Android installation and its cleanup keep ownership until both finish',
+    () async {
+      final lock = UpdateFileOperation();
+      final installation = Completer<void>();
+      final cleanup = Completer<void>();
+      final enteredCleanup = Completer<void>();
+      final actions = <String>[];
+      final pending = lock.run(() async {
+        actions.add('install');
+        await installation.future;
+        enteredCleanup.complete();
+        await cleanup.future;
+        actions.add('clean');
+      });
+      Future<void> startDownload() => lock.run(() async {
+        actions.add('download');
+      });
+      await startDownload();
+      installation.complete();
+      await enteredCleanup.future;
+      await startDownload();
+      expect(actions, ['install']);
+      cleanup.complete();
+      await pending;
+      await startDownload();
+      expect(actions, ['install', 'clean', 'download']);
+    },
+  );
+
   String? nameOn(Abi abi, {required bool replaceable}) {
     final asset = selfUpdateAssetFor(abi, replaceable: replaceable);
     return asset == null ? null : updateAssetName('v0.9.4', asset);

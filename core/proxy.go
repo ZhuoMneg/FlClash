@@ -3,7 +3,6 @@ package core
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"strings"
@@ -38,6 +37,22 @@ type pickableGroup interface {
 
 func lookupProxy(name string) constant.Proxy {
 	return tunnel.AllProxies()[name]
+}
+
+func lookupGroupProxy(groupName, name string) constant.Proxy {
+	if groupName == "" {
+		return lookupProxy(name)
+	}
+	group, ok := adapterAs[outboundgroup.ProxyGroup](tunnel.ConfiguredProxiesSnapshot()[groupName])
+	if !ok {
+		return nil
+	}
+	for _, proxy := range group.Proxies() {
+		if proxy.Name() == name {
+			return proxy
+		}
+	}
+	return nil
 }
 
 func adapterAs[T any](proxy constant.Proxy) (group T, ok bool) {
@@ -85,9 +100,10 @@ func proxyGroupNames(
 
 func handleGetProxies() ProxiesData {
 	proxies := tunnel.AllProxies()
+	configured := tunnel.ConfiguredProxiesSnapshot()
 
 	names := proxyGroupNames(config.GetProxyNameList(), func(name string) (constant.AdapterType, bool) {
-		p, ok := proxies[name]
+		p, ok := configured[name]
 		if !ok || p == nil {
 			return 0, false
 		}
@@ -97,6 +113,11 @@ func handleGetProxies() ProxiesData {
 	views := make(map[string]any, len(proxies))
 	for name, proxy := range proxies {
 		views[name] = proxyView(proxy)
+	}
+	for _, name := range names {
+		if group := configured[name]; group != nil {
+			views[name] = proxyView(group)
+		}
 	}
 	return ProxiesData{All: names, Proxies: views}
 }
@@ -125,31 +146,22 @@ func groupView(proxy constant.Proxy) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if isBuiltInGlobal(proxy) {
-		view := map[string]any{}
-		if err := json.Unmarshal(data, &view); err != nil {
-			return nil, err
-		}
-		view["hidden"] = true
-		if data, err = json.Marshal(view); err != nil {
-			return nil, err
-		}
-	}
-	if len(data) < 2 || data[0] != '{' || data[len(data)-1] != '}' {
-		return nil, fmt.Errorf("encoding is not an object: %.32s", data)
-	}
-	name, err := json.Marshal(proxy.Name())
-	if err != nil {
+	view := map[string]any{}
+	if err := json.Unmarshal(data, &view); err != nil {
 		return nil, err
 	}
-	view := make(json.RawMessage, 0, len(data)+len(name)+len(`,"name":`))
-	view = append(view, data[:len(data)-1]...)
-	if len(data) > 2 {
-		view = append(view, ',')
+	view["name"] = proxy.Name()
+	if isBuiltInGlobal(proxy) {
+		view["hidden"] = true
 	}
-	view = append(view, `"name":`...)
-	view = append(view, name...)
-	return append(view, '}'), nil
+	if group, ok := adapterAs[outboundgroup.ProxyGroup](proxy); ok {
+		members := make([]nodeView, 0)
+		for _, member := range group.Proxies() {
+			members = append(members, nodeView{Name: member.Name(), Type: member.Type().String(), ProviderName: member.ProxyInfo().ProviderName})
+		}
+		view["members"] = members
+	}
+	return json.Marshal(view)
 }
 
 // mihomo builds its own GLOBAL over the reserved provider, which no configured
@@ -168,7 +180,7 @@ func isBuiltInGlobal(proxy constant.Proxy) bool {
 }
 
 func selectableGroup(groupName string) (pickableGroup, error) {
-	group := lookupProxy(groupName)
+	group := tunnel.ConfiguredProxiesSnapshot()[groupName]
 	if group == nil {
 		return nil, errGroupNotFound
 	}

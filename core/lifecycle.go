@@ -41,7 +41,17 @@ func handleInitialized() bool {
 }
 
 func setRunning(running bool) {
+	outboundIpClaimsMu.Lock()
+	defer outboundIpClaimsMu.Unlock()
 	isRunning.Store(running)
+	if !running {
+		for cancel, claim := range outboundIpClaims {
+			if claim.requireRunning {
+				(*cancel)()
+				delete(outboundIpClaims, cancel)
+			}
+		}
+	}
 }
 
 func handleStartListener() error {
@@ -67,6 +77,8 @@ func handleStopListener() {
 	setRunning(false)
 	_ = reconcileNetworkTunnel()
 	listener.StopListener()
+	listener.PatchInboundListeners(nil, tunnel.Tunnel, true)
+	listener.PatchTunnel(nil, tunnel.Tunnel)
 	resolver.ResetConnection()
 	bumpRouteEpoch()
 }
@@ -77,6 +89,7 @@ func updateListeners(cfg *config.Config) {
 	}
 	general := cfg.General
 	listener.PatchInboundListeners(cfg.Listeners, tunnel.Tunnel, true)
+	listener.PatchTunnel(cfg.Tunnels, tunnel.Tunnel)
 
 	listener.SetAllowLan(general.AllowLan)
 	inbound.SetSkipAuthPrefixes(general.SkipAuthPrefixes)
@@ -105,6 +118,8 @@ func handleShutdown() {
 	setRunning(false)
 	_ = configureNetworkTunnel(nil)
 	listener.StopListener()
+	listener.PatchInboundListeners(nil, tunnel.Tunnel, true)
+	listener.PatchTunnel(nil, tunnel.Tunnel)
 	updater.StopGeoUpdater()
 	executor.Shutdown()
 	currentConfig = nil

@@ -558,6 +558,8 @@
   "crashDetectedTip": "The app failed to finish launching twice in a row. To break the loop, the profile {name} has been deselected and automatic setup was skipped. You can select it again at any time.",
   "launchInterrupted": "Launch did not finish",
   "launchInterruptedTip": "The app exited unexpectedly while it was starting up last time. Automatic setup was skipped for this launch; you can start it manually to retry.",
+  "resetPreferences": "Reset settings",
+  "resetPreferencesTip": "Move the unreadable settings file aside and exit? Your profiles and database will be kept.",
   "clearData": "Clear data",
   "textScale": "Text scaling",
   "textScalePreview": "Text in the app will look like this",

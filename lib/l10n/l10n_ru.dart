@@ -1631,6 +1631,13 @@ class AppLocalizationsRu extends AppLocalizations {
       'В прошлый раз приложение неожиданно завершилось во время запуска. Автоматическая настройка для этого запуска пропущена; вы можете запустить её вручную.';
 
   @override
+  String get resetPreferences => 'Сбросить настройки';
+
+  @override
+  String get resetPreferencesTip =>
+      'Сохранить нечитаемый файл настроек отдельно и выйти? Профили и база данных будут сохранены.';
+
+  @override
   String get clearData => 'Очистить данные';
 
   @override

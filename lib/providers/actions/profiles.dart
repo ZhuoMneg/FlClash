@@ -4,6 +4,7 @@ part of '../action.dart';
 class ProfilesAction extends _$ProfilesAction {
   CoreController get _core => ref.read(coreHandlerProvider);
   final _profileUpdates = <int, Object>{};
+  final _profileUpdateTails = <int, Future<void>>{};
 
   @override
   void build() {}
@@ -145,19 +146,59 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> updateProfiles() async {
+    final failures = <UpdatingMessage>[];
     for (final id in [
       for (final profile in ref.read(profilesProvider)) profile.id,
     ]) {
       final profile = ref.read(profilesProvider).getProfile(id);
       if (profile == null || profile.type != ProfileType.url) continue;
-      await updateProfile(profile, showLoading: true);
+      try {
+        await updateProfile(profile, showLoading: true);
+      } catch (error) {
+        failures.add(
+          UpdatingMessage(
+            label: profile.realLabel,
+            message: userFacingErrorMessage(error, currentAppLocalizations),
+          ),
+        );
+      }
     }
+    if (failures.isNotEmpty) dialogs.showFailures(failures);
   }
 
-  Future<void> updateProfile(
+  Future<void> updateProfile(Profile profile, {bool showLoading = false}) {
+    ref.read(profilesProvider.notifier).put(profile);
+    final previous = _profileUpdateTails[profile.id] ?? Future<void>.value();
+    final operation = previous.then<void>((_) async {
+      if (!ref.mounted ||
+          !profile.hasSameSource(
+            ref.read(profilesProvider).getProfile(profile.id),
+          )) {
+        return;
+      }
+      await _updateProfile(profile, showLoading: showLoading);
+    });
+    final tail = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    _profileUpdateTails[profile.id] = tail;
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_profileUpdateTails[profile.id], tail)) {
+          _profileUpdateTails.remove(profile.id);
+        }
+      }),
+    );
+    return operation;
+  }
+
+  Future<void> _updateProfile(
     Profile profile, {
-    bool showLoading = false,
+    required bool showLoading,
   }) async {
+    final target = File(await appPath.getProfilePath(profile.id.toString()));
+    final backup = File('${target.path}.$uniqueId.previous');
     final ticket = Object();
     _profileUpdates[profile.id] = ticket;
     bool isCurrent() =>
@@ -169,13 +210,33 @@ class ProfilesAction extends _$ProfilesAction {
     final operation = showLoading
         ? ref.read(updatingKeysProvider.notifier).start(profile.updatingKey)
         : null;
+    var hasBackup = false;
+    var keepBackup = false;
+    String? candidateDigest;
     try {
-      ref.read(profilesProvider.notifier).put(profile);
+      if (profile.id == ref.read(currentProfileIdProvider) &&
+          ref.read(coreStatusProvider) != CoreStatus.connected &&
+          await target.exists()) {
+        throw StateError(
+          'Core is disconnected. Reconnect before updating the active subscription.',
+        );
+      }
+      if (await target.exists()) {
+        await target.copy(backup.path);
+        hasBackup = true;
+      }
       final updated = await profile.updateWhile(
-        validate: (path, key) => _core.validateProfile(path, key),
+        validate: (path, key) async {
+          final issue = await ref
+              .read(setupActionProvider.notifier)
+              .validateUpdatedProfile(profile.id, path, key);
+          if (issue == null) candidateDigest = await fileSha256(path);
+          return issue;
+        },
         isCurrent: isCurrent,
       );
       if (updated == null || !isCurrent()) return;
+      final committedDigest = candidateDigest!;
       final latest = ref.read(profilesProvider).getProfile(profile.id)!;
       final newProfile = latest.copyWith(
         label: latest.label.takeFirstValid([updated.label]),
@@ -184,9 +245,77 @@ class ProfilesAction extends _$ProfilesAction {
       );
       ref.read(profilesProvider.notifier).put(newProfile);
       if (profile.id == ref.read(currentProfileIdProvider)) {
-        ref
-            .read(setupActionProvider.notifier)
-            .applyProfileDebounce(silence: true);
+        keepBackup = hasBackup;
+        final setup = ref.read(setupActionProvider.notifier);
+        var applied = false;
+        Object? error;
+        StackTrace? stack;
+        if (ref.read(coreStatusProvider) == CoreStatus.connected) {
+          try {
+            applied = await setup.applyProfile(force: true, silence: true);
+          } catch (caught, caughtStack) {
+            error = caught;
+            stack = caughtStack;
+          }
+        } else {
+          error = StateError(
+            'Core disconnected during the update. Reconnect and retry.',
+          );
+          stack = StackTrace.current;
+        }
+        if (!applied || profile.id != ref.read(currentProfileIdProvider)) {
+          if (ref.mounted &&
+              identical(_profileUpdates[profile.id], ticket) &&
+              await target.exists() &&
+              await fileSha256(target.path) == committedDigest &&
+              ref.mounted &&
+              identical(_profileUpdates[profile.id], ticket)) {
+            final restoredPrevious = hasBackup;
+            if (hasBackup) {
+              try {
+                restoreProfileBackup(backup, target);
+              } catch (restoreError) {
+                throw StateError(
+                  'Could not restore the previous subscription. '
+                  'The backup is at ${backup.path}: $restoreError',
+                );
+              }
+              keepBackup = false;
+              hasBackup = false;
+            } else {
+              target.deleteSync();
+            }
+            final current = ref.read(profilesProvider).getProfile(profile.id);
+            if (profile.hasSameSource(current)) {
+              ref
+                  .read(profilesProvider.notifier)
+                  .put(
+                    current!.copyWith(
+                      label: current.label == newProfile.label
+                          ? latest.label
+                          : current.label,
+                      subscriptionInfo: latest.subscriptionInfo,
+                      lastUpdateDate: latest.lastUpdateDate,
+                    ),
+                  );
+            }
+            ref.invalidate(setupStateProvider(profile.id));
+            if (restoredPrevious &&
+                ref.read(coreStatusProvider) == CoreStatus.connected &&
+                profile.id == ref.read(currentProfileIdProvider)) {
+              await setup.applyProfile(force: true, silence: true);
+            }
+          }
+          if (keepBackup) {
+            throw StateError(
+              'The previous subscription could not be restored. '
+              'The backup is at ${backup.path}.',
+            );
+          }
+          if (error != null) Error.throwWithStackTrace(error, stack!);
+          throw MessageException(currentAppLocalizations.error);
+        }
+        keepBackup = false;
       } else {
         final label = ref
             .read(profilesProvider.notifier)
@@ -200,7 +329,16 @@ class ProfilesAction extends _$ProfilesAction {
           ),
         );
       }
+    } catch (error, stack) {
+      if (keepBackup) {
+        final message =
+            'The previous subscription is saved at ${backup.path}: $error';
+        dialogs.showBanner(message, level: BannerLevel.error);
+        Error.throwWithStackTrace(MessageException(message), stack);
+      }
+      rethrow;
     } finally {
+      if (hasBackup && !keepBackup) await backup.safeDelete();
       if (identical(_profileUpdates[profile.id], ticket)) {
         _profileUpdates.remove(profile.id);
       }
@@ -210,6 +348,11 @@ class ProfilesAction extends _$ProfilesAction {
             .stop(profile.updatingKey, operation);
       }
     }
+  }
+
+  @protected
+  void restoreProfileBackup(File backup, File target) {
+    backup.renameSync(target.path);
   }
 
   Future<bool> addProfileFormFile() async {

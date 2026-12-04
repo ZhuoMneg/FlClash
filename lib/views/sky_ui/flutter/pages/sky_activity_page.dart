@@ -31,10 +31,14 @@ class SkyActivityPage extends StatefulWidget {
     super.key,
     required this.snapshot,
     required this.onDispatch,
+    this.onTabChanged,
+    this.onLogVisibility,
   });
 
   final SkySnapshotData snapshot;
   final SkyActivityDispatch onDispatch;
+  final ValueChanged<String>? onTabChanged;
+  final ValueChanged<bool>? onLogVisibility;
 
   @override
   State<SkyActivityPage> createState() => _SkyActivityPageState();
@@ -195,7 +199,14 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
     );
   }
 
-  void _openLogs() => unawaited(showSkyLogsDrawer(context, _snapshot));
+  Future<void> _openLogs() async {
+    widget.onLogVisibility?.call(true);
+    try {
+      await showSkyLogsDrawer(context, _snapshot);
+    } finally {
+      if (mounted) widget.onLogVisibility?.call(false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -240,7 +251,10 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
               SkySegmentedControl<String>(
                 value: _tab,
                 options: _tabs,
-                onChanged: (value) => setState(() => _tab = value),
+                onChanged: (value) {
+                  setState(() => _tab = value);
+                  widget.onTabChanged?.call(value);
+                },
               ),
               Wrap(
                 spacing: 8,
@@ -259,7 +273,7 @@ class _SkyActivityPageState extends State<SkyActivityPage> {
                     const SkyChip(label: '已暂停', tone: SkyChipTone.warn),
                   SkyButton(
                     icon: const SkyIcon(SkyIcons.terminal),
-                    onPressed: _openLogs,
+                    onPressed: () => unawaited(_openLogs()),
                     child: const Text('内核日志'),
                   ),
                   if (_tab == 'live')

@@ -16,17 +16,19 @@ abstract interface class AutostartEntry {
 class _SystemAutostartEntry implements AutostartEntry {
   const _SystemAutostartEntry();
 
+  String get _executable => Platform.isLinux
+      ? Platform.environment['APPIMAGE'] ?? Platform.resolvedExecutable
+      : Platform.resolvedExecutable;
+
   @override
-  Future<bool> isEnabled() => rust_api.isAutostartEnabled(
-    id: appName,
-    executable: Platform.resolvedExecutable,
-  );
+  Future<bool> isEnabled() =>
+      rust_api.isAutostartEnabled(id: appName, executable: _executable);
 
   @override
   Future<bool> setEnabled(bool enabled) => rust_api.setAutostart(
     id: appName,
     displayName: appName,
-    executable: Platform.resolvedExecutable,
+    executable: _executable,
     enabled: enabled,
   );
 }
@@ -64,7 +66,11 @@ class AutoLaunch {
   }
 
   Future<void> _apply(bool isAutoLaunch) async {
-    if (await isEnable == isAutoLaunch) return;
+    // Linux can have an entry pointing at a previous AppImage mount.
+    if (!(Platform.isLinux && !isAutoLaunch) &&
+        await isEnable == isAutoLaunch) {
+      return;
+    }
     await entry.setEnabled(isAutoLaunch);
   }
 }

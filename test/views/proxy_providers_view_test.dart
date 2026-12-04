@@ -492,10 +492,14 @@ void main() {
     ]);
     final completer = Completer<String>();
     when(
-      () => core.updateExternalProvider('proxy-a'),
+      () => core.updateExternalProvider('proxy-a', type: any(named: 'type')),
     ).thenAnswer((_) => completer.future);
-    when(() => core.updateExternalProvider('rule-a')).thenAnswer((_) async {});
-    when(() => core.getExternalProvider(any())).thenAnswer(
+    when(
+      () => core.updateExternalProvider('rule-a', type: any(named: 'type')),
+    ).thenAnswer((_) async {});
+    when(
+      () => core.getExternalProvider(any(), type: any(named: 'type')),
+    ).thenAnswer(
       (invocation) async =>
           _provider(invocation.positionalArguments.first as String),
     );
@@ -527,15 +531,21 @@ void main() {
 
     expect(find.byType(ActivityIndicator), findsNothing);
     expect(find.byGlyph(AppGlyphs.sync), findsOne);
-    verify(() => core.updateExternalProvider('proxy-a')).called(1);
-    verify(() => core.updateExternalProvider('rule-a')).called(1);
+    verify(
+      () => core.updateExternalProvider('proxy-a', type: any(named: 'type')),
+    ).called(1);
+    verify(
+      () => core.updateExternalProvider('rule-a', type: any(named: 'type')),
+    ).called(1);
   });
 
   testWidgets('the header action classifies Core request failures', (
     tester,
   ) async {
     final container = containerFor(tester, [_provider('proxy-a')]);
-    when(() => core.updateExternalProvider('proxy-a')).thenThrow(
+    when(
+      () => core.updateExternalProvider('proxy-a', type: any(named: 'type')),
+    ).thenThrow(
       const CoreMethodException(
         code: 'request_bad_response',
         message: '503 Service Unavailable',
@@ -600,11 +610,12 @@ void main() {
     when(
       () => core.sideLoadExternalProvider(
         providerName: 'editable',
+        type: any(named: 'type'),
         data: any(named: 'data'),
       ),
     ).thenAnswer((_) async {});
     when(
-      () => core.getExternalProvider('editable'),
+      () => core.getExternalProvider('editable', type: any(named: 'type')),
     ).thenAnswer((_) async => provider);
     when(
       () => core.getProxies(),
@@ -631,6 +642,7 @@ void main() {
     verify(
       () => core.sideLoadExternalProvider(
         providerName: 'editable',
+        type: any(named: 'type'),
         data: 'payload:\n  - new\n',
       ),
     ).called(1);
@@ -677,6 +689,7 @@ void main() {
     when(
       () => core.sideLoadExternalProvider(
         providerName: 'rejected',
+        type: any(named: 'type'),
         data: any(named: 'data'),
       ),
     ).thenAnswer(
@@ -705,7 +718,9 @@ void main() {
     await tester.tap(find.text(currentAppLocalizations.confirm));
     await pumpTransitions(tester);
     expect(find.byType(EditorPage), findsOneWidget);
-    verifyNever(() => core.getExternalProvider('rejected'));
+    verifyNever(
+      () => core.getExternalProvider('rejected', type: any(named: 'type')),
+    );
   });
 
   testWidgets('leaving an edited provider offers to save the changes', (
@@ -767,10 +782,10 @@ void main() {
     final provider = _provider('http-one');
     final completer = Completer<String>();
     when(
-      () => core.updateExternalProvider('http-one'),
+      () => core.updateExternalProvider('http-one', type: any(named: 'type')),
     ).thenAnswer((_) => completer.future);
     when(
-      () => core.getExternalProvider('http-one'),
+      () => core.getExternalProvider('http-one', type: any(named: 'type')),
     ).thenAnswer((_) async => provider);
     when(
       () => core.getProxies(),

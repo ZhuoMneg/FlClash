@@ -64,6 +64,29 @@ class ClashProvidersDao extends DatabaseAccessor<Database>
     });
   }
 
+  Future<int> updateRemoteShape(ClashProvider before, ClashProvider next) {
+    return (update(clashProviders)..where(
+          (row) =>
+              row.id.equals(before.id) &
+              row.url.equals(before.url) &
+              (row.behavior.equalsValue(before.behavior) |
+                  (before.behavior == RuleProviderBehavior.classical
+                      ? row.behavior.isNull()
+                      : const Constant(false))) &
+              (row.format.equalsValue(before.format) |
+                  (before.format == RuleProviderFormat.yaml
+                      ? row.format.isNull()
+                      : const Constant(false))) &
+              _isRuleProvider(row),
+        ))
+        .write(
+          ClashProvidersCompanion(
+            behavior: Value(next.behavior),
+            format: Value(next.format),
+          ),
+        );
+  }
+
   void putAllWithBatch(Batch batch, Iterable<ClashProvider> providers) {
     batch.insertAllOnConflictUpdate(
       clashProviders,

@@ -113,7 +113,9 @@ class _InitErrorScreenState extends State<InitErrorScreen> {
       child: Builder(
         builder: (context) {
           return AlertDialog(
-            title: appLocalizations.clearData,
+            title: widget.error is DesktopPreferencesUnavailable
+                ? appLocalizations.resetPreferences
+                : appLocalizations.clearData,
             actions: [
               TextButton(
                 onPressed: () {
@@ -128,7 +130,11 @@ class _InitErrorScreenState extends State<InitErrorScreen> {
                 child: Text(appLocalizations.confirm),
               ),
             ],
-            child: Text(appLocalizations.clearDataAndExitTip),
+            child: Text(
+              widget.error is DesktopPreferencesUnavailable
+                  ? appLocalizations.resetPreferencesTip
+                  : appLocalizations.clearDataAndExitTip,
+            ),
           );
         },
       ),
@@ -272,7 +278,11 @@ class _InitErrorScreenState extends State<InitErrorScreen> {
                     onPressed: _isExiting ? null : _clearData,
                     style: ButtonStyle.from(foregroundColor: colorScheme.error),
                     icon: const GlyphIcon(AppGlyphs.broom, size: 18),
-                    label: Text(appLocalizations.clearData),
+                    label: Text(
+                      widget.error is DesktopPreferencesUnavailable
+                          ? appLocalizations.resetPreferences
+                          : appLocalizations.clearData,
+                    ),
                   ),
                 ),
                 ElasticButton(

@@ -509,6 +509,8 @@
   "crashDetectedTip": "La app no pudo terminar de iniciarse dos veces seguidas. Para romper el ciclo, se ha deseleccionado el perfil {name} y se ha omitido la configuración automática. Puedes volver a seleccionarlo en cualquier momento.",
   "launchInterrupted": "El inicio no se completó",
   "launchInterruptedTip": "La última vez, la app se cerró inesperadamente mientras se iniciaba. En este inicio se ha omitido la configuración automática; puedes iniciarla manualmente para reintentarlo.",
+  "resetPreferences": "Restablecer ajustes",
+  "resetPreferencesTip": "¿Guardar aparte el archivo de ajustes ilegible y salir? Se conservarán los perfiles y la base de datos.",
   "clearData": "Borrar datos",
   "textScale": "Escala del texto",
   "textScalePreview": "Así se verá el texto en la app",

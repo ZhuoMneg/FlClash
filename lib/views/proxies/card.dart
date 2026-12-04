@@ -135,6 +135,7 @@ class ProxyCard extends ConsumerWidget {
     final measure = globalState.measure;
     final isLoose = type == ProxyCardType.loose;
     final delayText = _DelayText(
+      groupName: groupName,
       proxy: proxy,
       testUrl: testUrl,
       alignment: isLoose ? Alignment.centerLeft : Alignment.centerRight,
@@ -283,12 +284,14 @@ class _ProxyDesc extends ConsumerWidget {
 
 class _DelayText extends ConsumerStatefulWidget {
   const _DelayText({
+    required this.groupName,
     required this.proxy,
     required this.testUrl,
     required this.alignment,
   });
 
   final Proxy proxy;
+  final String groupName;
   final String? testUrl;
   final Alignment alignment;
 
@@ -326,7 +329,7 @@ class _DelayTextState extends ConsumerState<_DelayText> {
   void _handleTestCurrentDelay() {
     ref
         .read(proxiesActionProvider.notifier)
-        .proxyDelayTest(widget.proxy, widget.testUrl);
+        .proxyDelayTest(widget.proxy, widget.testUrl, widget.groupName);
   }
 
   Widget _withFocusRing(BuildContext context, Widget child) {
@@ -360,12 +363,17 @@ class _DelayTextState extends ConsumerState<_DelayText> {
   Widget build(BuildContext context) {
     final slot = globalState.measure.textHeight(AppTextStyle.footnote);
     final delay = ref.watch(
-      delayProvider(proxyName: widget.proxy.name, testUrl: widget.testUrl),
+      delayProvider(
+        proxyName: widget.proxy.name,
+        testUrl: widget.testUrl,
+        groupName: widget.groupName,
+      ),
     );
     final phase = ref.watch(
       delayTestPhaseProvider(
         proxyName: widget.proxy.name,
         testUrl: widget.testUrl,
+        groupName: widget.groupName,
       ),
     );
     return Actions(

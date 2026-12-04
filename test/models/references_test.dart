@@ -5,11 +5,13 @@ import 'package:fl_clash/models/models.dart';
 import 'package:test/test.dart';
 
 final _source = File('core/Clash.Meta/config/config.go').readAsStringSync();
+final _callSites = _source.replaceAll(
+  RegExp(r'^func (?:\([^\n)]*\) )?\w+\(', multiLine: true),
+  'func_declaration(',
+);
 
 List<String> _firstArguments(String function) => [
-  for (final match in RegExp(
-    '(?<!func )\\b$function\\(([^,]+),',
-  ).allMatches(_source))
+  for (final match in RegExp('\\b$function\\(([^,]+),').allMatches(_callSites))
     match[1]!.trim(),
 ];
 
@@ -85,7 +87,7 @@ void main() {
       expect(
         {
           for (final match in RegExp(
-            r'func (\w+)\([^)]*ruleProviders map\[string\]P\.RuleProvider',
+            r'func (?:\([^\n)]*\) )?(\w+)\([^)]*ruleProviders map\[string\]P\.RuleProvider',
           ).allMatches(_source))
             match[1]!,
         },

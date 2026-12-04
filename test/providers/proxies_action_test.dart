@@ -347,57 +347,94 @@ void main() {
       });
     });
 
-    test('failure rolls back the originating profile after switching profiles', () async {
-      final reply = Completer<ChangeProxyResult>();
-      when(() => core.changeProxy(any())).thenAnswer((_) => reply.future);
-      final container = buildContainer(profile: _selectedProfile('A-old'));
-      container.read(profilesProvider.notifier).put(const Profile(id: 2, autoUpdateDuration: Duration.zero, selectedMap: {'Proxy': 'B-old'}));
-      final pending = actionOf(container).changeProxy(groupName: 'Proxy', proxyName: 'A-new');
-      container.read(currentProfileIdProvider.notifier).value = 2;
-      reply.complete(const ChangeProxyResult(message: 'failed'));
-      await pending;
-      expect(container.read(profilesProvider).getProfile(1)?.selectedMap['Proxy'], 'A-old');
-      expect(container.read(profilesProvider).getProfile(2)?.selectedMap['Proxy'], 'B-old');
-    });
+    test(
+      'failure rolls back the originating profile after switching profiles',
+      () async {
+        final reply = Completer<ChangeProxyResult>();
+        when(() => core.changeProxy(any())).thenAnswer((_) => reply.future);
+        final container = buildContainer(profile: _selectedProfile('A-old'));
+        container
+            .read(profilesProvider.notifier)
+            .put(
+              const Profile(
+                id: 2,
+                autoUpdateDuration: Duration.zero,
+                selectedMap: {'Proxy': 'B-old'},
+              ),
+            );
+        final pending = actionOf(
+          container,
+        ).changeProxy(groupName: 'Proxy', proxyName: 'A-new');
+        container.read(currentProfileIdProvider.notifier).value = 2;
+        reply.complete(const ChangeProxyResult(message: 'failed'));
+        await pending;
+        expect(
+          container.read(profilesProvider).getProfile(1)?.selectedMap['Proxy'],
+          'A-old',
+        );
+        expect(
+          container.read(profilesProvider).getProfile(2)?.selectedMap['Proxy'],
+          'B-old',
+        );
+      },
+    );
 
-    test('new failure rolls back to the latest earlier accepted selection', () async {
-      final first = Completer<ChangeProxyResult>();
-      final second = Completer<ChangeProxyResult>();
-      var index = 0;
-      when(() => core.changeProxy(any())).thenAnswer((_) => index++ == 0 ? first.future : second.future);
-      final container = buildContainer(profile: _selectedProfile('HK-00'));
-      final action = actionOf(container);
-      final a = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
-      final b = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-02');
-      first.complete(const ChangeProxyResult(changed: true));
-      await a;
-      second.complete(const ChangeProxyResult(message: 'failed'));
-      await b;
-      expect(container.read(currentProfileProvider)?.selectedMap['Proxy'], 'HK-01');
-      verify(core.closeConnections).called(1);
-    });
+    test(
+      'new failure rolls back to the latest earlier accepted selection',
+      () async {
+        final first = Completer<ChangeProxyResult>();
+        final second = Completer<ChangeProxyResult>();
+        var index = 0;
+        when(
+          () => core.changeProxy(any()),
+        ).thenAnswer((_) => index++ == 0 ? first.future : second.future);
+        final container = buildContainer(profile: _selectedProfile('HK-00'));
+        final action = actionOf(container);
+        final a = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
+        final b = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-02');
+        first.complete(const ChangeProxyResult(changed: true));
+        await a;
+        second.complete(const ChangeProxyResult(message: 'failed'));
+        await b;
+        expect(
+          container.read(currentProfileProvider)?.selectedMap['Proxy'],
+          'HK-01',
+        );
+        verify(core.closeConnections).called(1);
+      },
+    );
 
-    test('old failure cannot undo a newer successful identical selection', () async {
-      final first = Completer<ChangeProxyResult>();
-      final second = Completer<ChangeProxyResult>();
-      var index = 0;
-      when(() => core.changeProxy(any())).thenAnswer((_) => index++ == 0 ? first.future : second.future);
-      final container = buildContainer(profile: _selectedProfile('HK-00'));
-      final action = actionOf(container);
-      final a = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
-      final b = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
-      second.complete(const ChangeProxyResult(changed: true));
-      await b;
-      first.complete(const ChangeProxyResult(message: 'failed'));
-      await a;
-      expect(container.read(currentProfileProvider)?.selectedMap['Proxy'], 'HK-01');
-    });
+    test(
+      'old failure cannot undo a newer successful identical selection',
+      () async {
+        final first = Completer<ChangeProxyResult>();
+        final second = Completer<ChangeProxyResult>();
+        var index = 0;
+        when(
+          () => core.changeProxy(any()),
+        ).thenAnswer((_) => index++ == 0 ? first.future : second.future);
+        final container = buildContainer(profile: _selectedProfile('HK-00'));
+        final action = actionOf(container);
+        final a = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
+        final b = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
+        second.complete(const ChangeProxyResult(changed: true));
+        await b;
+        first.complete(const ChangeProxyResult(message: 'failed'));
+        await a;
+        expect(
+          container.read(currentProfileProvider)?.selectedMap['Proxy'],
+          'HK-01',
+        );
+      },
+    );
 
     test('same target accepted twice runs connection effect once', () async {
       final first = Completer<ChangeProxyResult>();
       final second = Completer<ChangeProxyResult>();
       var index = 0;
-      when(() => core.changeProxy(any())).thenAnswer((_) => index++ == 0 ? first.future : second.future);
+      when(
+        () => core.changeProxy(any()),
+      ).thenAnswer((_) => index++ == 0 ? first.future : second.future);
       final container = buildContainer(profile: _selectedProfile('HK-00'));
       final action = actionOf(container);
       final a = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
@@ -406,21 +443,38 @@ void main() {
       await a;
       second.complete(const ChangeProxyResult(changed: false));
       await b;
-      expect(container.read(currentProfileProvider)?.selectedMap['Proxy'], 'HK-01');
+      expect(
+        container.read(currentProfileProvider)?.selectedMap['Proxy'],
+        'HK-01',
+      );
       verify(core.closeConnections).called(1);
       expect(container.read(routeTrackerProvider).picks, 1);
     });
 
     test('debounced selection never sends after switching profiles', () async {
       final container = buildContainer(profile: _selectedProfile('A-old'));
-      container.read(profilesProvider.notifier).put(const Profile(id: 2, autoUpdateDuration: Duration.zero, selectedMap: {'Proxy': 'B-old'}));
+      container
+          .read(profilesProvider.notifier)
+          .put(
+            const Profile(
+              id: 2,
+              autoUpdateDuration: Duration.zero,
+              selectedMap: {'Proxy': 'B-old'},
+            ),
+          );
       actionOf(container).changeProxyDebounce('Proxy', 'A-new');
       container.read(currentProfileIdProvider.notifier).value = 2;
       debouncer.flush((FunctionTag.changeProxy, 1, 'Proxy'));
       await Future<void>.delayed(Duration.zero);
       verifyNever(() => core.changeProxy(any()));
-      expect(container.read(profilesProvider).getProfile(1)?.selectedMap['Proxy'], 'A-old');
-      expect(container.read(profilesProvider).getProfile(2)?.selectedMap['Proxy'], 'B-old');
+      expect(
+        container.read(profilesProvider).getProfile(1)?.selectedMap['Proxy'],
+        'A-old',
+      );
+      expect(
+        container.read(profilesProvider).getProfile(2)?.selectedMap['Proxy'],
+        'B-old',
+      );
     });
 
     test(
@@ -637,7 +691,7 @@ void main() {
       ).called(1);
     });
 
-    test('testing groups probes a shared node once per test URL', () async {
+    test('testing groups probes each group member independently', () async {
       const otherUrl = 'http://other.test';
       when(() => core.testDelay(any())).thenAnswer(
         (invocation) async => Delay(
@@ -661,9 +715,15 @@ void main() {
         ),
       ]);
 
-      verify(() => core.testDelay(_delayTest(_testUrl, 'HK-01'))).called(1);
-      verify(() => core.testDelay(_delayTest(_testUrl, 'HK-02'))).called(1);
-      verify(() => core.testDelay(_delayTest(otherUrl, 'HK-01'))).called(1);
+      final calls = verify(
+        () => core.testDelay(captureAny()),
+      ).captured.cast<TestDelayParams>();
+      expect(calls.map((p) => (p.groupName, p.proxyName, p.testUrl)).toSet(), {
+        ('A', 'HK-01', _testUrl),
+        ('B', 'HK-01', _testUrl),
+        ('B', 'HK-02', _testUrl),
+        ('C', 'HK-01', otherUrl),
+      });
       expect(container.read(sortNumProvider), before + 1);
     });
 
@@ -882,10 +942,10 @@ void main() {
         final refreshed = _provider('geo', count: 5);
         final release = Completer<void>();
         when(
-          () => core.updateExternalProvider('geo'),
+          () => core.updateExternalProvider('geo', type: 'Proxy'),
         ).thenAnswer((_) => release.future);
         when(
-          () => core.getExternalProvider('geo'),
+          () => core.getExternalProvider('geo', type: 'Proxy'),
         ).thenAnswer((_) async => refreshed);
         final container = buildContainer();
         container.read(providersProvider.notifier).value = [_provider('geo')];
@@ -894,13 +954,19 @@ void main() {
           container,
         ).updateProvider(_provider('geo'), showLoading: true);
 
-        expect(container.read(isUpdatingProvider('provider_geo')), isTrue);
+        expect(
+          container.read(isUpdatingProvider('provider_Proxy_geo')),
+          isTrue,
+        );
 
         release.complete();
         await update;
 
         expect(container.read(providersProvider), [refreshed]);
-        expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
+        expect(
+          container.read(isUpdatingProvider('provider_Proxy_geo')),
+          isFalse,
+        );
       },
     );
 
@@ -910,10 +976,10 @@ void main() {
       final refreshed = _provider('geo', count: 8);
       final release = Completer<void>();
       when(
-        () => core.updateExternalProvider('geo'),
+        () => core.updateExternalProvider('geo', type: 'Proxy'),
       ).thenAnswer((_) => release.future);
       when(
-        () => core.getExternalProvider('geo'),
+        () => core.getExternalProvider('geo', type: 'Proxy'),
       ).thenAnswer((_) async => refreshed);
       final container = buildContainer();
       container.read(updatingActionProvider.notifier);
@@ -925,7 +991,7 @@ void main() {
 
       await tester.pump(updatingStaleTimeout + updatingSweepInterval);
 
-      expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isFalse);
 
       release.complete();
 
@@ -940,10 +1006,10 @@ void main() {
     ) async {
       final release = Completer<void>();
       when(
-        () => core.updateExternalProvider('geo'),
+        () => core.updateExternalProvider('geo', type: 'Proxy'),
       ).thenAnswer((_) => release.future);
       when(
-        () => core.getExternalProvider('geo'),
+        () => core.getExternalProvider('geo', type: 'Proxy'),
       ).thenAnswer((_) async => _provider('geo'));
       final container = buildContainer();
       container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
@@ -952,13 +1018,13 @@ void main() {
         container,
       ).updateProvider(_provider('geo'), showLoading: true);
 
-      expect(container.read(isUpdatingProvider('provider_geo')), isTrue);
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isTrue);
 
       container.read(coreStatusProvider.notifier).value =
           CoreStatus.disconnected;
       await tester.pump();
 
-      expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isFalse);
 
       release.complete();
       await update;
@@ -966,7 +1032,7 @@ void main() {
     });
 
     test('surfaces the core error without storing a provider', () async {
-      when(() => core.updateExternalProvider('geo')).thenThrow(
+      when(() => core.updateExternalProvider('geo', type: 'Proxy')).thenThrow(
         const CoreMethodException(code: 'core_error', message: 'update failed'),
       );
       final container = buildContainer();
@@ -977,13 +1043,15 @@ void main() {
       );
 
       expect(container.read(providersProvider), isEmpty);
-      expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
-      verifyNever(() => core.getExternalProvider(any()));
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isFalse);
+      verifyNever(
+        () => core.getExternalProvider(any(), type: any(named: 'type')),
+      );
     });
 
     test('clears the updating flag when core throws', () async {
       when(
-        () => core.updateExternalProvider('geo'),
+        () => core.updateExternalProvider('geo', type: 'Proxy'),
       ).thenThrow(StateError('boom'));
       final container = buildContainer();
 
@@ -992,7 +1060,7 @@ void main() {
         throwsStateError,
       );
 
-      expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isFalse);
     });
   });
 
@@ -1003,11 +1071,12 @@ void main() {
       when(
         () => core.sideLoadExternalProvider(
           providerName: 'rules',
+          type: 'Proxy',
           data: 'payload',
         ),
       ).thenAnswer((_) => release.future);
       when(
-        () => core.getExternalProvider('rules'),
+        () => core.getExternalProvider('rules', type: 'Proxy'),
       ).thenAnswer((_) async => refreshed);
       final container = buildContainer();
       container.read(providersProvider.notifier).value = [_provider('rules')];
@@ -1018,18 +1087,28 @@ void main() {
         showLoading: true,
       );
 
-      expect(container.read(isUpdatingProvider('provider_rules')), isTrue);
+      expect(
+        container.read(isUpdatingProvider('provider_Proxy_rules')),
+        isTrue,
+      );
 
       release.complete();
       await sideLoad;
 
       expect(container.read(providersProvider), [refreshed]);
-      expect(container.read(isUpdatingProvider('provider_rules')), isFalse);
+      expect(
+        container.read(isUpdatingProvider('provider_Proxy_rules')),
+        isFalse,
+      );
     });
 
     test('surfaces the core error and skips the refresh', () async {
       when(
-        () => core.sideLoadExternalProvider(providerName: 'rules', data: 'bad'),
+        () => core.sideLoadExternalProvider(
+          providerName: 'rules',
+          data: 'bad',
+          type: 'Proxy',
+        ),
       ).thenThrow(
         const CoreMethodException(
           code: 'core_error',
@@ -1042,7 +1121,9 @@ void main() {
         actionOf(container).sideLoadExternalProvider(_provider('rules'), 'bad'),
         throwsA(isA<CoreMethodException>()),
       );
-      verifyNever(() => core.getExternalProvider(any()));
+      verifyNever(
+        () => core.getExternalProvider(any(), type: any(named: 'type')),
+      );
     });
   });
 

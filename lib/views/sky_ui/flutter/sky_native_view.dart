@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/common/exception.dart';
 import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -109,6 +109,10 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   final _pendingWrites = <SkyDestination, int>{};
   final _slowPolls = <SkyDestination>{};
   bool _refreshScheduled = false;
+  bool _settingsLogsVisible = false;
+  String _activityTab = 'live';
+  bool _activityLogsVisible = false;
+  bool _activityPollRequested = false;
 
   @override
   void initState() {
@@ -150,7 +154,14 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     try {
       final override = widget.snapshotOverride;
       if (override == null && !_bridgeReady) return null;
-      final data = override == null ? _bridge.snapshot() : override();
+      final data = override == null
+          ? _bridge.snapshot(
+              page: _destination.name,
+              includeSettingsLogs: _settingsLogsVisible,
+              activityTab: _activityTab,
+              includeActivityLogs: _activityLogsVisible,
+            )
+          : override();
       final raw = data['actions'];
       if (raw is! List) {
         if (data.containsKey('actions')) {
@@ -186,16 +197,23 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   void _refreshSnapshot() => _syncSnapshot();
 
   void _syncOutboundProbe() {
-    final shouldWatch = _hasBridgeSnapshot && !ref.read(safeModeProvider);
+    final shouldWatch =
+        _hasBridgeSnapshot &&
+        (_destination == SkyDestination.overview ||
+            _destination == SkyDestination.proxies) &&
+        ref.read(appVisibleProvider) &&
+        ref.read(isStartProvider) &&
+        !ref.read(suspendProvider) &&
+        !ref.read(safeModeProvider);
     if (shouldWatch && _outboundProbe == null) {
       final probe = ref.read(outboundIpProbeProvider.notifier);
       _outboundProbe = probe;
-      probe.watch(routedOutbound);
+      probe.watch(skyRoutedOutbound);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && identical(_outboundProbe, probe)) _scheduleRefresh();
       });
     } else if (!shouldWatch && _outboundProbe != null) {
-      _outboundProbe!.unwatch(routedOutbound);
+      _outboundProbe!.unwatch(skyRoutedOutbound);
       _outboundProbe = null;
     }
   }
@@ -275,11 +293,17 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   }
 
   void _scheduleRefresh() {
-    if (!mounted || _refreshScheduled) return;
+    if (!mounted ||
+        _refreshScheduled ||
+        (_hasBridgeSnapshot && !ref.read(appVisibleProvider))) {
+      return;
+    }
     _refreshScheduled = true;
     void refresh() {
       _refreshScheduled = false;
-      _refreshSnapshot();
+      if (mounted && (!_hasBridgeSnapshot || ref.read(appVisibleProvider))) {
+        _refreshSnapshot();
+      }
     }
 
     if (_destination == SkyDestination.activity ||
@@ -291,10 +315,15 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   }
 
   void _tick() {
+    if (widget.snapshotOverride == null && !ref.read(appVisibleProvider)) {
+      return;
+    }
     if (_needsPoll) {
       unawaited(_pollCurrentPage());
-    } else {
+    } else if (!_hasBridgeSnapshot) {
       _refreshSnapshot();
+    } else if (_destination == SkyDestination.overview && _snapshot.running) {
+      setState(() {}); // Update the uptime label without reading the bridge.
     }
   }
 
@@ -303,9 +332,11 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       (_hasBridgeSnapshot || widget.onDispatchOverride != null) &&
       _snapshot.actions.contains('refresh') &&
       switch (_destination) {
-        SkyDestination.activity ||
-        SkyDestination.tunnel ||
-        SkyDestination.settings => true,
+        // Bridge DNS data arrives through dnsQueriesProvider. Preview snapshots
+        // have no provider subscription and still need their periodic refresh.
+        SkyDestination.activity =>
+          _activityTab != 'dns' || widget.snapshotOverride != null,
+        SkyDestination.tunnel || SkyDestination.settings => true,
         SkyDestination.overview =>
           _snapshot.running &&
               _snapshot.tunnel.enabled &&
@@ -318,10 +349,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     if (!mounted || !_needsPoll) return;
     final page = _destination;
     final visit = _pageVisit;
-    if (_pendingWrites.containsKey(page)) {
-      _refreshSnapshot();
-      return;
-    }
+    if (_pendingWrites.containsKey(page)) return;
     _pendingWrites[page] = visit;
     try {
       final dispatch = widget.onDispatchOverride ?? _bridge.dispatch;
@@ -329,10 +357,18 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
         () => dispatch('refresh', {'page': page.name}),
       );
       // Release the writer fence on actual completion, NOT on timeout.
-      await request.whenComplete(() {
-        _pendingWrites.remove(page);
-        _slowPolls.remove(page);
-      }).timeout(const Duration(seconds: 8));
+      await request
+          .whenComplete(() {
+            _pendingWrites.remove(page);
+            _slowPolls.remove(page);
+            if (mounted &&
+                page == SkyDestination.activity &&
+                _activityPollRequested) {
+              _activityPollRequested = false;
+              unawaited(_pollCurrentPage());
+            }
+          })
+          .timeout(const Duration(seconds: 8));
     } on TimeoutException {
       if (mounted && _pendingWrites[page] == visit) {
         _slowPolls.add(page);
@@ -341,7 +377,11 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     } catch (_) {
       // A settled failure does not prevent the next poll.
     } finally {
-      if (mounted && _pageVisit == visit) _scheduleRefresh();
+      if (mounted &&
+          _pageVisit == visit &&
+          !(page == SkyDestination.activity && _hasBridgeSnapshot)) {
+        _scheduleRefresh();
+      }
     }
   }
 
@@ -349,6 +389,10 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     if (destination == _destination) return;
     setState(() {
       _pageVisit++;
+      _settingsLogsVisible = false;
+      _activityTab = 'live';
+      _activityLogsVisible = false;
+      _activityPollRequested = false;
       _destination = destination;
     });
     _syncSnapshot(enterPage: true, rebuild: false);
@@ -389,6 +433,9 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
               {'message': final String text} => text,
               _ => null,
             };
+    } on MessageException catch (error) {
+      if (showFeedback) message = error.message;
+      result = {'error': error.message};
     } catch (_) {
       if (showFeedback) message = '操作失败';
       result = false;
@@ -525,7 +572,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
 
   @override
   void dispose() {
-    _outboundProbe?.unwatch(routedOutbound);
+    _outboundProbe?.unwatch(skyRoutedOutbound);
     _timer.cancel();
     _scriptChanges.dispose();
     super.dispose();
@@ -537,6 +584,15 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     final appearance = ref.watch(skyAppearanceProvider);
     final theme = SkyThemeData.fromAppearance(appearance);
     if (_hasBridgeSnapshot) {
+      ref.listen(appVisibleProvider, (_, visible) {
+        _syncOutboundProbe();
+        if (visible) _scheduleRefresh();
+      });
+      ref.listen(isStartProvider, (_, _) {
+        _syncOutboundProbe();
+        _scheduleRefresh();
+      });
+      ref.listen(suspendProvider, (_, _) => _syncOutboundProbe());
       ref.listen(coreStatusProvider, (_, _) {
         _scheduleRefresh();
         _loadImportedRules();
@@ -557,16 +613,16 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       );
       ref.listen(
         outboundIpProbeProvider.select(
-          (value) => value.entryOf(routedOutbound),
+          (value) => value.entryOf(skyRoutedOutbound),
         ),
         (_, _) => _scheduleRefresh(),
       );
     }
     if (_destination == SkyDestination.overview && _hasBridgeSnapshot) {
-      ref.listen(
-        runTimeProvider.select((value) => value != null),
-        (_, _) => _scheduleRefresh(),
-      );
+      ref.listen(trafficsProvider, (_, _) => _scheduleRefresh());
+      ref.listen(totalTrafficProvider, (_, _) => _scheduleRefresh());
+      ref.listen(groupsProvider, (_, _) => _scheduleRefresh());
+      ref.listen(selectedMapProvider, (_, _) => _scheduleRefresh());
       ref.listen(
         networkSettingProvider.select(
           (value) => (value.systemProxy, value.networkTunnel),
@@ -583,15 +639,30 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
       ref.listen(currentProfileProvider, (_, _) => _scheduleRefresh());
     }
     if (_showsBridgeActivity) {
-      ref.listen(requestsProvider, (_, _) => _scheduleRefresh());
-      ref.listen(dnsQueriesProvider, (_, _) => _scheduleRefresh());
-      ref.listen(logsProvider, (_, _) => _scheduleRefresh());
+      if (_activityTab == 'live') {
+        ref.listen(requestsProvider, (_, _) => _scheduleRefresh());
+      }
+      if (_activityTab == 'history') {
+        ref.listen(
+          requestsProvider.select((value) => value.history),
+          (_, _) => _scheduleRefresh(),
+        );
+      }
+      if (_activityTab == 'dns') {
+        ref.listen(dnsQueriesProvider, (_, _) => _scheduleRefresh());
+      }
+      if (_activityLogsVisible) {
+        ref.listen(logsProvider, (_, _) => _scheduleRefresh());
+      }
     }
     if (_destination == SkyDestination.settings && _hasBridgeSnapshot) {
+      ref.listen(currentProfileProvider, (_, _) => _scheduleRefresh());
       ref.listen(patchClashConfigProvider, (_, _) => _scheduleRefresh());
       ref.listen(appSettingProvider, (_, _) => _scheduleRefresh());
       ref.listen(networkSettingProvider, (_, _) => _scheduleRefresh());
-      ref.listen(logsProvider, (_, _) => _scheduleRefresh());
+      if (_settingsLogsVisible) {
+        ref.listen(logsProvider, (_, _) => _scheduleRefresh());
+      }
     }
     if ((_destination == SkyDestination.tunnel ||
             _destination == SkyDestination.profiles) &&
@@ -640,42 +711,59 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
               fit: StackFit.expand,
               children: [
                 SkyShell(
-              destination: _destination,
-              onDestinationChanged: _open,
-              child: switch (_destination) {
-                SkyDestination.overview => SkyOverviewPage(
-                  snapshot: _snapshot,
-                  onDispatch: (action, args) =>
-                      _dispatch(context, action, args).ignore(),
-                  onOpenTunnel: () => _open(SkyDestination.tunnel),
-                ),
-                SkyDestination.proxies => SkyProxiesPage(
-                  snapshot: _snapshot,
-                  onDispatch: (action, args) =>
-                      _dispatch(context, action, args).ignore(),
-                ),
-                SkyDestination.profiles => SkyProfilesPage(
-                  snapshot: _snapshot,
-                  scriptChanges: _scriptChanges,
-                  onDispatch: (action, args) =>
-                      _dispatch(context, action, args),
-                ),
-                SkyDestination.activity => SkyActivityPage(
-                  snapshot: _snapshot,
-                  onDispatch: (action, args) =>
-                      _dispatch(context, action, args),
-                ),
-                SkyDestination.tunnel => SkyTunnelPage(
-                  snapshot: _snapshot,
-                  onDispatch: _performAction,
-                ),
-                SkyDestination.settings => SkySettingsPage(
-                  snapshot: _snapshot,
-                  onDispatch: _performAction,
-                  onOpenWebView: widget.onOpenWebView,
-                  onOpenHome: widget.onOpenHome,
-                ),
-              },
+                  destination: _destination,
+                  onDestinationChanged: _open,
+                  child: switch (_destination) {
+                    SkyDestination.overview => SkyOverviewPage(
+                      snapshot: _snapshot,
+                      onDispatch: (action, args) =>
+                          _dispatch(context, action, args).ignore(),
+                      onOpenTunnel: () => _open(SkyDestination.tunnel),
+                    ),
+                    SkyDestination.proxies => SkyProxiesPage(
+                      snapshot: _snapshot,
+                      onDispatch: (action, args) =>
+                          _dispatch(context, action, args).ignore(),
+                    ),
+                    SkyDestination.profiles => SkyProfilesPage(
+                      snapshot: _snapshot,
+                      scriptChanges: _scriptChanges,
+                      onDispatch: (action, args) =>
+                          _dispatch(context, action, args),
+                    ),
+                    SkyDestination.activity => SkyActivityPage(
+                      snapshot: _snapshot,
+                      onTabChanged: (tab) {
+                        _activityTab = tab;
+                        _scheduleRefresh();
+                        _activityPollRequested =
+                            tab != 'dns' &&
+                            _pendingWrites.containsKey(SkyDestination.activity);
+                        if (tab != 'dns') unawaited(_pollCurrentPage());
+                      },
+                      onLogVisibility: (visible) {
+                        _activityLogsVisible = visible;
+                        _scheduleRefresh();
+                      },
+                      onDispatch: (action, args) =>
+                          _dispatch(context, action, args),
+                    ),
+                    SkyDestination.tunnel => SkyTunnelPage(
+                      snapshot: _snapshot,
+                      onDispatch: _performAction,
+                    ),
+                    SkyDestination.settings => SkySettingsPage(
+                      snapshot: _snapshot,
+                      onDispatch: _performAction,
+                      onLogVisibility: (visible) {
+                        if (!mounted) return;
+                        _settingsLogsVisible = visible;
+                        _scheduleRefresh();
+                      },
+                      onOpenWebView: widget.onOpenWebView,
+                      onOpenHome: widget.onOpenHome,
+                    ),
+                  },
                 ),
                 if (_snapshotState == _SnapshotState.stale ||
                     _slowPolls.contains(_destination))

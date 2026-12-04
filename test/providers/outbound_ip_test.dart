@@ -73,6 +73,28 @@ void main() {
     },
   );
 
+  test('Sky never makes a direct fallback request after a stop', () async {
+    final container = build(proxied: false);
+    final probe = container.read(outboundIpProbeProvider.notifier);
+    probe.watch(skyRoutedOutbound);
+    probe.refresh([skyRoutedOutbound]);
+    await pumpEventQueue();
+    verifyNever(() => core.outboundIp(any()));
+  });
+
+  test('Sky keeps the actual winning route with its IP', () async {
+    when(() => core.outboundIp(any())).thenAnswer((_) async => _answer);
+    final container = build();
+    container.read(outboundIpProbeProvider.notifier).watch(skyRoutedOutbound);
+    final params = await asked();
+    expect(params.proxyName, routedOutbound);
+    final result = container
+        .read(outboundIpProbeProvider)
+        .entryOf(skyRoutedOutbound);
+    expect(result.value?.ip, '2.2.2.2');
+    expect(result.value?.exitNode, 'HK-01');
+  });
+
   test('pins the direct outbound while the proxy is off', () async {
     when(() => core.outboundIp(any())).thenAnswer((_) async => _answer);
     final container = build(proxied: false);
@@ -118,16 +140,33 @@ void main() {
 
     probe.watch(routedOutbound);
     await pumpEventQueue();
-    probe.watch('HK-01');
+    probe.watch('Balance\u0000HK-01');
     await pumpEventQueue();
 
     verify(() => core.outboundIp(any())).called(1);
-    final entry = container.read(outboundIpProbeProvider).entryOf('HK-01');
+    expect(
+      container.read(outboundIpProbeProvider).valueOf('Other\u0000HK-01'),
+      isNull,
+    );
+    final entry = container
+        .read(outboundIpProbeProvider)
+        .entryOf('Balance\u0000HK-01');
     expect(entry.phase, ProbePhase.fresh);
     expect(entry.value?.ip, '2.2.2.2');
     expect(entry.stamp?.hits, const [
       RouteHit(host: 'www.cloudflare.com:443', proxy: 'HK-01', exit: 'HK-01'),
     ]);
+  });
+
+  test('a group-scoped node lookup sends both identities', () async {
+    when(() => core.outboundIp(any())).thenAnswer((_) async => _answer);
+    final container = build();
+    container
+        .read(outboundIpProbeProvider.notifier)
+        .watch('Balance\u0000HK-01');
+    final params = await asked();
+    expect(params.proxyName, 'HK-01');
+    expect(params.groupName, 'Balance');
   });
 
   test('a Core error is a failure until it is refreshed', () async {

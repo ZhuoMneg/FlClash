@@ -138,6 +138,7 @@ void main() {
       await _pumpView(tester, container);
 
       for (final action in HotAction.values) {
+        if (action == HotAction.copyCmdEnv && !system.isWindows) continue;
         await tester.scrollUntilVisible(find.text(action.label), 100);
         expect(find.text(action.label), findsOne, reason: action.name);
       }

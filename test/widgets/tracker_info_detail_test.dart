@@ -92,6 +92,7 @@ void main() {
         ),
         delayProvider(
           proxyName: 'Tokyo 01',
+          groupName: 'Auto',
           testUrl: 'https://group.test',
         ).overrideWithValue(38),
       ],

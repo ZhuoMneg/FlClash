@@ -335,6 +335,10 @@ hooks:
     final context = _context(ReleaseOs.linux);
     final binary = context.linuxBinaryName;
     final files = debFiles(context, context.makeConfig('deb'));
+    expect(
+      files['DEBIAN/control'],
+      contains('Depends: libsecret-1-0, libgtk-3-0 | libgtk-3-0t64, libx11-6'),
+    );
 
     expect(
       files['DEBIAN/postinst'],

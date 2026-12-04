@@ -14,6 +14,23 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:path/path.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+/// Download, install and cleanup all own the same staging directory.
+class UpdateFileOperation {
+  bool _active = false;
+
+  bool get active => _active;
+
+  Future<void> run(Future<void> Function() operation) async {
+    if (_active) return;
+    _active = true;
+    try {
+      await operation();
+    } finally {
+      _active = false;
+    }
+  }
+}
+
 sealed class UpdateDownload {
   const UpdateDownload(this.tag);
 
@@ -111,7 +128,9 @@ Future<String> fileSha256(String path) {
 Future<void> clearUpdateDownloads() async {
   try {
     await app?.clearDownloads();
-    await safeDeletePath(await appPath.updateDirPath);
+    final directory = await appPath.updateDirPath;
+    await macosAppUpdate?.releaseStagedMount(directory);
+    await safeDeletePath(directory);
   } on PlatformException catch (error) {
     commonPrint.log(
       'Clearing system downloads failed: ${compactError(error)}',

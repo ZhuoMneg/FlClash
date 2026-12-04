@@ -19,7 +19,11 @@ class _RecordingProxiesAction extends ProxiesAction {
   static final List<String> tested = [];
 
   @override
-  Future<void> proxyDelayTest(Proxy proxy, [String? testUrl]) async {
+  Future<void> proxyDelayTest(
+    Proxy proxy, [
+    String? testUrl,
+    String groupName = '',
+  ]) async {
     tested.add(proxy.name);
   }
 }
@@ -37,7 +41,7 @@ void main() {
         proxiesActionProvider.overrideWith(_RecordingProxiesAction.new),
         delayDataSourceProvider.overrideWithBuild(
           (_, _) => {
-            _testUrl: {'proxy 0': 123, 'proxy 1': 456},
+            _testUrl: {'group\u0000proxy 0': 123, 'group\u0000proxy 1': 456},
           },
         ),
       ],

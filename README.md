@@ -8,9 +8,9 @@ Sky UI for the Windows desktop edition. Switch between Sky and the original home
 
 **English** · [简体中文](README_zh_CN.md)
 
-[Windows builds and downloads](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-redesign) · [Fork changes](MODIFICATIONS.md) · [GPL-3.0](LICENSE)
+[Windows builds and downloads](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-flutter) · [Fork changes](MODIFICATIONS.md) · [GPL-3.0](LICENSE)
 
-`ZhuoMneg/FlClash` · `feat/sky-ui-redesign` · Windows x64
+`ZhuoMneg/FlClash` · `feat/sky-ui-flutter` · Windows x64
 
 </div>
 
@@ -35,7 +35,7 @@ Sky UI for the Windows desktop edition. Switch between Sky and the original home
 
 ## Download
 
-Open the [Windows builds for this branch](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-redesign), choose a successful run and download the artifact containing the installer and portable ZIP. Check the branch and commit on the run page.
+Open the [Windows builds for this branch](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Afeat%2Fsky-ui-flutter), choose a successful run and download the artifact containing the installer and portable ZIP. Check the branch and commit on the run page.
 
 ### Upstream packages and other platforms
 

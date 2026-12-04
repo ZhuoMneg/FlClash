@@ -12,6 +12,7 @@ _SetupParams _$SetupParamsFromJson(Map<String, dynamic> json) => _SetupParams(
       : SetupBase.fromJson(json['base'] as Map<String, dynamic>),
   selectedMap: Map<String, String>.from(json['selected-map'] as Map),
   options: CoreOptions.fromJson(json['options'] as Map<String, dynamic>),
+  mixedPort: (json['mixed-port'] as num?)?.toInt(),
   networkTunnel: json['network-tunnel'] == null
       ? null
       : NetworkTunnelSettings.fromJson(
@@ -24,6 +25,7 @@ Map<String, dynamic> _$SetupParamsToJson(_SetupParams instance) =>
       'base': ?instance.base,
       'selected-map': instance.selectedMap,
       'options': instance.options,
+      'mixed-port': ?instance.mixedPort,
       'network-tunnel': ?instance.networkTunnel,
     };
 
@@ -613,6 +615,7 @@ _VpnOptions _$VpnOptionsFromJson(Map<String, dynamic> json) => _VpnOptions(
           ?.map((e) => e as String)
           .toList() ??
       const [],
+  routeAddressExplicit: json['routeAddressExplicit'] as bool? ?? false,
   mtu: (json['mtu'] as num?)?.toInt() ?? 0,
   congestionController: json['congestionController'] as String? ?? '',
 );
@@ -629,6 +632,7 @@ Map<String, dynamic> _$VpnOptionsToJson(_VpnOptions instance) =>
       'bypassDomain': instance.bypassDomain,
       'stack': instance.stack,
       'routeAddress': instance.routeAddress,
+      'routeAddressExplicit': instance.routeAddressExplicit,
       'mtu': instance.mtu,
       'congestionController': instance.congestionController,
     };
@@ -682,12 +686,14 @@ Map<String, dynamic> _$RouteSnapshotToJson(_RouteSnapshot instance) =>
 _RouteHit _$RouteHitFromJson(Map<String, dynamic> json) => _RouteHit(
   host: json['host'] as String? ?? '',
   proxy: json['proxy'] as String? ?? '',
+  group: json['group'] as String? ?? '',
   exit: json['exit'] as String? ?? '',
 );
 
 Map<String, dynamic> _$RouteHitToJson(_RouteHit instance) => <String, dynamic>{
   'host': instance.host,
   'proxy': instance.proxy,
+  'group': instance.group,
   'exit': instance.exit,
 };
 
@@ -749,6 +755,7 @@ const _$CoreEventTypeEnumMap = {
 _TestDelayParams _$TestDelayParamsFromJson(Map<String, dynamic> json) =>
     _TestDelayParams(
       proxyName: json['proxy-name'] as String,
+      groupName: json['group-name'] as String? ?? '',
       testUrl: json['test-url'] as String,
       timeout: (json['timeout'] as num).toInt(),
     );
@@ -756,6 +763,7 @@ _TestDelayParams _$TestDelayParamsFromJson(Map<String, dynamic> json) =>
 Map<String, dynamic> _$TestDelayParamsToJson(_TestDelayParams instance) =>
     <String, dynamic>{
       'proxy-name': instance.proxyName,
+      'group-name': instance.groupName,
       'test-url': instance.testUrl,
       'timeout': instance.timeout,
     };
@@ -763,28 +771,34 @@ Map<String, dynamic> _$TestDelayParamsToJson(_TestDelayParams instance) =>
 _Delay _$DelayFromJson(Map<String, dynamic> json) => _Delay(
   name: json['name'] as String,
   url: json['url'] as String,
+  groupName: json['groupName'] as String? ?? '',
   value: (json['value'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$DelayToJson(_Delay instance) => <String, dynamic>{
   'name': instance.name,
   'url': instance.url,
+  'groupName': instance.groupName,
   'value': instance.value,
 };
 
 _OutboundIpParams _$OutboundIpParamsFromJson(Map<String, dynamic> json) =>
     _OutboundIpParams(
       proxyName: json['proxy-name'] as String? ?? '',
+      groupName: json['group-name'] as String? ?? '',
       urls:
           (json['urls'] as List<dynamic>?)?.map((e) => e as String).toList() ??
           const [],
+      requireRunning: json['require-running'] as bool? ?? false,
       timeout: (json['timeout'] as num).toInt(),
     );
 
 Map<String, dynamic> _$OutboundIpParamsToJson(_OutboundIpParams instance) =>
     <String, dynamic>{
       'proxy-name': instance.proxyName,
+      'group-name': instance.groupName,
       'urls': instance.urls,
+      'require-running': instance.requireRunning,
       'timeout': instance.timeout,
     };
 

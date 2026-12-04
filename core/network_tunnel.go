@@ -690,7 +690,7 @@ func loadNetworkTunnelConfig(params *SetupParams) (*config.Config, error) {
 			return nil, err
 		}
 	}
-	raw := config.DefaultRawConfig()
+	raw := defaultProfileConfig()
 	if err := document.Decode(raw); err != nil {
 		return nil, err
 	}

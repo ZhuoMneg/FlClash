@@ -137,12 +137,18 @@ class SystemAction extends _$SystemAction {
         .update((state) => state.copyWith(systemProxy: !state.systemProxy));
   }
 
-  Future<void> copyProxyEnv() async {
+  Future<void> copyProxyEnv() => _copyProxyEnv(cmd: false);
+
+  Future<void> copyCmdProxyEnv() => _copyProxyEnv(cmd: true);
+
+  Future<void> _copyProxyEnv({required bool cmd}) async {
     final port = ref.read(
       patchClashConfigProvider.select((state) => state.mixedPort),
     );
     await Clipboard.setData(
-      ClipboardData(text: proxyEnvCommand(port, isWindows: system.isWindows)),
+      ClipboardData(
+        text: proxyEnvCommand(port, isWindows: system.isWindows, cmd: cmd),
+      ),
     );
   }
 

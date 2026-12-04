@@ -179,6 +179,31 @@ void main() {
   });
 
   group('lookupOutboundIp', () {
+    test(
+      'stopping after an invalid winner suppresses the next source request',
+      () async {
+        var running = true;
+        when(() => core.outboundIp(any())).thenAnswer((call) async {
+          expect(
+            (call.positionalArguments.single as OutboundIpParams)
+                .requireRunning,
+            isTrue,
+          );
+          running = false;
+          return OutboundIpResult(
+            url: ipInfoSources.keys.first,
+            body: 'invalid',
+          );
+        });
+        final result = await lookupOutboundIp(
+          controller,
+          '',
+          routeActive: () => running,
+        );
+        expect(result.error, 'stopped');
+        verify(() => core.outboundIp(any())).called(1);
+      },
+    );
     test('hands the Core every source and parses the one that won', () async {
       late OutboundIpParams sent;
       when(() => core.outboundIp(any())).thenAnswer((invocation) async {
@@ -195,7 +220,10 @@ void main() {
 
       expect(sent.urls, ipInfoSources.keys.toList());
       expect(sent.proxyName, 'HK-01');
-      expect(sent.timeout, outboundIpTimeoutDuration.inMilliseconds);
+      expect(
+        sent.timeout,
+        lessThanOrEqualTo(outboundIpTimeoutDuration.inMilliseconds),
+      );
       expect(ipInfo, const IpInfo(ip: '203.0.113.7', countryCode: 'US'));
     });
 
@@ -214,25 +242,47 @@ void main() {
       expect(ipInfo, const IpInfo(ip: '198.51.100.4', countryCode: 'DE'));
     });
 
-    test('gives up on an error, an empty body or an unparseable one', () async {
-      final answers = <OutboundIpResult>[
+    test(
+      'retries another source when the first response cannot be parsed',
+      () async {
+        final requests = <OutboundIpParams>[];
+        when(() => core.outboundIp(any())).thenAnswer((invocation) async {
+          final request =
+              invocation.positionalArguments.single as OutboundIpParams;
+          requests.add(request);
+          if (requests.length == 1) {
+            return const OutboundIpResult(
+              url: 'https://api.country.is',
+              body: '{"address":"1.2.3.4"}',
+            );
+          }
+          return const OutboundIpResult(
+            url: 'https://api.ip.sb/geoip',
+            body: '{"ip":"1.2.3.4","country_code":"US"}',
+          );
+        });
+        final result = await lookupOutboundIp(controller, 'HK-01');
+        expect(parseOutboundIp(result)?.ip, '1.2.3.4');
+        expect(requests, hasLength(2));
+        expect(requests.last.urls, isNot(contains('https://api.country.is')));
+        expect(
+          requests.last.timeout,
+          lessThanOrEqualTo(requests.first.timeout),
+        );
+      },
+    );
+
+    test('rejects malformed results and invalid addresses', () {
+      for (final result in [
         const OutboundIpResult(error: 'timeout'),
         const OutboundIpResult(url: 'https://api.country.is'),
         const OutboundIpResult(url: 'https://api.country.is', body: 'garbage'),
         const OutboundIpResult(
-          url: 'https://unknown.example',
-          body: 'ip=1.2.3.4',
+          url: 'https://api.country.is',
+          body: '{"ip":"bad","country":"US"}',
         ),
-      ];
-      when(
-        () => core.outboundIp(any()),
-      ).thenAnswer((_) async => answers.removeAt(0));
-
-      for (var attempt = 0; attempt < 4; attempt++) {
-        expect(
-          parseOutboundIp(await lookupOutboundIp(controller, 'HK-01')),
-          isNull,
-        );
+      ]) {
+        expect(parseOutboundIp(result), isNull);
       }
     });
   });

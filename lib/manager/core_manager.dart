@@ -186,11 +186,16 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   Future<void> onLoaded(String providerName) async {
-    final provider = await _core.getExternalProvider(providerName);
+    final providers = await Future.wait([
+      _core.getExternalProvider(providerName, type: 'Proxy'),
+      _core.getExternalProvider(providerName, type: 'Rule'),
+    ]);
     if (!mounted) {
       return;
     }
-    ref.read(providersProvider.notifier).setProvider(provider);
+    for (final provider in providers) {
+      ref.read(providersProvider.notifier).setProvider(provider);
+    }
     debouncer.call(FunctionTag.loadedProvider, () async {
       if (!mounted) {
         return;

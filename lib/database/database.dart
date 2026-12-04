@@ -609,6 +609,7 @@ class Database extends _$Database {
     List<CustomProxy> customProxies = const [],
     List<ProxyDialer> proxyDialers = const [],
     List<MitmModule> mitmModules = const [],
+    List<IconSet>? iconSets,
     bool isOverride = false,
     bool allowEmptyOverride = false,
   }) async {
@@ -621,7 +622,8 @@ class Database extends _$Database {
         clashProviders.isEmpty &&
         customProxies.isEmpty &&
         proxyDialers.isEmpty &&
-        mitmModules.isEmpty) {
+        mitmModules.isEmpty &&
+        (iconSets == null || iconSets.isEmpty)) {
       return;
     }
     await transaction(() async {
@@ -638,6 +640,13 @@ class Database extends _$Database {
           // Rewriting profiles or custom proxies cascades into these.
           proxyDialersDao.setAllWithBatch(b, proxyDialers);
           mitmModulesDao.setAllWithBatch(b, mitmModules);
+          if (iconSets != null) {
+            b.deleteAll(this.iconSets);
+            b.insertAllOnConflictUpdate(
+              this.iconSets,
+              iconSets.map((item) => item.toCompanion()),
+            );
+          }
           return;
         }
         profilesDao.putAllWithBatch(
@@ -651,6 +660,12 @@ class Database extends _$Database {
         clashProvidersDao.putAllWithBatch(b, clashProviders);
         proxyDialersDao.putAllWithBatch(b, proxyDialers);
         mitmModulesDao.putAllWithBatch(b, mitmModules);
+        if (iconSets != null) {
+          b.insertAllOnConflictUpdate(
+            this.iconSets,
+            iconSets.map((item) => item.toCompanion()),
+          );
+        }
       });
       await _purgeOrphans();
     });

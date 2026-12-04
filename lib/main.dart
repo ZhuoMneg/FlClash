@@ -64,7 +64,9 @@ Widget initFailureApp(Object error, StackTrace stack) {
   return InitErrorApp(
     error: error,
     stack: stack,
-    onClearData: clearAppData,
+    onClearData: error is DesktopPreferencesUnavailable
+        ? resetUnreadablePreferences
+        : clearAppData,
     onExit: _exitAfterInitFailure,
   );
 }

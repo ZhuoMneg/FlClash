@@ -3168,6 +3168,18 @@ abstract class AppLocalizations {
   /// **'The app exited unexpectedly while it was starting up last time. Automatic setup was skipped for this launch; you can start it manually to retry.'**
   String get launchInterruptedTip;
 
+  /// No description provided for @resetPreferences.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset settings'**
+  String get resetPreferences;
+
+  /// No description provided for @resetPreferencesTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Move the unreadable settings file aside and exit? Your profiles and database will be kept.'**
+  String get resetPreferencesTip;
+
   /// No description provided for @clearData.
   ///
   /// In en, this message translates to:

@@ -1649,6 +1649,13 @@ class AppLocalizationsFr extends AppLocalizations {
       'L’app s’est arrêtée de façon inattendue lors de son dernier démarrage. La configuration automatique a été ignorée pour ce lancement ; vous pouvez la démarrer manuellement pour réessayer.';
 
   @override
+  String get resetPreferences => 'Réinitialiser les réglages';
+
+  @override
+  String get resetPreferencesTip =>
+      'Mettre de côté le fichier de réglages illisible et quitter ? Les profils et la base de données seront conservés.';
+
+  @override
   String get clearData => 'Effacer les données';
 
   @override

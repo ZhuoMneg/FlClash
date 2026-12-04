@@ -4,11 +4,26 @@ use crate::service::peer::{process_sid, serve_until};
 use anyhow::{bail, Context, Result};
 use once_cell::sync::OnceCell;
 use std::ffi::{OsStr, OsString};
+use std::os::windows::{ffi::OsStrExt, fs::MetadataExt};
+use std::path::Path;
+use std::ptr::null_mut;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
+use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+};
+use windows_sys::Win32::Security::{
+    AclSizeInformation, GetAce, GetAclInformation, ACCESS_ALLOWED_ACE, ACE_HEADER,
+    ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE, OWNER_SECURITY_INFORMATION,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD, FILE_WRITE_DATA,
+    WRITE_DAC, WRITE_OWNER,
+};
 
 use windows_service::{
     define_windows_service,
@@ -145,6 +160,8 @@ fn run_windows_service() -> Result<()> {
 }
 
 fn install_service(owner_pid: u32) -> Result<()> {
+    let executable_path = std::env::current_exe().context("resolve helper executable path")?;
+    ensure_safe_service_path(&executable_path)?;
     let owner_sid = process_sid(owner_pid)
         .with_context(|| format!("read the account of process {owner_pid}"))?;
     let manager = ServiceManager::local_computer(
@@ -154,7 +171,6 @@ fn install_service(owner_pid: u32) -> Result<()> {
     .context("open Windows service manager")?;
     remove_existing_service(&manager)?;
 
-    let executable_path = std::env::current_exe().context("resolve helper executable path")?;
     let service_info = ServiceInfo {
         name: OsString::from(SERVICE_NAME),
         display_name: OsString::from(SERVICE_NAME),
@@ -182,6 +198,163 @@ fn install_service(owner_pid: u32) -> Result<()> {
         }
     }
     wait_for_running(&service)
+}
+
+fn trusted_sid(sid: *mut std::ffi::c_void) -> Result<bool> {
+    let mut value = null_mut();
+    if sid.is_null() || unsafe { ConvertSidToStringSidW(sid, &mut value) } == 0 {
+        bail!("unable to inspect service file owner or ACL");
+    }
+    let mut length = 0;
+    unsafe {
+        while *value.add(length) != 0 {
+            length += 1;
+        }
+    }
+    let text = unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(value, length)) };
+    unsafe { LocalFree(value.cast()) };
+    Ok(trusted_sid_text(&text))
+}
+
+fn trusted_sid_text(text: &str) -> bool {
+    matches!(
+        text,
+        "S-1-5-18"
+            | "S-1-5-32-544"
+            | "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+    )
+}
+
+fn ensure_safe_acl(path: &Path, disallowed: u32) -> Result<()> {
+    let metadata =
+        std::fs::symlink_metadata(path).with_context(|| format!("inspect {}", path.display()))?;
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        bail!("service path contains a reparse point: {}", path.display());
+    }
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut owner = null_mut();
+    let mut dacl = null_mut();
+    let mut descriptor = null_mut();
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        bail!(
+            "unable to inspect service path permissions: {}",
+            path.display()
+        );
+    }
+    let result = (|| -> Result<()> {
+        if dacl.is_null() || !trusted_sid(owner)? {
+            bail!("untrusted owner or missing ACL: {}", path.display());
+        }
+        let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe {
+            GetAclInformation(
+                dacl,
+                (&mut info as *mut ACL_SIZE_INFORMATION).cast(),
+                std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+                AclSizeInformation,
+            )
+        } == 0
+        {
+            bail!("unable to inspect service path ACL: {}", path.display());
+        }
+        for index in 0..info.AceCount {
+            let mut raw = null_mut();
+            if unsafe { GetAce(dacl, index, &mut raw) } == 0 || raw.is_null() {
+                bail!("unable to inspect service path ACL: {}", path.display());
+            }
+            let header = unsafe { &*(raw as *const ACE_HEADER) };
+            if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
+                continue;
+            }
+            if header.AceType == 0 {
+                let ace = unsafe { &*(raw as *const ACCESS_ALLOWED_ACE) };
+                let write_mask = disallowed | 0x4000_0000 | 0x1000_0000;
+                if ace.Mask & write_mask != 0
+                    && !trusted_sid((&ace.SidStart as *const u32).cast_mut().cast())?
+                {
+                    bail!(
+                        "service path can be modified by a non-administrator: {}",
+                        path.display()
+                    );
+                }
+            } else if header.AceType != 1 {
+                bail!("unsupported service path ACL: {}", path.display());
+            }
+        }
+        Ok(())
+    })();
+    unsafe { LocalFree(descriptor.cast()) };
+    result
+}
+
+fn ensure_safe_service_path(executable: &Path) -> Result<()> {
+    let parent = executable
+        .parent()
+        .context("helper executable has no parent")?;
+    let replace = DELETE | WRITE_DAC | WRITE_OWNER;
+    ensure_safe_acl(executable, replace | FILE_WRITE_DATA | FILE_APPEND_DATA)?;
+    let core = super::hub::core_path().context("resolve bundled Core path")?;
+    ensure_safe_acl(&core, replace | FILE_WRITE_DATA | FILE_APPEND_DATA)?;
+    for (index, directory) in parent.ancestors().enumerate() {
+        let mut forbidden = replace | FILE_DELETE_CHILD;
+        if index == 0 {
+            forbidden |= FILE_WRITE_DATA | FILE_APPEND_DATA;
+        }
+        ensure_safe_acl(directory, forbidden)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod path_security_tests {
+    use super::{
+        ensure_safe_acl, trusted_sid_text, DELETE, FILE_APPEND_DATA, FILE_WRITE_DATA, WRITE_DAC,
+        WRITE_OWNER,
+    };
+
+    #[test]
+    fn trusts_only_system_administrators_and_trusted_installer() {
+        assert!(trusted_sid_text("S-1-5-18"));
+        assert!(trusted_sid_text("S-1-5-32-544"));
+        assert!(trusted_sid_text(
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+        ));
+        assert!(!trusted_sid_text("S-1-1-0"));
+        assert!(!trusted_sid_text("S-1-5-32-545"));
+        assert!(!trusted_sid_text("S-1-5-21-1-2-3-1001"));
+    }
+
+    #[test]
+    fn checks_actual_windows_file_acls_without_changing_them() {
+        let temporary =
+            std::env::temp_dir().join(format!("flclash-acl-test-{}", std::process::id()));
+        std::fs::write(&temporary, b"temporary").expect("create temporary file");
+        let forbidden = DELETE | WRITE_DAC | WRITE_OWNER | FILE_WRITE_DATA | FILE_APPEND_DATA;
+        let untrusted = ensure_safe_acl(&temporary, forbidden);
+        std::fs::remove_file(&temporary).expect("remove temporary file");
+        assert!(
+            untrusted.is_err(),
+            "user-writable temporary file was accepted"
+        );
+
+        let windows = std::env::var_os("SystemRoot").expect("SystemRoot");
+        let system_file = std::path::PathBuf::from(windows)
+            .join("System32")
+            .join("cmd.exe");
+        ensure_safe_acl(&system_file, forbidden).expect("system file ACL should be accepted");
+    }
 }
 
 /// The SCM side of the Linux unit's `Restart=on-failure`; a clean stop stays stopped.

@@ -1631,6 +1631,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'The app exited unexpectedly while it was starting up last time. Automatic setup was skipped for this launch; you can start it manually to retry.';
 
   @override
+  String get resetPreferences => 'Reset settings';
+
+  @override
+  String get resetPreferencesTip =>
+      'Move the unreadable settings file aside and exit? Your profiles and database will be kept.';
+
+  @override
   String get clearData => 'Clear data';
 
   @override

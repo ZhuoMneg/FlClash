@@ -1,3 +1,10 @@
+final class DesktopPreferencesUnavailable implements Exception {
+  const DesktopPreferencesUnavailable();
+
+  @override
+  String toString() => 'Could not read shared_preferences.json';
+}
+
 final class MessageException implements Exception {
   final String message;
 

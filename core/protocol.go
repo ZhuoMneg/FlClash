@@ -125,6 +125,7 @@ type SetupParams struct {
 	Base        *SetupBase        `json:"base,omitempty"`
 	SelectedMap map[string]string `json:"selected-map"`
 	Options     CoreOptions       `json:"options"`
+	MixedPort   *int              `json:"mixed-port,omitempty"`
 }
 
 type CoreOptions struct {
@@ -188,11 +189,14 @@ type tunSchema struct {
 }
 
 type PathParams struct {
-	Path string `json:"path"`
+	Path          string               `json:"path"`
+	Effective     bool                 `json:"effective,omitempty"`
+	NetworkTunnel *NetworkTunnelConfig `json:"network-tunnel,omitempty"`
 }
 
 type NameParams struct {
 	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
 type IDParams struct {
@@ -234,6 +238,7 @@ type ValidationIssue struct {
 
 type SideLoadParams struct {
 	Name string `json:"name"`
+	Type string `json:"type"`
 	Data string `json:"data"`
 }
 
@@ -264,15 +269,17 @@ type RouteState struct {
 }
 
 type TestDelayParams struct {
+	GroupName string `json:"group-name"`
 	ProxyName string `json:"proxy-name"`
 	TestUrl   string `json:"test-url"`
 	Timeout   int64  `json:"timeout"`
 }
 
 type Delay struct {
-	Url   string `json:"url"`
-	Name  string `json:"name"`
-	Value int32  `json:"value"`
+	GroupName string `json:"groupName,omitempty"`
+	Url       string `json:"url"`
+	Name      string `json:"name"`
+	Value     int32  `json:"value"`
 }
 
 type Traffic struct {

@@ -336,7 +336,12 @@ void main() {
     expect(json.decode(json.encode(handler.calls[CoreMethod.routeCheck])), {
       'routes': [
         [
-          {'host': 'example.com:443', 'proxy': 'DIRECT', 'exit': 'x'},
+          {
+            'host': 'example.com:443',
+            'proxy': 'DIRECT',
+            'group': '',
+            'exit': 'x',
+          },
         ],
         <Object?>[],
       ],
@@ -347,6 +352,7 @@ void main() {
     });
     expect(handler.calls[CoreMethod.proxyTestDelay], {
       'proxy-name': 'DIRECT',
+      'group-name': '',
       'test-url': 'https://example.com',
       'timeout': 8000,
     });

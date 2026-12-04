@@ -197,6 +197,7 @@ func pollRoute(ctx context.Context) {
 type RouteHit struct {
 	Host  string `json:"host"`
 	Proxy string `json:"proxy,omitempty"`
+	Group string `json:"group,omitempty"`
 	Exit  string `json:"exit"`
 }
 
@@ -219,10 +220,10 @@ func handleCheckRoutes(params *CheckRoutesParams) *RouteCheck {
 	for index, route := range params.Routes {
 		held[index] = len(route) > 0
 		for _, hit := range route {
-			key := RouteHit{Host: hit.Host, Proxy: hit.Proxy}
+			key := RouteHit{Host: hit.Host, Proxy: hit.Proxy, Group: hit.Group}
 			exit, resolved := exits[key]
 			if !resolved {
-				exit = resolveExit(hit.Host, hit.Proxy)
+				exit = resolveExitScoped(hit.Host, hit.Proxy, hit.Group)
 				exits[key] = exit
 			}
 			if exit != hit.Exit {
@@ -234,10 +235,12 @@ func handleCheckRoutes(params *CheckRoutesParams) *RouteCheck {
 	return &RouteCheck{CoreEpoch: epoch, RouteVersion: version, Held: held}
 }
 
-func resolveExit(host string, proxyName string) string {
+func resolveExit(host string, proxyName string) string { return resolveExitScoped(host, proxyName, "") }
+
+func resolveExitScoped(host, proxyName, groupName string) string {
 	metadata, err := probeMetadata(host)
 	if proxyName != "" {
-		return exitThrough(lookupProxy(proxyName), metadata)
+		return exitThrough(lookupGroupProxy(groupName, proxyName), metadata)
 	}
 	if err != nil {
 		return ""
@@ -269,13 +272,19 @@ func exitOfChains(chains []string) string {
 	if len(chains) == 0 {
 		return ""
 	}
-	proxies := tunnel.AllProxies()
+	proxies := tunnel.ConfiguredProxiesSnapshot()
 	for _, name := range slices.Backward(chains[1:]) {
 		if proxy := proxies[name]; proxy != nil && proxy.Type() == constant.LoadBalance {
 			return exitName(proxy)
 		}
 	}
-	if leaf := proxies[chains[0]]; leaf != nil {
+	var leaf constant.Proxy
+	if len(chains) > 1 {
+		leaf = lookupGroupProxy(chains[1], chains[0])
+	} else {
+		leaf = lookupProxy(chains[0])
+	}
+	if leaf != nil {
 		return exitName(leaf)
 	}
 	return ""

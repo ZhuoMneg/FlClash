@@ -104,7 +104,7 @@ void main() {
     final cacheRoot = Directory(await appPath.providerCacheRootPath);
     if (cacheRoot.existsSync()) cacheRoot.deleteSync(recursive: true);
     final core = _MockCoreHandlerInterface();
-    when(() => core.updateExternalProvider(any())).thenAnswer((
+    when(() => core.updateExternalProvider(any(), type: 'Rule')).thenAnswer((
       invocation,
     ) async {
       reloads.add(invocation.positionalArguments.single as String);
@@ -620,7 +620,8 @@ void main() {
 
     final prepared = await action().prepare(rules);
 
-    expect(compiles.single, (name: rules.fileName, url: ''));
+    expect(compiles.single.name, startsWith('${rules.fileName}.'));
+    expect(compiles.single.url, '');
     expect(prepared.behavior, RuleProviderBehavior.ipcidr);
     expect((await stored(rules.id)).behavior, RuleProviderBehavior.ipcidr);
     expect(await read(prepared.compiledPath), 'mrs of 10.0.0.0/8');
@@ -638,9 +639,11 @@ void main() {
       format: RuleProviderFormat.text,
     );
 
+    await testDatabase.clashProvidersDao.putAll([remote.toCompanion()]);
     final prepared = await action().prepare(remote);
 
-    expect(compiles.single, (name: remote.fileName, url: remote.url));
+    expect(compiles.single.name, startsWith('${remote.fileName}.'));
+    expect(compiles.single.url, remote.url);
     expect(prepared, remote);
     expect(await read(remote.corePath), 'mrs of downloaded');
   });
@@ -650,6 +653,42 @@ void main() {
 
     expect(await action().prepare(rules), rules);
   });
+
+  for (final change in ['delete', 'change URL']) {
+    test('prepare does not undo a concurrent $change', () async {
+      const remote = ClashProvider(
+        id: 420,
+        label: 'Remote',
+        url: 'https://example.com/old.list',
+        behavior: RuleProviderBehavior.domain,
+        format: RuleProviderFormat.text,
+      );
+      await testDatabase.clashProvidersDao.putAll([remote.toCompanion()]);
+      await pumpEventQueue();
+      compileGate = Completer();
+      final pending = action().prepare(remote);
+      await pumpEventQueue();
+      if (change == 'delete') {
+        container.read(clashProvidersProvider.notifier).del(remote.id);
+      } else {
+        container
+            .read(clashProvidersProvider.notifier)
+            .put(remote.copyWith(url: 'https://example.com/new.list'));
+      }
+      await pumpEventQueue();
+      compileGate!.complete();
+      await pending;
+      await pumpEventQueue();
+
+      final rows = await testDatabase.clashProvidersDao.query().get();
+      if (change == 'delete') {
+        expect(rows, isEmpty);
+      } else {
+        expect(rows.single.url, 'https://example.com/new.list');
+      }
+      expect(await File(await remote.path).exists(), isFalse);
+    });
+  }
 
   test('a remote sync reloads in place unless the set changed shape', () async {
     const remote = ClashProvider(
@@ -675,6 +714,35 @@ void main() {
 
     expect(setup.forced, [true]);
     expect((await stored(remote.id)).behavior, RuleProviderBehavior.classical);
+  });
+
+  test('a pending remote sync leaves a later edit and cache intact', () async {
+    const remote = ClashProvider(
+      id: 430,
+      label: 'Remote',
+      url: 'https://example.com/r.list',
+      behavior: RuleProviderBehavior.domain,
+      format: RuleProviderFormat.text,
+    );
+    await testDatabase.clashProvidersDao.putAll([remote.toCompanion()]);
+    await pumpEventQueue();
+    final source = File(await remote.path)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('user content');
+    final edited = remote.copyWith(
+      behavior: RuleProviderBehavior.ipcidr,
+      format: RuleProviderFormat.yaml,
+    );
+    compileGate = Completer();
+    final pending = action().syncRemote(remote);
+    await pumpEventQueue();
+    await testDatabase.clashProvidersDao.putAll([edited.toCompanion()]);
+    await pumpEventQueue();
+    compileGate!.complete();
+
+    expect(await pending, isFalse);
+    expect(source.readAsStringSync(), 'user content');
+    expect(await stored(remote.id), edited);
   });
 
   test('only an app-level remote set is found by the file it loads', () async {

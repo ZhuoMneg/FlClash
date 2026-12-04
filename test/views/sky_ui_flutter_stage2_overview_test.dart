@@ -1,4 +1,3 @@
-import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/models/models.dart';
@@ -67,6 +66,7 @@ Map<String, Object?> _snapshot({bool running = true, bool ready = true}) => {
   'totalUp': 2048,
   'totalDown': 1073741824,
   'exitIp': '203.0.113.8',
+  'exitNode': 'Node B',
   'exitPhase': 'fresh',
   'groupName': 'PROXY',
   'activeProfileId': '1',
@@ -162,8 +162,10 @@ void main() {
   test('current exit resolves nested groups and stopped or direct modes', () {
     final raw = _snapshot();
     final exit = currentExit(SkySnapshotData.fromMap(raw));
-    expect(exit.name, 'Node A');
-    expect(exit.detail, 'PROXY · 42 ms');
+    expect(exit.name, 'Node B');
+    expect(exit.detail, '出口 IP 探测所用线路');
+    raw.remove('exitNode');
+    expect(currentExit(SkySnapshotData.fromMap(raw)).name, '待探测');
     expect(exit.mode, '规则');
     raw['mode'] = 'direct';
     expect(currentExit(SkySnapshotData.fromMap(raw)).name, '直连');
@@ -224,8 +226,8 @@ void main() {
     expect(_key('sky-current-destination'), findsNothing);
     expect(find.text('对比 WebView2 原版'), findsNothing);
     expect(find.text('运行中'), findsOneWidget);
-    expect(find.text('Node A'), findsOneWidget);
-    expect(find.text('PROXY · 42 ms'), findsOneWidget);
+    expect(find.text('Node B'), findsOneWidget);
+    expect(find.text('出口 IP 探测所用线路'), findsOneWidget);
     expect(find.text('203.0.113.8'), findsOneWidget);
     expect(_key('sky-overview-power'), findsOneWidget);
     expect(_key('sky-overview-fibers'), findsOneWidget);
@@ -423,6 +425,9 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         safeModeProvider.overrideWithValue(false),
+        requestsProvider.overrideWithBuild(
+          (_, _) => throw StateError('unexpected connection history read'),
+        ),
         outboundIpProbeProvider.overrideWith(() => probe),
         coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
         routeTrackerProvider.overrideWithBuild(
@@ -451,7 +456,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(
-      container.read(outboundIpProbeProvider).entryOf(routedOutbound).phase,
+      container.read(outboundIpProbeProvider).entryOf(skyRoutedOutbound).phase,
       ProbePhase.fresh,
     );
     expect(find.text('203.0.113.77'), findsOneWidget);
@@ -481,6 +486,11 @@ void main() {
     );
     await tester.pump();
     expect(probe.watches, 2);
+    container.read(runTimeProvider.notifier).value = null;
+    await tester.pump();
+    expect(probe.unwatches, 2);
+    await tester.pump(const Duration(seconds: 3));
+    verifyNever(() => core.outboundIp(any()));
     await tester.pumpWidget(const SizedBox());
     expect(probe.unwatches, 2);
   });
@@ -519,6 +529,9 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         safeModeProvider.overrideWithValue(false),
+        requestsProvider.overrideWithBuild(
+          (_, _) => throw StateError('unexpected connection history read'),
+        ),
         outboundIpProbeProvider.overrideWith(() => probe),
         coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
         routeTrackerProvider.overrideWithBuild(
@@ -564,7 +577,7 @@ void main() {
     await tester.pump();
     expect(probe.watches, 1);
     expect(
-      container.read(outboundIpProbeProvider).entryOf(routedOutbound).phase,
+      container.read(outboundIpProbeProvider).entryOf(skyRoutedOutbound).phase,
       ProbePhase.failed,
       reason: 'requests=$requests',
     );

@@ -1592,6 +1592,13 @@ class AppLocalizationsJa extends AppLocalizations {
       '前回、アプリは起動中に予期せず終了しました。今回の自動セットアップはスキップしました。手動で起動して再試行できます。';
 
   @override
+  String get resetPreferences => '設定をリセット';
+
+  @override
+  String get resetPreferencesTip =>
+      '読み取れない設定ファイルを退避して終了しますか？ プロファイルとデータベースは保持されます。';
+
+  @override
   String get clearData => 'データを消去';
 
   @override

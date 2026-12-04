@@ -40,6 +40,30 @@ func namedProxy(name string) constant.Proxy {
 	return adapter.NewProxy(outbound.NewDirectWithOption(outbound.DirectOption{Name: name}))
 }
 
+func TestSelectorConcurrentSelectionAndLookup(t *testing.T) {
+	selector := selectorGroup(t, "group", "node-a", "node-b").Adapter().(*outboundgroup.Selector)
+	var workers sync.WaitGroup
+	workers.Add(2)
+	go func() {
+		defer workers.Done()
+		for i := 0; i < 1000; i++ {
+			selector.ForceSet("node-a")
+			selector.ForceSet("node-b")
+		}
+	}()
+	go func() {
+		defer workers.Done()
+		for i := 0; i < 1000; i++ {
+			name := selector.Now()
+			if name != "node-a" && name != "node-b" {
+				t.Errorf("unexpected selected node %q", name)
+				return
+			}
+		}
+	}()
+	workers.Wait()
+}
+
 // selectorGroup builds a real Selector over a compatible provider, so the
 // selection paths under test run against mihomo's own group rather than a stub
 // that could agree with a wrong assumption.
@@ -420,7 +444,7 @@ func TestHandleValidateProxiesLeavesARunningProxysResolverInPlace(t *testing.T) 
 	if got[0] != "" {
 		t.Fatalf("easytier proxy reported %q", got[0])
 	}
-	if !strings.Contains(got[1], "/outside") || strings.Contains(got[1], "\x00") {
+	if !strings.Contains(filepath.ToSlash(got[1]), "/outside") || strings.Contains(got[1], "\x00") {
 		t.Errorf("unsafe state dir reported %q, want the proxy's own name", got[1])
 	}
 	resolvers := dns.NewResolver(dns.Config{
@@ -780,7 +804,7 @@ func TestUpdateExternalProviderRunsOneAtATime(t *testing.T) {
 	}
 
 	second := make(chan error, 1)
-	go func() { second <- handleUpdateExternalProvider(NameParams{Name: name}) }()
+	go func() { second <- handleUpdateExternalProvider(NameParams{Name: name, Type: "Proxy"}) }()
 
 	select {
 	case err := <-second:
@@ -1180,5 +1204,94 @@ func TestDumpRuleSetRejectsText(t *testing.T) {
 	}
 	if _, err := handleDumpRuleSet(PathParams{Path: path}); err == nil {
 		t.Fatal("dumping a text rule set succeeded")
+	}
+}
+
+func TestLookupGroupProxyUsesActualMembers(t *testing.T) {
+	first := selectorGroup(t, "first", "HK")
+	second := selectorGroup(t, "second", "HK")
+	a, _ := adapterAs[outboundgroup.ProxyGroup](first)
+	b, _ := adapterAs[outboundgroup.ProxyGroup](second)
+	withTunnelProviders(t, nil, nil)
+	tunnel.UpdateProxies(map[string]constant.Proxy{"first": first, "second": second, "HK": a.Proxies()[0]}, nil)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+	if got := lookupGroupProxy("first", "HK"); got != a.Proxies()[0] {
+		t.Error("first group resolved the wrong member")
+	}
+	if got := lookupGroupProxy("second", "HK"); got != b.Proxies()[0] {
+		t.Error("second group resolved the wrong member")
+	}
+	if got := lookupGroupProxy("second", "missing"); got != nil {
+		t.Error("missing member fell back to global proxies")
+	}
+	if got := lookupGroupProxy("missing", "HK"); got != nil {
+		t.Error("missing group fell back to global proxies")
+	}
+}
+
+func TestLookupGroupProxyIgnoresProviderNameCollision(t *testing.T) {
+	group := selectorGroup(t, "shared", "HK")
+	collision := namedProxy("shared")
+	health := provider.NewHealthCheck([]constant.Proxy{collision}, "", 0, 0, true, nil)
+	pd, err := provider.NewCompatibleProvider("source", []constant.Proxy{collision}, health)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnel.UpdateProxies(map[string]constant.Proxy{"shared": group}, map[string]cp.ProxyProvider{"source": pd})
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+	if lookupProxy("shared") != collision {
+		t.Fatal("test did not establish collision")
+	}
+	if lookupGroupProxy("shared", "HK") == nil {
+		t.Fatal("configured group was shadowed by provider node")
+	}
+}
+
+func TestAutomaticDelayGroupsUsesAdapterIdentity(t *testing.T) {
+	a, b := namedProxy("HK"), namedProxy("HK")
+	groupA, groupB, groupC := selectorOver(t, "A", a), selectorOver(t, "B", b), selectorOver(t, "C", a)
+	tunnel.UpdateProxies(map[string]constant.Proxy{"A": groupA, "B": groupB, "C": groupC}, nil)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+	first := automaticDelayGroups(a)
+	if len(first) != 2 || !slices.Contains(first, "A") || !slices.Contains(first, "C") {
+		t.Fatalf("first adapter groups = %v", first)
+	}
+	second := automaticDelayGroups(b)
+	if len(second) != 1 || second[0] != "B" {
+		t.Fatalf("second adapter groups = %v", second)
+	}
+}
+
+func TestGroupViewIncludesActualMemberMetadata(t *testing.T) {
+	a := namedProxy("HK")
+	b := adapter.NewProxy(outbound.NewRejectWithOption(outbound.RejectOption{Name: "HK"}))
+	for _, tc := range []struct {
+		name   string
+		member constant.Proxy
+		want   string
+	}{{"A", a, "Direct"}, {"B", b, "Reject"}} {
+		health := provider.NewHealthCheck([]constant.Proxy{tc.member}, "", 0, 0, true, nil)
+		pd, err := provider.NewCompatibleProvider(tc.name, []constant.Proxy{tc.member}, health)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selector, err := outboundgroup.NewSelector(outboundgroup.GroupCommonOption{Name: tc.name}, outboundgroup.SelectorOption{}, tc.member, []cp.ProxyProvider{pd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		group := adapter.NewProxy(selector)
+		data, err := groupView(group)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view struct {
+			Members []nodeView `json:"members"`
+		}
+		if err := json.Unmarshal(data, &view); err != nil {
+			t.Fatal(err)
+		}
+		if len(view.Members) != 1 || view.Members[0].Type != tc.want {
+			t.Errorf("%s members = %+v", tc.name, view.Members)
+		}
 	}
 }

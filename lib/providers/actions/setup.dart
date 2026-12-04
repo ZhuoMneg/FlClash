@@ -584,6 +584,7 @@ class SetupAction extends _$SetupAction {
   Future<BuiltProfile> getProfile({
     required SetupState setupState,
     required PatchClashConfig patchConfig,
+    String? candidatePath,
   }) async {
     final profileId = setupState.profileId;
     if (profileId == null) {
@@ -617,7 +618,7 @@ class SetupAction extends _$SetupAction {
     final isCustom = setupState.profileType == ProfileType.custom;
     final scriptContent = isCustom ? null : await setupState.script?.content;
     final hasScript = scriptContent?.isNotEmpty == true;
-    final profileBase = !isCustom && !hasScript
+    final profileBase = !isCustom && !hasScript && candidatePath == null
         ? await _core.getProfileBase(profileId)
         : null;
     Map<String, dynamic> rawConfig = isCustom
@@ -628,7 +629,10 @@ class SetupAction extends _$SetupAction {
               groups: setupState.proxyGroups,
             ),
           }
-        : profileBase?.base.config ?? await _core.readConfig(profileId);
+        : profileBase?.base.config ??
+              (candidatePath == null
+                  ? await _core.readConfig(profileId)
+                  : await _core.readConfigFile(candidatePath));
     final proxyGroups = isCustom ? setupState.proxyGroups : <ProxyGroup>[];
     final rules = isCustom ? setupState.rules : <Rule>[];
     if (hasScript) {
@@ -688,6 +692,53 @@ class SetupAction extends _$SetupAction {
       ),
       base: SetupBase(path: path, overlay: res.yaml),
     );
+  }
+
+  Future<String?> validateUpdatedProfile(
+    int profileId,
+    String path,
+    String ageSecretKey,
+  ) async {
+    final issue = await _core.validateProfile(path, ageSecretKey);
+    if (issue != null) return issue;
+    final state = await ref.read(setupStateProvider(profileId).future);
+    final patch = _effectivePatchConfig(ref.read(patchClashConfigProvider));
+    final tunnel = _setupParams(
+      profileId,
+      ref.read(networkSettingProvider),
+    ).networkTunnel;
+    final result = await getProfile(
+      setupState: state,
+      patchConfig: patch,
+      candidatePath: path,
+    );
+    if (state != await ref.read(setupStateProvider(profileId).future) ||
+        patch != _effectivePatchConfig(ref.read(patchClashConfigProvider)) ||
+        tunnel !=
+            _setupParams(
+              profileId,
+              ref.read(networkSettingProvider),
+            ).networkTunnel) {
+      throw StateError('Profile settings changed while validating');
+    }
+    final candidate = File(await appPath.tempFilePath);
+    String? validation;
+    try {
+      await candidate.safeWriteAsString(result.yaml);
+      validation = await _core.validateEffectiveConfig(candidate.path, tunnel);
+    } finally {
+      await candidate.safeDelete();
+    }
+    if (state != await ref.read(setupStateProvider(profileId).future) ||
+        patch != _effectivePatchConfig(ref.read(patchClashConfigProvider)) ||
+        tunnel !=
+            _setupParams(
+              profileId,
+              ref.read(networkSettingProvider),
+            ).networkTunnel) {
+      throw StateError('Profile settings changed while validating');
+    }
+    return validation;
   }
 
   Future<Set<String>> _outboundNamesOf(int profileId, String digest) async {
@@ -867,7 +918,7 @@ class SetupAction extends _$SetupAction {
     // A refresh failure is surfaced by safeRun; setup keeps the old profile.
     final nextProfile = await globalState.safeRun(
       () => profile?.checkAndUpdateAndCopy(
-        validate: (path, key) => _core.validateProfile(path, key),
+        validate: (path, key) => validateUpdatedProfile(profile!.id, path, key),
         isCurrent: isCurrentProfile,
       ),
     );

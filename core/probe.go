@@ -123,17 +123,20 @@ func (d *probeDialer) remember(conn *routedConn) {
 
 // A connection that never reached the tracker, a failed one, is matched
 // again for where it would have left.
-func (d *probeDialer) hits(proxyName string) []RouteHit {
+func (d *probeDialer) hits(proxyName, groupName string) []RouteHit {
 	d.mu.Lock()
 	dials := slices.Clone(d.dials)
 	d.mu.Unlock()
 	var hits []RouteHit
 	for _, dial := range dials {
-		hit := RouteHit{Host: dial.address, Proxy: proxyName}
-		if route := dial.resolve(); route != nil {
+		hit := RouteHit{Host: dial.address, Proxy: proxyName, Group: groupName}
+		if groupName != "" {
+			metadata, _ := probeMetadata(dial.address)
+			hit.Exit = exitThrough(d.proxy, metadata)
+		} else if route := dial.resolve(); route != nil {
 			hit.Exit = exitOfChains(route.chains)
 		} else {
-			hit.Exit = resolveExit(dial.address, proxyName)
+			hit.Exit = resolveExitScoped(dial.address, proxyName, groupName)
 		}
 		hits = withHit(hits, hit)
 	}
@@ -142,7 +145,7 @@ func (d *probeDialer) hits(proxyName string) []RouteHit {
 
 func withHit(hits []RouteHit, hit RouteHit) []RouteHit {
 	for index := range hits {
-		if hits[index].Host == hit.Host && hits[index].Proxy == hit.Proxy {
+		if hits[index].Host == hit.Host && hits[index].Proxy == hit.Proxy && hits[index].Group == hit.Group {
 			hits[index] = hit
 			return hits
 		}
@@ -232,6 +235,7 @@ type probeRequest struct {
 	method    string
 	url       string
 	proxyName string
+	groupName string
 	headers   map[string]string
 	body      []byte
 	timeout   time.Duration
@@ -274,15 +278,15 @@ func runProbe(parent context.Context, req probeRequest) *ProbeResult {
 
 	dialer := &probeDialer{}
 	if req.proxyName != "" {
-		dialer.proxy = lookupProxy(req.proxyName)
+		dialer.proxy = lookupGroupProxy(req.groupName, req.proxyName)
 		if dialer.proxy == nil {
-			result.hits = []RouteHit{{Proxy: req.proxyName}}
+			result.hits = []RouteHit{{Proxy: req.proxyName, Group: req.groupName}}
 			req.recorder.add(result.hits)
 			return fail(fmt.Errorf("proxy %q is not part of the applied config", req.proxyName))
 		}
 	}
 	defer func() {
-		result.hits = dialer.hits(req.proxyName)
+		result.hits = dialer.hits(req.proxyName, req.groupName)
 		req.recorder.add(result.hits)
 	}()
 	tlsConfig, err := ca.GetTLSConfig(ca.Option{})

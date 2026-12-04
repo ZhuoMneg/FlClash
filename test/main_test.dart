@@ -1,9 +1,20 @@
 import 'package:fl_clash/main.dart';
+import 'package:fl_clash/common/exception.dart';
+import 'package:fl_clash/common/app_data.dart';
 import 'package:fl_clash/pages/error.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('unreadable preferences select the settings-only startup recovery', () {
+    final view =
+        initFailureApp(
+              const DesktopPreferencesUnavailable(),
+              StackTrace.current,
+            )
+            as InitErrorApp;
+    expect(view.onClearData, resetUnreadablePreferences);
+  });
   test('a startup failure is logged with its stack trace', () {
     final printed = <String>[];
     final original = debugPrint;

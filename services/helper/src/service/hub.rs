@@ -282,7 +282,7 @@ enum StopDecision {
     SessionMismatch,
 }
 
-fn core_path() -> Result<PathBuf, Error> {
+pub(super) fn core_path() -> Result<PathBuf, Error> {
     let helper_path = std::env::current_exe()?;
     let directory = helper_path
         .parent()

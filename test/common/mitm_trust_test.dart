@@ -8,6 +8,7 @@ import 'package:fl_clash/plugins/app.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:path/path.dart' as p;
 
 const _pem = '''-----BEGIN CERTIFICATE-----
 MIIBxjCCAW2gAwIBAgIUE7mKNCkR6iuATGzZPqCqjJNFbKswCgYIKoZIzj0EAwIw
@@ -385,8 +386,8 @@ void main() {
         File('${bin.path}/certutil').createSync();
       }
       return LinuxMitmTrustStore(
-        home: '${root.path}/home',
-        searchPath: '/nonexistent:${bin.path}',
+        home: p.join(root.path, 'home'),
+        searchPath: '/nonexistent:${p.relative(bin.path)}',
         run: processes.run,
         elevate: (command) async {
           elevated.add(command);
@@ -394,16 +395,23 @@ void main() {
         },
         writeTemp: writeTemp,
         readFile: (path) async => files[path],
-        listDirectory: (path) async => directories[path] ?? const [],
+        listDirectory: (path) async =>
+            directories[p.normalize(path)] ?? const [],
       );
     }
 
-    String database(String path) => '${root.path}/home$path';
+    String database(String path) => p.joinAll([
+      root.path,
+      'home',
+      ...path.split('/').where((part) => part.isNotEmpty),
+    ]);
 
     group('removing', () {
       void listDatabases({required bool stays}) {
         var deleted = false;
-        processes.handle('${root.path}/bin/certutil', (arguments) {
+        processes.handle(p.join(p.relative(root.path), 'bin', 'certutil'), (
+          arguments,
+        ) {
           if (arguments.contains('-D')) {
             deleted = true;
             return ProcessResult(0, 0, '', '');
@@ -457,7 +465,9 @@ void main() {
     });
 
     void listTrust(String flags) {
-      processes.handle('${root.path}/bin/certutil', (arguments) {
+      processes.handle(p.join(p.relative(root.path), 'bin', 'certutil'), (
+        arguments,
+      ) {
         if (arguments.contains('-a')) {
           return ProcessResult(0, 0, _pem, '');
         }
@@ -488,10 +498,13 @@ void main() {
       expect(check.missingStores, isEmpty);
       expect(check.untrustedStores, isEmpty);
       final db = 'sql:${database('/.pki/nssdb')}';
-      expect(processes.argumentsOf('${root.path}/bin/certutil'), [
-        ['-d', db, '-L', '-n', LinuxMitmTrustStore.nickname, '-a'],
-        ['-d', db, '-L'],
-      ]);
+      expect(
+        processes.argumentsOf(p.join(p.relative(root.path), 'bin', 'certutil')),
+        [
+          ['-d', db, '-L', '-n', LinuxMitmTrustStore.nickname, '-a'],
+          ['-d', db, '-L'],
+        ],
+      );
     });
 
     test(
@@ -512,9 +525,12 @@ void main() {
     test('a browser without the CA leaves it partly trusted', () async {
       files[LinuxMitmTrustStore.bundles.last] = _pem;
       final profiles = database('/.mozilla/firefox');
-      directories[profiles] = ['$profiles/abc.default-release'];
+      directories[profiles] = [p.join(profiles, 'abc.default-release')];
       await touch('/home/.mozilla/firefox/abc.default-release/cert9.db');
-      processes.stub('${root.path}/bin/certutil', exitCode: 255);
+      processes.stub(
+        p.join(p.relative(root.path), 'bin', 'certutil'),
+        exitCode: 255,
+      );
 
       final check = await store().check(_ca, issueLeaf);
 
@@ -557,20 +573,23 @@ void main() {
         ],
       ]);
       final db = 'sql:${database('/.pki/nssdb')}';
-      expect(processes.argumentsOf('${root.path}/bin/certutil'), [
-        ['-d', db, '-D', '-n', LinuxMitmTrustStore.nickname],
+      expect(
+        processes.argumentsOf(p.join(p.relative(root.path), 'bin', 'certutil')),
         [
-          '-d',
-          db,
-          '-A',
-          '-t',
-          'C,,',
-          '-n',
-          LinuxMitmTrustStore.nickname,
-          '-i',
-          pemPath,
+          ['-d', db, '-D', '-n', LinuxMitmTrustStore.nickname],
+          [
+            '-d',
+            db,
+            '-A',
+            '-t',
+            'C,,',
+            '-n',
+            LinuxMitmTrustStore.nickname,
+            '-i',
+            pemPath,
+          ],
         ],
-      ]);
+      );
     });
 
     test('a declined elevation adds nothing to the browsers', () async {

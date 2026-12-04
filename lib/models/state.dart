@@ -246,6 +246,7 @@ abstract class MigrationData with _$MigrationData {
     @Default([]) List<CustomProxy> customProxies,
     @Default([]) List<ProxyDialer> proxyDialers,
     @Default([]) List<MitmModule> mitmModules,
+    @Default([]) List<IconSet> iconSets,
   }) = _MigrationData;
 }
 

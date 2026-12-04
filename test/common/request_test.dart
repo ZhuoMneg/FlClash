@@ -286,11 +286,13 @@ void main() {
       );
     });
 
-    test('pre looks past a full page with no dev release on it', () async {
+    test('pre compares eligible versions across pages', () async {
       final request = Request()
         ..dio.httpClientAdapter = _PageAdapter({
-          '1': () =>
-              json([for (var i = 1; i <= 100; i++) listed('v1.3.0-rs.$i')]),
+          '1': () => json([
+            listed('v1.2.0'),
+            for (var i = 1; i < 100; i++) listed('v1.3.0-rs.$i'),
+          ]),
           '2': () => json([listed('v1.3.0-pre.2')]),
         });
 

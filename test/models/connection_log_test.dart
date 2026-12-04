@@ -45,6 +45,42 @@ class _ReadQueries extends ListBase<int> {
 }
 
 void main() {
+  test('active and history views follow closes in opening order', () {
+    var log = ConnectionLog(
+      10,
+    ).open([_connection('a'), _connection('b'), _connection('c')]);
+    log = log.close(['b'], _t0);
+    expect(log.active.map((item) => item.id), ['a', 'c']);
+    expect(log.history.map((item) => item.id), ['b']);
+    final active = log.active;
+    log = log.close(['a'], _t0);
+    expect(active.map((item) => item.id), ['a', 'c']);
+    expect(log.active.map((item) => item.id), ['c']);
+    expect(log.history.map((item) => item.id), ['a', 'b']);
+  });
+
+  test('only changes to closed connections replace the history snapshot', () {
+    var log = ConnectionLog(
+      1,
+    ).open([_connection('open'), _connection('closed')]);
+    final empty = log.history;
+    log = log.updateTraffic({'open': (upload: 1, download: 2)});
+    expect(log.history, same(empty));
+    log = log.close(['closed'], _t0);
+    final first = log.history;
+    log = log.updateTraffic({'open': (upload: 2, download: 3)});
+    expect(log.history, same(first));
+    log = log.open([
+      _connection('closed').copyWith(dnsQueries: [9]),
+    ]);
+    expect(log.history.single.dnsQueries, [9]);
+    expect(first.single.dnsQueries, isEmpty);
+    log = log.updateTraffic({'closed': (upload: 4, download: 5)});
+    expect(log.history.single.upload, 4);
+    log = log.close(['open'], _t0);
+    expect(log.history.single.id, 'open');
+  });
+
   test('a connection keeps its place when it closes', () {
     var log = ConnectionLog(10).open([
       _connection('a'),

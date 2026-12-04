@@ -122,13 +122,64 @@ class ClashProvidersAction extends _$ClashProvidersAction {
 
   /// Returns false when the set changed shape, which only a reapply loads.
   Future<bool> syncRemote(ClashProvider provider) async {
-    final next = await _compile(provider, download: true);
-    if (next == provider) {
-      return true;
+    final result = await _syncProvider(provider, download: true, notify: true);
+    return result.unchanged;
+  }
+
+  Future<({bool unchanged, ClashProvider? provider})> _syncProvider(
+    ClashProvider provider, {
+    required bool download,
+    bool notify = false,
+  }) async {
+    final stagedName = '${provider.fileName}.$uniqueId.new';
+    final staged = File(await appPath.getProviderCachePath(stagedName));
+    final target = File(await provider.path);
+    final compiled = File(await provider.compiledPath);
+    final stagedCompiled = File('${staged.path}.mrs');
+    try {
+      await target.parent.create(recursive: true);
+      if (!download) await target.copy(staged.path);
+      final info = await _core.compileRuleSet(
+        stagedName,
+        url: download ? provider.url : '',
+      );
+      final next = provider.withInfo(info);
+      final latest = await _stored(provider.id);
+      if (latest == null ||
+          latest.fileName != provider.fileName ||
+          latest.behavior != provider.behavior ||
+          latest.format != provider.format) {
+        return (unchanged: false, provider: latest);
+      }
+
+      staged.renameSync(target.path);
+      if (next.isCompiled) {
+        stagedCompiled.renameSync(compiled.path);
+      } else if (compiled.existsSync()) {
+        compiled.deleteSync();
+      }
+      if (next == provider) return (unchanged: true, provider: latest);
+      final changed = await database.clashProvidersDao.updateRemoteShape(
+        provider,
+        next,
+      );
+      if (changed == 0) return (unchanged: false, provider: null);
+      final updated = await _stored(provider.id);
+      if (notify && updated != null && updated.fileName == provider.fileName) {
+        unawaited(
+          applyIfReferenced(ProviderKind.rule, {updated.label}, force: true),
+        );
+      }
+      return (
+        unchanged: false,
+        provider: updated?.fileName == provider.fileName
+            ? updated!.copyWith(behavior: next.behavior, format: next.format)
+            : null,
+      );
+    } finally {
+      await staged.safeDelete();
+      await stagedCompiled.safeDelete();
     }
-    await database.clashProviders.put(next.toCompanion());
-    unawaited(applyIfReferenced(ProviderKind.rule, {next.label}, force: true));
-    return false;
   }
 
   /// Backups leave remote sets out and older sets have no mrs yet.
@@ -137,15 +188,12 @@ class ClashProvidersAction extends _$ClashProvidersAction {
       return provider;
     }
     try {
-      final next = await _compile(
+      final result = await _syncProvider(
         provider,
         download:
             provider.isRemote && !await File(await provider.path).exists(),
       );
-      if (next != provider) {
-        await database.clashProviders.put(next.toCompanion());
-      }
-      return next;
+      return result.provider ?? provider;
     } catch (e) {
       commonPrint.log(
         'prepare rule set ${provider.label}: $e',
@@ -250,7 +298,7 @@ class ClashProvidersAction extends _$ClashProvidersAction {
       return;
     }
     try {
-      await _core.updateExternalProvider(provider.label);
+      await _core.updateExternalProvider(provider.label, type: 'Rule');
       return;
     } catch (error) {
       commonPrint.log(

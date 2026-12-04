@@ -4,10 +4,12 @@ import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/app.dart';
+import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/config/dns.dart';
+import 'package:fl_clash/views/sky_ui/bridge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,10 +21,63 @@ import 'package:prism_ui/prism_ui.dart';
 
 const _profileId = 1;
 
+class _SkyDnsSetup extends SetupAction {
+  final applied = <int?>[];
+  @override
+  void autoApplyProfile({int? targetProfileId}) => applied.add(targetProfileId);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late ProviderContainer container;
+
+  testWidgets('Sky DNS writes and clears the active custom profile override', (
+    tester,
+  ) async {
+    final setup = _SkyDnsSetup();
+    final store = ProviderContainer(
+      overrides: [
+        setupActionProvider.overrideWith(() => setup),
+        profilesProvider.overrideWith(
+          () => TestProfiles([
+            const Profile(
+              id: _profileId,
+              type: ProfileType.custom,
+              autoUpdateDuration: Duration.zero,
+            ),
+          ]),
+        ),
+        currentProfileIdProvider.overrideWithBuild((_, _) => _profileId),
+      ],
+    );
+    addTearDown(store.dispose);
+    late SkyUiBridge bridge;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: store,
+        child: Consumer(
+          builder: (context, ref, _) {
+            bridge = SkyUiBridge(ref, context);
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    final global = store.read(patchClashConfigProvider);
+    await bridge.dispatch('settings', {'key': 'dnsMode', 'value': 'normal'});
+    var overrides = store.read(profilesProvider).single.overrides;
+    expect(overrides.dns.enhancedMode, DnsMode.normal);
+    expect(overrides.dnsOverrideKeys, contains(DnsOverrideKey.enhancedMode));
+    await bridge.dispatch('settings', {'key': 'dnsMode', 'value': 'inherit'});
+    overrides = store.read(profilesProvider).single.overrides;
+    expect(
+      overrides.dnsOverrideKeys,
+      isNot(contains(DnsOverrideKey.enhancedMode)),
+    );
+    expect(store.read(patchClashConfigProvider), global);
+    expect(setup.applied, [_profileId, _profileId]);
+  });
 
   Future<void> pumpView(WidgetTester tester, {bool profile = false}) async {
     tester.view.physicalSize = const Size(1200, 1000);

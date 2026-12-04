@@ -24,6 +24,8 @@ class LinkReceiver {
   final String _token;
   final LinkReceiverTexts _texts;
   final _link = Completer<String?>();
+  Future<void>? _closing;
+  var _accepted = false;
 
   final Uri address;
 
@@ -72,7 +74,7 @@ class LinkReceiver {
     if (!_link.isCompleted) {
       _link.complete(null);
     }
-    return _server.close(force: true);
+    return _closing ??= _server.close(force: true);
   }
 
   static String _newToken() {
@@ -113,7 +115,7 @@ class LinkReceiver {
     response.headers
       ..set(HttpHeaders.cacheControlHeader, 'no-store')
       ..contentType = ContentType.html;
-    if (request.uri.path != '/$_token' || _link.isCompleted) {
+    if (request.uri.path != '/$_token' || _accepted || _link.isCompleted) {
       response.statusCode = HttpStatus.notFound;
       await response.close();
       return;
@@ -136,15 +138,22 @@ class LinkReceiver {
       await response.close();
       return;
     }
-    if (_link.isCompleted) {
+    if (_accepted || _link.isCompleted) {
       response.statusCode = HttpStatus.notFound;
       await response.close();
       return;
     }
-    _link.complete(link);
-    response.write(_page(done: true));
-    await response.close();
-    unawaited(close());
+    _accepted = true;
+    response.persistentConnection = false;
+    try {
+      response.write(_page(done: true));
+      await response.close();
+    } finally {
+      if (!_link.isCompleted) {
+        _link.complete(link);
+      }
+      unawaited(close());
+    }
   }
 
   Future<String?> _readLink(HttpRequest request) async {
