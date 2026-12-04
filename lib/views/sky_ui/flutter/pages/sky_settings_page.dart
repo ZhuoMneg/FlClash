@@ -111,7 +111,7 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
         _ => switch (action) {
           'flushDns' => 'DNS 缓存已清空',
           'runGc' => '已触发内存回收',
-          'updateGeo' => 'Geo 数据库更新完成',
+          'updateGeo' => '已开始更新 Geo 数据库',
           _ => '',
         },
       };

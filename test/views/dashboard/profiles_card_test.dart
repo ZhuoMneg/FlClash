@@ -40,7 +40,7 @@ class _TestProxyGroups extends ProxyGroups {
 
 class _IdleSetupAction extends SetupAction {
   @override
-  void autoApplyProfile() {}
+  void autoApplyProfile({int? targetProfileId}) {}
 }
 
 ExternalProvider _provider(String name, String type, int count) =>

@@ -569,7 +569,7 @@ void main() {
 
 class _IdleSetupAction extends SetupAction {
   @override
-  void autoApplyProfile() {}
+  void autoApplyProfile({int? targetProfileId}) {}
 }
 
 class _TestProxyDialers extends ProxyDialers {

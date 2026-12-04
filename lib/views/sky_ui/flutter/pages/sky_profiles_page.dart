@@ -563,7 +563,8 @@ class _ProfileExtendDrawerState extends State<_ProfileExtendDrawer> {
   void initState() {
     super.initState();
     widget.scriptChanges?.addListener(_scriptChanged);
-    if (widget.snapshot.value.actions.contains('profileExtendDetail')) {
+    if (widget.profile.type != 'custom' &&
+        widget.snapshot.value.actions.contains('profileExtendDetail')) {
       unawaited(_load());
     }
   }
@@ -588,6 +589,7 @@ class _ProfileExtendDrawerState extends State<_ProfileExtendDrawer> {
     scheduleMicrotask(() {
       if (!mounted ||
           generation != _loadGeneration ||
+          widget.profile.type == 'custom' ||
           !widget.snapshot.value.actions.contains('profileExtendDetail')) {
         return;
       }
@@ -721,7 +723,7 @@ class _ProfileExtendDrawerState extends State<_ProfileExtendDrawer> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 12,
                   children: [
-                    SkyCard(
+                    if (widget.profile.type != 'custom') SkyCard(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         spacing: 10,

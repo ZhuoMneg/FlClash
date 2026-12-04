@@ -84,7 +84,7 @@ class _RecordingSetupAction extends SetupAction {
   Future<bool> inputsApplied() async => applied;
 
   @override
-  void autoApplyProfile() {
+  void autoApplyProfile({int? targetProfileId}) {
     autoApplyCalls++;
   }
 

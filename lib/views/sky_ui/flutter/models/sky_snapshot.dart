@@ -44,6 +44,7 @@ class SkySnapshotData {
     this.groupName,
     this.favorites = const [],
     this.groups = const [],
+    this.hiddenGroups = const [],
     this.profiles = const [],
     this.activeProfileId,
     this.rules = const [],
@@ -90,6 +91,9 @@ class SkySnapshotData {
       favorites: data.strings('favorites'),
       groups: List.unmodifiable(
         data.objects('groups').map(SkyProxyGroup._from),
+      ),
+      hiddenGroups: List.unmodifiable(
+        data.objects('hiddenGroups').map(SkyProxyGroup._from),
       ),
       profiles: List.unmodifiable(
         data.objects('profiles').map(SkyProfileItem._from),
@@ -138,6 +142,8 @@ class SkySnapshotData {
   final String? groupName;
   final List<String> favorites;
   final List<SkyProxyGroup> groups;
+  final List<SkyProxyGroup> hiddenGroups;
+  List<SkyProxyGroup> get resolutionGroups => [...groups, ...hiddenGroups];
   final List<SkyProfileItem> profiles;
   final String? activeProfileId;
   final List<SkyRuleItem> rules;
@@ -229,6 +235,7 @@ class SkyRuleItem {
       enabled = data.value('enabled') != false,
       canToggle = data.flag('canToggle'),
       locked = data.flag('locked'),
+      imported = data.flag('imported'),
       count = data.number('count')?.toInt();
 
   final String id;
@@ -240,6 +247,7 @@ class SkyRuleItem {
   final bool enabled;
   final bool canToggle;
   final bool locked;
+  final bool imported;
   final int? count;
 }
 
@@ -356,12 +364,12 @@ final _unresolvedNode = SkyProxyNode._from(
 );
 
 SkyProxyNode resolveMeasuredNode(SkySnapshotData snapshot, SkyProxyNode node) =>
-    !node.isGroup ? node : _GroupResolver(snapshot.groups).measured(node) ?? _unresolvedNode;
+    !node.isGroup ? node : _GroupResolver(snapshot.resolutionGroups).measured(node) ?? _unresolvedNode;
 
 SkyProxyNode? lowestDelayNode(SkySnapshotData snapshot, SkyProxyGroup group) {
   SkyProxyNode? best;
   num bestDelay = double.infinity;
-  final resolver = _GroupResolver(snapshot.groups);
+  final resolver = _GroupResolver(snapshot.resolutionGroups);
   for (final node in group.all) {
     final delay = resolver.measured(node)?.delay;
     if (delay != null && delay > 0 && delay < bestDelay) {
@@ -549,7 +557,7 @@ SkyExit currentExit(SkySnapshotData snapshot) {
       ip: ip,
     );
   }
-  final node = group == null ? null : _GroupResolver(groups).selectedLeaf(group.name);
+  final node = group == null ? null : _GroupResolver(snapshot.resolutionGroups).selectedLeaf(group.name);
   final delay = node?.delay;
   return (
     group: group,
@@ -578,6 +586,12 @@ typedef SkyTunnelStatus = ({
   String? peer,
   int? lastReply,
 });
+
+bool isRecentTunnelReply(int? timestamp, {int? nowMs}) {
+  if (timestamp == null || timestamp <= 0) return false;
+  final age = (nowMs ?? DateTime.now().millisecondsSinceEpoch) - timestamp;
+  return age >= 0 && age < 60000;
+}
 
 SkyTunnelStatus tunnelStatus(SkySnapshotData snapshot, {int? nowMs}) {
   final tunnel = snapshot.tunnel;
@@ -608,17 +622,12 @@ SkyTunnelStatus tunnelStatus(SkySnapshotData snapshot, {int? nowMs}) {
       ? home
       : null;
   final lastReply = active && tunnel.enabled ? tunnel.lastReply : null;
-  final age = lastReply == null
-      ? null
-      : (nowMs ?? DateTime.now().millisecondsSinceEpoch) - lastReply;
   final receiving =
       peer != null &&
       !interfaceFailed &&
       (tunnel.physical?.isNotEmpty ?? false) &&
       tunnel.received > 0 &&
-      age != null &&
-      age >= 0 &&
-      age < 60000;
+      isRecentTunnelReply(lastReply, nowMs: nowMs);
   final (state, label, tone, detail) = switch ((
     snapshot.running,
     ready,

@@ -322,6 +322,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     },
     {
       'id': 'imported-0',
+      'imported': true,
       'scope': 'profile',
       'profileId': _profileId,
       'type': 'RULE-SET',
@@ -331,6 +332,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     },
     {
       'id': 'imported-1',
+      'imported': true,
       'scope': 'profile',
       'profileId': _profileId,
       'type': 'MATCH',
@@ -701,7 +703,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
     'tunnelRefresh': (_) {
       if (!_tunnelRunning) return const {'error': '隧道尚未运行'};
       setState(() => _lastReply = DateTime.now().millisecondsSinceEpoch);
-      return '已刷新对端';
+      return true;
     },
     'tunnelImport': (args) {
       final json = args['json'];

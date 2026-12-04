@@ -12,7 +12,7 @@ import 'package:fl_clash/ui/ui.dart';
 import 'package:fl_clash/views/about.dart';
 import 'package:fl_clash/views/backup_and_restore.dart';
 import 'package:fl_clash/views/connection/connection_poller.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, visibleForTesting;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yaml/yaml.dart' show loadYaml;
@@ -22,13 +22,31 @@ Future<bool?> _readRunningIpv6(String path) async {
   return config is Map ? config['ipv6'] as bool? ?? true : null;
 }
 
+@visibleForTesting
+class SkyInterfaceCache {
+  SkyInterfaceCache(this.load);
+  final Future<List<String>> Function() load;
+  List<String>? value;
+  int _generation = 0;
+
+  Future<List<String>?> refresh({required bool Function() mounted}) async {
+    final generation = ++_generation;
+    final result = await load();
+    if (!mounted() || generation != _generation) return null;
+    return value = result;
+  }
+}
+
 class SkyUiBridge {
   SkyUiBridge(this.ref, this.context);
 
   final WidgetRef ref;
   final BuildContext context;
   final _connections = ConnectionPoller();
-  List<String>? _interfaces;
+  final _interfaces = SkyInterfaceCache(() async => [
+    for (final item in await NetworkInterface.list())
+      if (item.includesIPv4) item.name,
+  ]);
   Map<String, Object?> _tunnelStatus = const {};
   NetworkTunnelSettings? _polledTunnel;
   Object? _polledTunnelCore;
@@ -155,6 +173,22 @@ class SkyUiBridge {
     final groupName = ref.read(currentProfileProvider)?.currentGroupName;
     final activeGroup = _visibleGroup(currentGroups, groupName);
     final selected = ref.read(selectedMapProvider);
+    Map<String, Object?> groupRow(Group group) => {
+      'name': group.name,
+      'type': group.type.name,
+      'now': groups.getGroup(group.name)?.getCurrentSelectedName(selected[group.name] ?? ''),
+      'all': [
+        for (final node in group.all)
+          {
+            'name': node.name,
+            'proto': node.type,
+            'isGroup': groups.getGroup(node.name) != null,
+            'delay': ref.read(delayProvider(proxyName: node.name, testUrl: group.testUrl)),
+            'testing': ref.read(delayTestPhaseProvider(proxyName: node.name, testUrl: group.testUrl)) != null,
+          },
+      ],
+    };
+    final visibleNames = currentGroups.map((group) => group.name).toSet();
     final connections = ref.read(requestsProvider).list;
     final exit = ref.read(outboundIpProbeProvider).entryOf(routedOutbound);
     return {
@@ -191,33 +225,11 @@ class SkyUiBridge {
           _favorites[(profileId, activeGroup?.name)]?.toList() ??
           const <String>[],
       'groups': [
-        for (final group in currentGroups)
-          {
-            'name': group.name,
-            'type': group.type.name,
-            'now': groups
-                .getGroup(group.name)
-                ?.getCurrentSelectedName(selected[group.name] ?? ''),
-            'all': [
-              for (final node in group.all)
-                {
-                  'name': node.name,
-                  'proto': node.type,
-                  'isGroup': groups.getGroup(node.name) != null,
-                  'delay': ref.read(
-                    delayProvider(proxyName: node.name, testUrl: group.testUrl),
-                  ),
-                  'testing':
-                      ref.read(
-                        delayTestPhaseProvider(
-                          proxyName: node.name,
-                          testUrl: group.testUrl,
-                        ),
-                      ) !=
-                      null,
-                },
-            ],
-          },
+        for (final group in currentGroups) groupRow(group),
+      ],
+      'hiddenGroups': [
+        for (final group in groups)
+          if (!visibleNames.contains(group.name)) groupRow(group),
       ],
       'activeProfileId': profileId?.toString(),
       'profiles': [
@@ -291,6 +303,7 @@ class SkyUiBridge {
     final profile = profileId == null
         ? const <Rule>[]
         : ref.read(profileRulesProvider(profileId)).value ?? [];
+    final isCustom = ref.read(currentProfileProvider)?.type == ProfileType.custom;
     return [
       for (final rule in profile)
         _ruleRow(rule, 'profile', profileId, enabled: true),
@@ -300,8 +313,8 @@ class SkyUiBridge {
           rule,
           'global',
           null,
-          enabled: !disabled.contains(rule.id),
-          canToggle: profileId != null,
+          enabled: !isCustom && !disabled.contains(rule.id),
+          canToggle: profileId != null && !isCustom,
         ),
       for (final provider in ref.read(providersProvider))
         if (provider.type.toLowerCase() == 'rule')
@@ -392,7 +405,7 @@ class SkyUiBridge {
       'routes': settings.extension,
       'profileId': settings.profileId?.toString(),
       'nic': settings.interfaceName,
-      'interfaces': _interfaces ?? const <String>[],
+      'interfaces': _interfaces.value ?? const <String>[],
       'status': status,
       'peer': status['home'],
       'lastReply': status['lastReply'],
@@ -503,7 +516,11 @@ class SkyUiBridge {
         await coreAction.closeConnections();
       case 'tunnelStatus':
         await _refreshTunnel();
+      case 'tunnelInterfaces':
+        await _refreshInterfaces();
       case 'tunnelRefresh':
+        await _refreshInterfaces();
+        if (!context.mounted) return null;
         if (!await core.refreshNetworkTunnel()) {
           throw StateError('The tunnel is not running.');
         }
@@ -527,7 +544,9 @@ class SkyUiBridge {
         _updateTunnel((value) => value.copyWith(profileId: id));
       case 'tunnelNic':
         final name = args['name'] as String;
-        if (name.isNotEmpty && _interfaces?.contains(name) != true) {
+        final interfaces = await _refreshInterfaces();
+        if (!context.mounted) return null;
+        if (name.isNotEmpty && interfaces?.contains(name) != true) {
           throw StateError('Network interface unavailable.');
         }
         _updateTunnel((value) => value.copyWith(interfaceName: name));
@@ -572,12 +591,6 @@ class SkyUiBridge {
       await _refreshImportedRules();
     } else if (page == 'overview' || page == 'tunnel') {
       await _refreshTunnel();
-      if (page == 'tunnel' && context.mounted) {
-        _interfaces ??= [
-          for (final item in await NetworkInterface.list())
-            if (item.includesIPv4) item.name,
-        ];
-      }
     } else if (page == 'settings' &&
         ref.read(coreStatusProvider) == CoreStatus.connected) {
       await _refreshIpv6();
@@ -586,6 +599,9 @@ class SkyUiBridge {
       _memoryMb = memory.rss / (1024 * 1024);
     }
   }
+
+  Future<List<String>?> _refreshInterfaces() =>
+      _interfaces.refresh(mounted: () => context.mounted);
 
   Future<void> _refreshIpv6() async {
     if (ref.read(runTimeProvider) == null ||
@@ -643,6 +659,7 @@ class SkyUiBridge {
           ),
           'id': 'imported-$index',
           'locked': true,
+          'imported': true,
         },
     ];
     _ruleFile = key;
@@ -795,6 +812,10 @@ class SkyUiBridge {
           (selectedProfile == null ||
               ref.read(currentProfileIdProvider) != selectedProfile)) {
         throw StateError('The active profile changed.');
+      }
+      if (action == 'ruleToggle' &&
+          ref.read(currentProfileProvider)?.type == ProfileType.custom) {
+        throw StateError('Global rules do not apply to custom profiles.');
       }
     }
 

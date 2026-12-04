@@ -347,6 +347,82 @@ void main() {
       });
     });
 
+    test('failure rolls back the originating profile after switching profiles', () async {
+      final reply = Completer<ChangeProxyResult>();
+      when(() => core.changeProxy(any())).thenAnswer((_) => reply.future);
+      final container = buildContainer(profile: _selectedProfile('A-old'));
+      container.read(profilesProvider.notifier).put(const Profile(id: 2, autoUpdateDuration: Duration.zero, selectedMap: {'Proxy': 'B-old'}));
+      final pending = actionOf(container).changeProxy(groupName: 'Proxy', proxyName: 'A-new');
+      container.read(currentProfileIdProvider.notifier).value = 2;
+      reply.complete(const ChangeProxyResult(message: 'failed'));
+      await pending;
+      expect(container.read(profilesProvider).getProfile(1)?.selectedMap['Proxy'], 'A-old');
+      expect(container.read(profilesProvider).getProfile(2)?.selectedMap['Proxy'], 'B-old');
+    });
+
+    test('new failure rolls back to the latest earlier accepted selection', () async {
+      final first = Completer<ChangeProxyResult>();
+      final second = Completer<ChangeProxyResult>();
+      var index = 0;
+      when(() => core.changeProxy(any())).thenAnswer((_) => index++ == 0 ? first.future : second.future);
+      final container = buildContainer(profile: _selectedProfile('HK-00'));
+      final action = actionOf(container);
+      final a = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
+      final b = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-02');
+      first.complete(const ChangeProxyResult(changed: true));
+      await a;
+      second.complete(const ChangeProxyResult(message: 'failed'));
+      await b;
+      expect(container.read(currentProfileProvider)?.selectedMap['Proxy'], 'HK-01');
+      verify(core.closeConnections).called(1);
+    });
+
+    test('old failure cannot undo a newer successful identical selection', () async {
+      final first = Completer<ChangeProxyResult>();
+      final second = Completer<ChangeProxyResult>();
+      var index = 0;
+      when(() => core.changeProxy(any())).thenAnswer((_) => index++ == 0 ? first.future : second.future);
+      final container = buildContainer(profile: _selectedProfile('HK-00'));
+      final action = actionOf(container);
+      final a = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
+      final b = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
+      second.complete(const ChangeProxyResult(changed: true));
+      await b;
+      first.complete(const ChangeProxyResult(message: 'failed'));
+      await a;
+      expect(container.read(currentProfileProvider)?.selectedMap['Proxy'], 'HK-01');
+    });
+
+    test('same target accepted twice runs connection effect once', () async {
+      final first = Completer<ChangeProxyResult>();
+      final second = Completer<ChangeProxyResult>();
+      var index = 0;
+      when(() => core.changeProxy(any())).thenAnswer((_) => index++ == 0 ? first.future : second.future);
+      final container = buildContainer(profile: _selectedProfile('HK-00'));
+      final action = actionOf(container);
+      final a = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
+      final b = action.changeProxy(groupName: 'Proxy', proxyName: 'HK-01');
+      first.complete(const ChangeProxyResult(changed: true));
+      await a;
+      second.complete(const ChangeProxyResult(changed: false));
+      await b;
+      expect(container.read(currentProfileProvider)?.selectedMap['Proxy'], 'HK-01');
+      verify(core.closeConnections).called(1);
+      expect(container.read(routeTrackerProvider).picks, 1);
+    });
+
+    test('debounced selection never sends after switching profiles', () async {
+      final container = buildContainer(profile: _selectedProfile('A-old'));
+      container.read(profilesProvider.notifier).put(const Profile(id: 2, autoUpdateDuration: Duration.zero, selectedMap: {'Proxy': 'B-old'}));
+      actionOf(container).changeProxyDebounce('Proxy', 'A-new');
+      container.read(currentProfileIdProvider.notifier).value = 2;
+      debouncer.flush((FunctionTag.changeProxy, 1, 'Proxy'));
+      await Future<void>.delayed(Duration.zero);
+      verifyNever(() => core.changeProxy(any()));
+      expect(container.read(profilesProvider).getProfile(1)?.selectedMap['Proxy'], 'A-old');
+      expect(container.read(profilesProvider).getProfile(2)?.selectedMap['Proxy'], 'B-old');
+    });
+
     test(
       'rolls back to the last selection the Core applied, not the last tap',
       () async {
@@ -365,7 +441,7 @@ void main() {
         expect(container.read(currentProfileProvider)?.selectedMap, {
           'Proxy': 'HK-00',
         });
-        debouncer.cancel((FunctionTag.changeProxy, 'Proxy'));
+        debouncer.cancel((FunctionTag.changeProxy, 1, 'Proxy'));
       },
     );
   });

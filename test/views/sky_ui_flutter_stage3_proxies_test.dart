@@ -127,6 +127,51 @@ void main() {
     expect(fmtLatency(42.6), '43 ms');
   });
 
+  test('hidden subgroup resolves the leaf without becoming a visible group', () {
+    final data = SkySnapshotData.fromMap({
+      'running': true,
+      'groupName': 'Main',
+      'groups': [
+        {'name': 'Main', 'now': 'Hidden', 'all': [
+          {'name': 'Hidden', 'isGroup': true},
+        ]},
+      ],
+      'hiddenGroups': [
+        {'name': 'Hidden', 'now': 'Leaf', 'all': [
+          {'name': 'Leaf', 'delay': 42},
+        ]},
+      ],
+    });
+    expect(data.groups.map((group) => group.name), ['Main']);
+    expect(currentExit(data).name, 'Leaf');
+    final child = data.groups.single.all.single;
+    expect(resolveMeasuredNode(data, child).name, 'Leaf');
+    expect(lowestDelayNode(data, data.groups.single), same(child));
+    expect(lowestDelayNode(data, data.groups.single)?.name, 'Hidden');
+  });
+
+  testWidgets('best selection sends the visible group direct hidden child', (tester) async {
+    await _pumpPage(tester, {
+      'running': true,
+      'groupName': 'Main',
+      'groups': [
+        {'name': 'Main', 'type': 'Selector', 'now': 'Hidden', 'all': [
+          {'name': 'Hidden', 'isGroup': true},
+        ]},
+      ],
+      'hiddenGroups': [
+        {'name': 'Hidden', 'now': 'Leaf', 'all': [
+          {'name': 'Leaf', 'delay': 42},
+        ]},
+      ],
+    }, dispatch);
+    await tester.tap(_key(_bestKey));
+    expect(calls, [
+      ['selectNode', {'group': 'Main', 'node': 'Hidden'}],
+    ]);
+    expect(_key('sky-proxy-group-Hidden'), findsNothing);
+  });
+
   test('selects the active group and compares resolved leaf delays', () {
     final data = SkySnapshotData.fromMap(_snapshot(group: 'Auto'));
     expect(activeProxyGroup(data)?.name, 'Auto');

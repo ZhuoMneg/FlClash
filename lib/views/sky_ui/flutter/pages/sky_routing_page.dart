@@ -1076,11 +1076,15 @@ String _normalizeHost(String host) =>
   String host,
 ) {
   final active = snapshot.rules.where((rule) => rule.enabled);
+  final custom = activeProfile(snapshot)?.type == 'custom';
   final ordered = [
     ...active.where(
-      (rule) => rule.scope == 'profile' && _isActiveProfileRule(rule, snapshot),
+      (rule) => rule.scope == 'profile' && !rule.imported && _isActiveProfileRule(rule, snapshot),
     ),
-    ...active.where((rule) => rule.scope == 'global'),
+    if (!custom) ...active.where((rule) => rule.scope == 'global'),
+    ...active.where(
+      (rule) => rule.scope == 'profile' && rule.imported && _isActiveProfileRule(rule, snapshot),
+    ),
   ];
   final address = InternetAddress.tryParse(host);
   SkyRuleItem? hit;
@@ -1099,7 +1103,7 @@ String _normalizeHost(String host) =>
         ? '默认主策略组'
         : [hit.type, if (hit.payload.isNotEmpty) hit.payload].join(','),
     target: target,
-    exit: _resolveExit(snapshot.groups, target),
+    exit: _resolveExit(snapshot.resolutionGroups, target),
   );
 }
 

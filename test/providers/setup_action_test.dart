@@ -148,6 +148,17 @@ class TestSetupAction extends SetupAction {
   }
 }
 
+class _GuardedApplySetupAction extends TestSetupAction {
+  int inputReads = 0;
+  Completer<bool>? inputGate;
+
+  @override
+  Future<bool> inputsApplied() {
+    inputReads++;
+    return inputGate?.future ?? Future.value(false);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
@@ -208,6 +219,39 @@ void main() {
   void markInitialized() {
     container.read(initProvider.notifier).value = true;
   }
+
+  testWidgets('profile-scoped auto apply ignores a later active profile', (tester) async {
+    final guarded = _GuardedApplySetupAction();
+    final scoped = ProviderContainer(overrides: [
+      profilesProvider.overrideWith(TestProfiles.new),
+      currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+      setupActionProvider.overrideWith(() => guarded),
+    ]);
+    addTearDown(scoped.dispose);
+    final setup = scoped.read(setupActionProvider.notifier);
+    setup.autoApplyProfile(targetProfileId: 1);
+    scoped.read(currentProfileIdProvider.notifier).value = 2;
+    await tester.pump();
+    expect((guarded.inputReads, guarded.applyProfileCalls), (0, 0));
+
+    final gate = Completer<bool>();
+    guarded.inputGate = gate;
+    scoped.read(currentProfileIdProvider.notifier).value = 1;
+    setup.autoApplyProfile(targetProfileId: 1);
+    await tester.pump();
+    expect(guarded.inputReads, 1);
+    scoped.read(currentProfileIdProvider.notifier).value = 2;
+    gate.complete(false);
+    await tester.pump();
+    expect(guarded.applyProfileCalls, 0);
+
+    guarded.inputGate = null;
+    scoped.read(currentProfileIdProvider.notifier).value = 1;
+    setup.autoApplyProfile(targetProfileId: 1);
+    await tester.pump();
+    await tester.pump();
+    expect(guarded.applyProfileCalls, 1);
+  });
 
   group('setRunning gating', () {
     test('ignores a start request before initialization completes', () async {

@@ -216,7 +216,17 @@ class _SkyUiViewState extends ConsumerState<SkyUiView> {
       return;
     }
     if (action == 'refresh') {
-      if (args['page'] is String) _page = args['page'] as String;
+      final page = args['page'];
+      if (page is String && page != _page) {
+        _page = page;
+        if (page == 'tunnel') {
+          try {
+            await _bridge.dispatch('tunnelInterfaces', const {});
+          } catch (_) {
+            // A later visit or manual refresh can retry enumeration.
+          }
+        }
+      }
       await _publish(refresh: true);
       return;
     }

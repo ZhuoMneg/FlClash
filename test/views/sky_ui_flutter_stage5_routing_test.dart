@@ -715,6 +715,42 @@ void main() {
     },
   );
 
+  testWidgets('tester puts global additions before imported rules and excludes them for custom profiles', (tester) async {
+    final rules = <Map<String, Object?>>[
+      {'id': 'imported-0', 'scope': 'profile', 'profileId': 'one', 'type': 'MATCH', 'target': 'DIRECT', 'locked': true, 'imported': true},
+      {'id': 'global', 'scope': 'global', 'type': 'DOMAIN', 'payload': 'test.example', 'target': 'REJECT'},
+    ];
+    await _pumpPage(tester, dispatch: dispatch, data: _snapshot(rules: rules));
+    await _tapText(tester, '规则测试');
+    await _testHost(tester, 'test.example', enter: true);
+    expect(find.text('DOMAIN,test.example'), findsWidgets);
+    expect(find.text('拦截'), findsOneWidget);
+
+    final customRules = <Map<String, Object?>>[
+      {'id': 'own', 'scope': 'profile', 'profileId': 'one', 'type': 'DOMAIN', 'payload': 'other.example', 'target': 'DIRECT'},
+      rules.last,
+    ];
+    await _pumpPage(tester, dispatch: dispatch, data: {
+      ..._snapshot(rules: customRules),
+      'profiles': [{'id': 'one', 'name': 'Custom', 'type': 'custom'}],
+    });
+    await _tapText(tester, '规则测试');
+    await _testHost(tester, 'test.example', enter: true);
+    expect(find.text('默认主策略组'), findsOneWidget);
+    expect(find.text('拦截'), findsNothing);
+  });
+
+  testWidgets('preview checks global additions before imported rules', (tester) async {
+    _size(tester);
+    await tester.pumpWidget(const ProviderScope(child: SkyPreviewApp()));
+    await _openRouting(tester, 'preview-profile');
+    await _tapText(tester, '规则测试');
+    await _testHost(tester, '192.168.2.100', enter: true);
+    expect(find.text('IP-CIDR,192.168.0.0/16'), findsWidgets);
+    expect(find.text('直连'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'tester falls back to the main group and terminates group cycles',
     (tester) async {
@@ -859,7 +895,7 @@ void main() {
     await _tap(tester, toggle);
     expect(_switch(tester, id).value, isTrue);
     await _testHost(tester, 'www.preview.test');
-    expect(find.text('DOMAIN-SUFFIX,preview.test'), findsNothing);
+    expect(find.text('DOMAIN-SUFFIX,preview.test'), findsOneWidget);
     await _tap(tester, _key('sky-rule-删除-$id'));
     expect(rule, findsNothing);
     expect(find.text('DOMAIN-SUFFIX,preview.test'), findsNothing);

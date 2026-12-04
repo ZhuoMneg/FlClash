@@ -21,7 +21,7 @@ import '../helpers/host_scaffold.dart';
 /// no-op so the setup machinery never runs in a widget test.
 class _NoopSetupAction extends SetupAction {
   @override
-  void autoApplyProfile() {}
+  void autoApplyProfile({int? targetProfileId}) {}
 }
 
 Profile _urlProfile() =>

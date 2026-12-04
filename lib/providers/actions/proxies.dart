@@ -14,6 +14,17 @@ class _DelayTestTarget {
 
 typedef _DelayTestBatch = ({List<Proxy> proxies, String? testUrl});
 
+class _ProxySelectionState {
+  _ProxySelectionState(this.confirmed);
+  String confirmed;
+  int latest = 0;
+  int confirmedSequence = 0;
+  int inFlight = 0;
+  bool waiting = false;
+  bool latestFailed = false;
+  bool effectsPending = false;
+}
+
 class _DelayTestJob {
   _DelayTestJob(Iterable<String> keys, this.timeout) : held = keys.toSet();
 
@@ -39,7 +50,7 @@ class ProxiesAction extends _$ProxiesAction {
 
   Timer? _delayFlushTimer;
 
-  final Map<String, String> _pendingSelectedRollback = {};
+  final Map<(int?, String), _ProxySelectionState> _selections = {};
 
   @override
   void build() {
@@ -92,24 +103,54 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   void changeProxyDebounce(String groupName, String proxyName) {
-    _pendingSelectedRollback.putIfAbsent(
-      groupName,
-      () => _currentSelectedName(groupName),
-    );
-    ref
-        .read(profilesActionProvider.notifier)
-        .updateCurrentSelectedMap(groupName, proxyName);
-    debouncer.call((FunctionTag.changeProxy, groupName), (
-      String groupName,
-      String proxyName,
-    ) async {
-      await changeProxy(groupName: groupName, proxyName: proxyName);
-      updateGroupsDebounce();
-    }, args: [groupName, proxyName]);
+    final profileId = ref.read(currentProfileIdProvider);
+    final key = (profileId, groupName);
+    final state = _selectionState(key);
+    final sequence = _beginSelection(key, state, proxyName);
+    state.waiting = true;
+    debouncer.call((FunctionTag.changeProxy, profileId, groupName), () async {
+      if (state.latest != sequence) return;
+      state.waiting = false;
+      if (ref.read(currentProfileIdProvider) != profileId) {
+        _rollbackSelection(key, state, sequence);
+        await _finishSelection(key, state);
+        return;
+      }
+      await _sendSelection(key, state, sequence, proxyName);
+      if (ref.read(currentProfileIdProvider) == profileId && state.latest == sequence) {
+        updateGroupsDebounce();
+      }
+    });
   }
 
-  String _currentSelectedName(String groupName) {
-    return ref.read(currentProfileProvider)?.selectedMap[groupName] ?? '';
+  _ProxySelectionState _selectionState((int?, String) key) {
+    return _selections.putIfAbsent(key, () {
+      final profile = ref.read(profilesProvider).getProfile(key.$1);
+      return _ProxySelectionState(profile?.selectedMap[key.$2] ?? '');
+    });
+  }
+
+  int _beginSelection((int?, String) key, _ProxySelectionState state, String name) {
+    state.latestFailed = false;
+    final sequence = ++state.latest;
+    if (key.$1 case final id?) {
+      ref.read(profilesActionProvider.notifier).setSelection(id, key.$2, name);
+    }
+    return sequence;
+  }
+
+  void _rollbackSelection((int?, String) key, _ProxySelectionState state, int sequence) {
+    if (state.latest != sequence) return;
+    state.latestFailed = true;
+    if (key.$1 case final id?) {
+      ref.read(profilesActionProvider.notifier).setSelection(id, key.$2, state.confirmed);
+    }
+  }
+
+  void _releaseSelection((int?, String) key, _ProxySelectionState state) {
+    if (!state.waiting && state.inFlight == 0 && identical(_selections[key], state)) {
+      _selections.remove(key);
+    }
   }
 
   Future<void> updateGroups() async {
@@ -179,11 +220,17 @@ class ProxiesAction extends _$ProxiesAction {
     required String groupName,
     required String proxyName,
   }) async {
-    final profilesAction = ref.read(profilesActionProvider.notifier);
-    final rollbackName =
-        _pendingSelectedRollback.remove(groupName) ??
-        _currentSelectedName(groupName);
-    profilesAction.updateCurrentSelectedMap(groupName, proxyName);
+    final key = (ref.read(currentProfileIdProvider), groupName);
+    final state = _selectionState(key);
+    final sequence = _beginSelection(key, state, proxyName);
+    state.waiting = false;
+    debouncer.cancel((FunctionTag.changeProxy, key.$1, groupName));
+    await _sendSelection(key, state, sequence, proxyName);
+  }
+
+  Future<void> _sendSelection((int?, String) key, _ProxySelectionState state, int sequence, String proxyName) async {
+    final groupName = key.$2;
+    state.inFlight++;
     final ChangeProxyResult result;
     try {
       result = await _core.changeProxy(
@@ -197,16 +244,34 @@ class ProxiesAction extends _$ProxiesAction {
         'changeProxy($groupName -> $proxyName) failed: $error',
         logLevel: coreFailureLogLevel(error),
       );
-      profilesAction.updateCurrentSelectedMap(groupName, rollbackName);
-      dialogs.showBanner(
-        currentAppLocalizations.changeProxyFailedTip,
-        level: BannerLevel.error,
-      );
+      _rollbackSelection(key, state, sequence);
+      if (state.latest == sequence && ref.read(currentProfileIdProvider) == key.$1) {
+        dialogs.showBanner(currentAppLocalizations.changeProxyFailedTip, level: BannerLevel.error);
+      }
+      state.inFlight--;
+      await _finishSelection(key, state);
       return;
     }
-    if (!result.changed) {
-      return;
+    if (sequence > state.confirmedSequence) {
+      state.confirmed = proxyName;
+      state.confirmedSequence = sequence;
+      if (state.latestFailed) {
+        if (key.$1 case final id?) {
+          ref.read(profilesActionProvider.notifier).setSelection(id, groupName, proxyName);
+        }
+      }
     }
+    if (result.changed) state.effectsPending = true;
+    state.inFlight--;
+    await _finishSelection(key, state);
+  }
+
+  Future<void> _finishSelection((int?, String) key, _ProxySelectionState state) async {
+    if (state.waiting || state.inFlight != 0) return;
+    final effects = state.effectsPending && ref.read(currentProfileIdProvider) == key.$1;
+    state.effectsPending = false;
+    _releaseSelection(key, state);
+    if (!effects) return;
     try {
       if (ref.read(appSettingProvider).closeConnections) {
         await _core.closeConnections();
@@ -215,7 +280,7 @@ class ProxiesAction extends _$ProxiesAction {
       }
     } catch (error) {
       commonPrint.log(
-        'changeProxy($groupName -> $proxyName) connection reset failed: $error',
+        'changeProxy(${key.$2}) connection reset failed: $error',
         logLevel: coreFailureLogLevel(error),
       );
     }

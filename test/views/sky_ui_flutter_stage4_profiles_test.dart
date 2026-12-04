@@ -392,6 +392,22 @@ void main() {
     expect(find.byType(SkyRoutingPage), findsOneWidget);
   });
 
+  testWidgets('custom profile extension does not offer scripts', (tester) async {
+    final calls = <String>[];
+    final data = _snapshot();
+    final profiles = (data['profiles']! as List).cast<Map<String, Object?>>();
+    final custom = {...profiles.first, 'type': 'custom'};
+    await _pumpPage(tester, {...data, 'profiles': [custom, ...profiles.skip(1)]}, (action, args) async {
+      calls.add(action);
+      return null;
+    });
+    await tester.pumpAndSettle();
+    await _openMenu(tester, 'one');
+    await _selectMenuItem(tester, '扩展');
+    expect(_key('sky-profile-script'), findsNothing);
+    expect(calls, isNot(contains('profileExtendDetail')));
+  });
+
   testWidgets(
     'extension refreshes scripts on catalog changes and handles saves',
     (tester) async {

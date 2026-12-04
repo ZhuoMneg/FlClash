@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -20,6 +21,31 @@ import 'pages/sky_tunnel_page.dart';
 import 'sky_shell.dart';
 import 'tokens/sky_theme.dart';
 import 'widgets/sky_toast.dart';
+
+@visibleForTesting
+FutureOr<Object?> dispatchSkyTakeover(
+  String action,
+  Map<String, Object?> args,
+  FutureOr<Object?> Function(String, Map<String, Object?>) dispatch,
+) => dispatch('takeover', {
+  'key': action == 'toggleSysProxy' ? 'sysProxy' : 'tun',
+  'enabled': args['enabled'] as bool,
+});
+
+@visibleForTesting
+bool setSkyProfileScript({
+  required Profile profile,
+  required int? scriptId,
+  required int? Function() currentProfileId,
+  required void Function(int, int?) update,
+  required void Function() apply,
+}) {
+  if (profile.type == ProfileType.custom) return false;
+  if (profile.scriptId == scriptId) return true;
+  update(profile.id, scriptId);
+  if (currentProfileId() == profile.id) apply();
+  return true;
+}
 
 class SkyNativeView extends ConsumerStatefulWidget {
   const SkyNativeView({
@@ -177,8 +203,21 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     if (enterPage || !wasReady) {
       _loadProxyFavorites();
       _loadImportedRules();
+      if (_destination == SkyDestination.tunnel) {
+        unawaited(_loadTunnelInterfaces());
+      }
     } else if (previous != (_snapshot.activeProfileId, _snapshot.groupName)) {
       _loadProxyFavorites();
+    }
+  }
+
+  Future<void> _loadTunnelInterfaces() async {
+    try {
+      await _bridge.dispatch('tunnelInterfaces', const {});
+    } catch (_) {
+      // A later visit or manual refresh can retry enumeration.
+    } finally {
+      if (mounted) _scheduleRefresh();
     }
   }
 
@@ -343,13 +382,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     Map<String, Object?> args,
   ) async {
     if (action == 'toggleSysProxy' || action == 'toggleTun') {
-      final sysProxy = action == 'toggleSysProxy';
-      return _bridge.dispatch('takeover', {
-        'key': sysProxy ? 'sysProxy' : 'tun',
-        'enabled': sysProxy
-            ? !ref.read(networkSettingProvider).systemProxy
-            : !ref.read(patchClashConfigProvider).tun.enable,
-      });
+      return dispatchSkyTakeover(action, args, _bridge.dispatch);
     }
     if (!_profileActions.contains(action)) {
       return _bridge.dispatch(action, args);
@@ -375,10 +408,15 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
         if (scriptId != null && scriptId.isNotEmpty && parsedScriptId == null) {
           return false;
         }
-        ref.read(profilesProvider.notifier).updateProfile(profile.id, (state) {
-          return state.copyWith(scriptId: parsedScriptId);
-        });
-        return true;
+        return setSkyProfileScript(
+          profile: profile,
+          scriptId: parsedScriptId,
+          currentProfileId: () => ref.read(currentProfileIdProvider),
+          update: (id, script) => ref.read(profilesProvider.notifier)
+              .updateProfile(id, (state) => state.copyWith(scriptId: script)),
+          apply: () => ref.read(setupActionProvider.notifier)
+              .autoApplyProfile(targetProfileId: profile.id),
+        );
       case 'profileDetail':
         return {
           'id': profile.id.toString(),

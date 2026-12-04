@@ -468,9 +468,17 @@ class SetupAction extends _$SetupAction {
 
   /// For leaving an editor: a profile whose inputs match the config the Core
   /// already runs is not rebuilt, which on a large profile takes a while.
-  void autoApplyProfile() {
+  void autoApplyProfile({int? targetProfileId}) {
     runAfterFrame(() async {
+      if (targetProfileId != null &&
+          ref.read(currentProfileIdProvider) != targetProfileId) {
+        return;
+      }
       if (!await inputsApplied()) {
+        if (targetProfileId != null &&
+            ref.read(currentProfileIdProvider) != targetProfileId) {
+          return;
+        }
         await applyProfile();
       }
     });

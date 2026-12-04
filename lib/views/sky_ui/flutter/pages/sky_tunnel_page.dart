@@ -193,6 +193,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
     final hasPeer = canDiscover && tunnel.running && error.isEmpty &&
         (tunnel.peer?.trim().isNotEmpty ?? false);
     final hasReply = hasPeer && (tunnel.lastReply ?? 0) > 0;
+    final connected = hasReply && isRecentTunnelReply(tunnel.lastReply);
     final nicReady = hasReply;
     final blocked = ready && !tunnel.enabled && tunnel.routes;
     final (status, tone) = error.isNotEmpty
@@ -207,7 +208,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
         ? ('待启用', SkyChipTone.neutral)
         : !tunnel.running
         ? ('网卡未运行', SkyChipTone.warn)
-        : hasReply
+        : connected
         ? ('已连接', SkyChipTone.good)
         : hasPeer
         ? ('等待回包', SkyChipTone.neutral)
@@ -387,7 +388,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                           ready &&
                           tunnel.enabled &&
                           !_refreshing
-                      ? () => unawaited(_action(snapshot, 'tunnelRefresh', const {}, success: '已刷新对端'))
+                      ? () => unawaited(_action(snapshot, 'tunnelRefresh', const {}, success: '已请求刷新对端'))
                       : null,
                   child: Text(_refreshing ? '刷新中…' : '刷新对端'),
                 ),

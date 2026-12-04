@@ -80,7 +80,7 @@ Map<String, Object?> _configuredTunnel({
   'status': {
     'running': true,
     'home': 'peer.example:51820',
-    'lastReply': 1700000000000,
+    'lastReply': DateTime.now().millisecondsSinceEpoch,
     'received': 1024,
     'sent': 2048,
     'directoryIndex': 0,
@@ -241,6 +241,47 @@ void main() {
       await show({...connected, ...changes, 'received': 0, 'sent': 0});
       expect(nicText().map((text) => text.data), ['网卡状态', label]);
     }
+  });
+
+  testWidgets('stale replies show waiting while retaining historical traffic', (tester) async {
+    _viewport(tester);
+    final tunnel = _configuredTunnel();
+    final status = tunnel['status']! as Map<String, Object?>;
+    await tester.pumpWidget(
+      _host(
+        SkyTunnelPage(
+          snapshot: SkySnapshotData.fromMap(_snapshot(tunnel: {
+            ...tunnel,
+            'status': {...status, 'lastReply': DateTime.now().millisecondsSinceEpoch - 120000},
+          })),
+          onDispatch: (_, _) => null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SkyChip, '等待回包'), findsOneWidget);
+    expect(find.widgetWithText(SkyChip, '已连接'), findsNothing);
+    expect(find.text('↓\u00a01.0\u00a0KB · ↑\u00a02.0\u00a0KB'), findsOneWidget);
+  });
+
+  testWidgets('asynchronous maintenance reports acceptance, not completion', (tester) async {
+    _viewport(tester);
+    await tester.pumpWidget(_host(SkyTunnelPage(
+      snapshot: SkySnapshotData.fromMap(_snapshot()),
+      onDispatch: (_, _) => true,
+    )));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const ValueKey('sky-tunnel-refresh')));
+    expect(find.text('已请求刷新对端'), findsOneWidget);
+    expect(find.text('已刷新对端'), findsNothing);
+    await tester.pumpWidget(_host(SkySettingsPage(
+      snapshot: SkySnapshotData.fromMap(_snapshot()),
+      onDispatch: (_, _) => true,
+    )));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('检查并更新'));
+    expect(find.text('已开始更新 Geo 数据库'), findsOneWidget);
+    expect(find.text('Geo 数据库更新完成'), findsNothing);
   });
 
   testWidgets('tunnel layout follows the available page width', (tester) async {
