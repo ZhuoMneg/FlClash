@@ -103,15 +103,18 @@ adb shell am start -a com.follow.clash.action.TOGGLE
 
 ## Build from source
 
+See [Windows build instructions](WINDOWS_BUILD.md) for this branch's complete office build procedure, including the patched Core submodule, pinned CA bundle, toolchains, packaging and artifact verification. The guide is in Chinese.
+
 You need [Flutter](https://docs.flutter.dev/get-started/install) 3.50 (release builds use 3.50.1),
 [Go](https://go.dev/dl/) 1.27 and [Rust](https://rustup.rs/) installed through rustup. Each platform builds on its own
 host, except Android, which builds anywhere.
 
 ```bash
-git clone --recursive https://github.com/chen08209/FlClash.git
+git -c 'url.https://github.com/.insteadOf=git@github.com:' clone --branch feat/sky-ui-flutter --recurse-submodules https://github.com/ZhuoMneg/FlClash.git
 cd FlClash
+# Follow WINDOWS_BUILD.md for the environment, CA bundle and build hooks first.
 flutter pub get
-dart run tool/package.dart android   # or windows, macos, linux
+dart tool/package.dart windows --env stable --targets exe,zip
 ```
 
 Packages land in `dist/`. The Go core and the Rust libraries are compiled as part of the Flutter build.
@@ -119,11 +122,11 @@ Packages land in `dist/`. The Go core and the Rust libraries are compiled as par
 | Platform | Also needed |
 | --- | --- |
 | Android | Android SDK with the NDK. Add `--arch arm64` to build a single ABI. |
-| Windows | GCC (MinGW-w64) for the core and [Inno Setup](https://jrsoftware.org/isinfo.php) 6 for the installer. |
+| Windows | Visual Studio 2022 C++ tools, Windows SDK and [Inno Setup](https://jrsoftware.org/isinfo.php) 6 for the installer. |
 | macOS | Xcode and Node.js. The script installs `appdmg` through npm. |
 | Linux | Debian or Ubuntu. The script installs the build packages with apt and downloads `appimagetool`. |
 
-Run `dart run tool/package.dart --help` for the remaining options, such as `--targets` to build only some package formats or `--dry-run` to list the files a run would write.
+Run `dart tool/package.dart --help` for the remaining options, such as `--targets` to build only some package formats or `--dry-run` to list the files a run would write.
 
 ## Support
 

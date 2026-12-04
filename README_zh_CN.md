@@ -96,14 +96,17 @@ adb shell am start -a com.follow.clash.action.TOGGLE
 
 ## 从源码构建
 
+本分支的 Windows 完整编译步骤和办公室 Codex 任务文本见 [Windows 编译说明](WINDOWS_BUILD.md)。其中包含修复版 Core 子模块、固定 CA 证书包、工具链、打包命令和产物核验。
+
 需要 [Flutter](https://docs.flutter.dev/get-started/install) 3.50（正式版构建使用 3.50.1）、[Go](https://go.dev/dl/) 1.27，
 以及通过 rustup 安装的 [Rust](https://rustup.rs/)。桌面端需要在对应系统上构建，Android 在任意系统上都能构建。
 
 ```bash
-git clone --recursive https://github.com/chen08209/FlClash.git
+git -c 'url.https://github.com/.insteadOf=git@github.com:' clone --branch feat/sky-ui-flutter --recurse-submodules https://github.com/ZhuoMneg/FlClash.git
 cd FlClash
+# 按 WINDOWS_BUILD.md 配置环境、获取 CA 并核对 hook 后执行
 flutter pub get
-dart run tool/package.dart android   # 或 windows、macos、linux
+dart tool/package.dart windows --env stable --targets exe,zip
 ```
 
 安装包输出到 `dist/`。Go 内核和 Rust 库会在 Flutter 构建过程中一并编译。
@@ -111,11 +114,11 @@ dart run tool/package.dart android   # 或 windows、macos、linux
 | 平台 | 额外依赖 |
 | --- | --- |
 | Android | 带 NDK 的 Android SDK。加上 `--arch arm64` 可以只构建单个 ABI。 |
-| Windows | 编译内核用的 GCC（MinGW-w64），以及打包安装程序用的 [Inno Setup](https://jrsoftware.org/isinfo.php) 6。 |
+| Windows | Visual Studio 2022 C++ 工具链、Windows SDK，以及打包安装程序用的 [Inno Setup](https://jrsoftware.org/isinfo.php) 6。 |
 | macOS | Xcode 与 Node.js。脚本会通过 npm 安装 `appdmg`。 |
 | Linux | Debian 或 Ubuntu。脚本会用 apt 安装构建所需的软件包，并下载 `appimagetool`。 |
 
-其余选项可以运行 `dart run tool/package.dart --help` 查看，例如用 `--targets` 只构建部分安装包格式，用 `--dry-run` 列出这次会生成的文件。
+其余选项可以运行 `dart tool/package.dart --help` 查看，例如用 `--targets` 只构建部分安装包格式，用 `--dry-run` 列出这次会生成的文件。
 
 ## 支持
 

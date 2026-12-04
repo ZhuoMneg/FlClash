@@ -13,6 +13,8 @@ Read these files before making changes:
 
 Read these only when the task touches their area:
 
+- [WINDOWS_BUILD.md](WINDOWS_BUILD.md): this fork's Windows build, pinned Core submodule, CA bundle, office toolchains, and artifact checks.
+
 - [.agents/architecture.md](.agents/architecture.md): core integration, providers, database, managers, build system, and
   local plugins.
 - [.agents/setting-changes.md](.agents/setting-changes.md): whether a changed setting is patched live, re-applies the
