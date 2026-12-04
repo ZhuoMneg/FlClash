@@ -3,7 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/manager/window_manager.dart';
+import 'package:fl_clash/ui/ui.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rust_api/rust_api.dart';
 import 'package:rust_api/window.dart';
@@ -22,7 +27,7 @@ Future<void> main() async {
 
 enum _WindowPhase { unsupported, initializing, ready, failed }
 
-enum SkyPreviewWindowGesture { drag, minimize, toggleMaximize, close }
+enum SkyPreviewWindowGesture { drag, minimize, close }
 
 class SkyPreviewWindow {
   const SkyPreviewWindow();
@@ -65,12 +70,6 @@ class SkyPreviewWindow {
         await desktopWindow.startDragging();
       case SkyPreviewWindowGesture.minimize:
         await desktopWindow.minimize();
-      case SkyPreviewWindowGesture.toggleMaximize:
-        if (await desktopWindow.isMaximized()) {
-          await desktopWindow.unmaximize();
-        } else {
-          await desktopWindow.maximize();
-        }
       case SkyPreviewWindowGesture.close:
         await desktopWindow.close();
     }
@@ -104,9 +103,8 @@ class SkyPreviewWindow {
     return false;
   }
 
-  Future<void> _gesture(SkyPreviewWindowGesture gesture) async {
-    await _step(gesture.name, () => perform(gesture));
-  }
+  Future<bool> _gesture(SkyPreviewWindowGesture gesture) =>
+      _step(gesture.name, () => perform(gesture));
 }
 
 typedef _PreviewHandler = FutureOr<Object> Function(Map<String, Object?> args);
@@ -452,6 +450,7 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       _tunnelProfileId == _activeProfileId;
 
   late final SkyPreviewWindow? _window;
+  WindowCaptionController? _caption;
   _WindowPhase _windowPhase = _WindowPhase.unsupported;
 
   Future<void> _initializeWindow(SkyPreviewWindow window) async {
@@ -462,7 +461,10 @@ class _SkyPreviewAppState extends State<SkyPreviewApp> {
       }
       return;
     }
-    setState(() => _windowPhase = ready ? _WindowPhase.ready : _WindowPhase.failed);
+    setState(() {
+      if (ready) _caption = WindowCaptionController();
+      _windowPhase = ready ? _WindowPhase.ready : _WindowPhase.failed;
+    });
   }
 
   @override
@@ -1093,6 +1095,7 @@ rules:
 
   @override
   void dispose() {
+    _caption?.dispose();
     _trafficTimer.cancel();
     _probeTimer?.cancel();
     _testTimer?.cancel();
@@ -1103,189 +1106,42 @@ rules:
   }
 
   @override
-  Widget build(BuildContext context) => WidgetsApp(
+  Widget build(BuildContext context) => PrismApp(
     title: 'FlClash Sky UI Preview',
-    color: const Color(0xff006bea),
     debugShowCheckedModeBanner: false,
-    builder: (context, _) => Consumer(
-      builder: (context, ref, child) {
-        final theme = SkyThemeData.fromAppearance(
-          ref.watch(skyAppearanceProvider),
-        );
-        final media = MediaQuery.of(context);
-        final ready = _windowPhase == _WindowPhase.ready;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            MediaQuery(
-              data: ready
-                  ? media.copyWith(padding: media.padding.copyWith(
-                      top: math.max(media.padding.top, 36),
-                    ))
-                  : media,
-              child: child!,
-            ),
-            if (ready)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: _SkyPreviewTitleBar(theme: theme, window: _window!),
-              ),
-          ],
-        );
-      },
-      child: SkyNativeView(
+    localizationsDelegates: const [
+      appLocalizationsDelegate,
+      AppUiLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+    ],
+    supportedLocales: AppLocalizations.supportedLocales,
+    builder: (context, _) {
+      final content = SkyNativeView(
         snapshotOverride: () => _buildSnapshot(),
         onDispatchOverride: _handleDispatch,
-      ),
-    ),
+      );
+      if (_windowPhase != _WindowPhase.ready) return content;
+      return SkyWindowFrame(
+        header: Builder(builder: (context) {
+          final theme = SkyTheme.of(context);
+          void send(SkyPreviewWindowGesture gesture) => unawaited(_window!._gesture(gesture));
+          return SkyWindowHeader(
+            caption: _caption!,
+            onDragStart: () => send(SkyPreviewWindowGesture.drag),
+            onMinimize: () => send(SkyPreviewWindowGesture.minimize),
+            onClose: () => send(SkyPreviewWindowGesture.close),
+            leading: SizedBox(
+              width: 190,
+              child: Text(
+                '业务数据仅在内存中模拟 · 主动复制会写入系统剪贴板',
+                overflow: TextOverflow.ellipsis,
+                style: theme.textStyle(size: 12, color: theme.ink2),
+              ),
+            ),
+          );
+        }),
+        child: content,
+      );
+    },
   );
-}
-
-class _SkyPreviewTitleBar extends StatelessWidget {
-  const _SkyPreviewTitleBar({required this.theme, required this.window});
-
-  final SkyThemeData theme;
-  final SkyPreviewWindow window;
-
-  void _send(SkyPreviewWindowGesture gesture) => unawaited(window._gesture(gesture));
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 36,
-      child: Row(
-        children: [
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onPanStart: (_) => _send(SkyPreviewWindowGesture.drag),
-              onDoubleTap: () => _send(SkyPreviewWindowGesture.toggleMaximize),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('业务数据仅在内存中模拟 · 主动复制会写入系统剪贴板',
-                    maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: theme.textStyle(size: 12, color: theme.ink2),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          _WindowControlButton(
-            theme: theme,
-            kind: _WindowCaptionKind.minimize,
-            onPressed: () => _send(SkyPreviewWindowGesture.minimize),
-          ),
-          _WindowControlButton(
-            theme: theme,
-            kind: _WindowCaptionKind.maximize,
-            onPressed: () => _send(SkyPreviewWindowGesture.toggleMaximize),
-          ),
-          _WindowControlButton(
-            theme: theme,
-            kind: _WindowCaptionKind.close,
-            isClose: true,
-            onPressed: () => _send(SkyPreviewWindowGesture.close),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-enum _WindowCaptionKind { minimize, maximize, close }
-
-class _WindowControlButton extends StatefulWidget {
-  const _WindowControlButton({
-    required this.theme,
-    required this.kind,
-    required this.onPressed,
-    this.isClose = false,
-  });
-
-  final SkyThemeData theme;
-  final _WindowCaptionKind kind;
-  final VoidCallback onPressed;
-  final bool isClose;
-
-  @override
-  State<_WindowControlButton> createState() => _WindowControlButtonState();
-}
-
-class _WindowControlButtonState extends State<_WindowControlButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final background = _hovered
-        ? (widget.isClose ? const Color(0xffe11d48) : widget.theme.panelHover)
-        : const Color(0x00000000);
-    final foreground = _hovered && widget.isClose
-        ? const Color(0xffffffff)
-        : widget.theme.ink2;
-
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onPressed,
-        child: SizedBox(
-          width: 44,
-          height: 36,
-          child: ColoredBox(
-            color: background,
-            child: Center(
-              child: CustomPaint(
-                size: const Size(10, 10),
-                painter: _WindowCaptionPainter(
-                  kind: widget.kind,
-                  color: foreground,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WindowCaptionPainter extends CustomPainter {
-  const _WindowCaptionPainter({required this.kind, required this.color});
-
-  final _WindowCaptionKind kind;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..isAntiAlias = true
-      ..color = color
-      ..strokeWidth = 1.25
-      ..style = PaintingStyle.stroke;
-
-    switch (kind) {
-      case _WindowCaptionKind.minimize:
-        final y = (size.height / 2).floorToDouble() + 0.5;
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-      case _WindowCaptionKind.maximize:
-        canvas.drawRect(
-          Rect.fromLTWH(0.5, 0.5, size.width - 1, size.height - 1),
-          paint,
-        );
-      case _WindowCaptionKind.close:
-        paint.strokeCap = StrokeCap.round;
-        final bounds = (Offset.zero & size).deflate(paint.strokeWidth / 2);
-        canvas.drawLine(bounds.topLeft, bounds.bottomRight, paint);
-        canvas.drawLine(bounds.topRight, bounds.bottomLeft, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_WindowCaptionPainter oldDelegate) =>
-      oldDelegate.kind != kind || oldDelegate.color != color;
 }

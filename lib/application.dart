@@ -26,10 +26,11 @@ Widget buildManagerStack({
   required bool isDesktop,
   required Future<void> Function(NetworkState state) onConnectivityChanged,
   Stream<ProcessSignal>? terminateSignals,
+  bool skyFrame = false,
   required Widget child,
 }) {
   final platformApp = isDesktop
-      ? WindowHeaderContainer(child: child)
+      ? WindowHeaderContainer(skyFrame: skyFrame, child: child)
       : VpnManager(child: child);
   final state = AppStateManager(
     child: CoreManager(
@@ -60,6 +61,7 @@ class Application extends ConsumerStatefulWidget {
 }
 
 class ApplicationState extends ConsumerState<Application> {
+  final _skyMode = ValueNotifier(_SkyRenderMode.nativeFlutter);
   Timer? _autoUpdateProfilesTaskTimer;
   bool _startupFailed = false;
   bool _preHasVpn = false;
@@ -236,11 +238,17 @@ class ApplicationState extends ConsumerState<Application> {
             GlobalWidgetsLocalizations.delegate,
           ],
           builder: (context, child) {
-            return buildManagerStack(
-              isDesktop: system.isDesktop,
-              onConnectivityChanged: _handleConnectivityChanged,
-              terminateSignals: _terminateSignals,
-              child: child!,
+            return ValueListenableBuilder(
+              valueListenable: _skyMode,
+              builder: (context, mode, child) => buildManagerStack(
+                isDesktop: system.isDesktop,
+                onConnectivityChanged: _handleConnectivityChanged,
+                terminateSignals: _terminateSignals,
+                skyFrame:
+                    system.isWindows && mode == _SkyRenderMode.nativeFlutter,
+                child: child!,
+              ),
+              child: child,
             );
           },
           title: appName,
@@ -275,12 +283,15 @@ class ApplicationState extends ConsumerState<Application> {
                 child: prismApp,
               );
       },
-      child: system.isWindows ? const _SkyRenderHost() : const HomePage(),
+      child: system.isWindows
+          ? _SkyRenderHost(mode: _skyMode)
+          : const HomePage(),
     );
   }
 
   @override
   void dispose() {
+    _skyMode.dispose();
     linkManager.destroy();
     _autoUpdateProfilesTaskTimer?.cancel();
     super.dispose();
@@ -289,27 +300,23 @@ class ApplicationState extends ConsumerState<Application> {
 
 enum _SkyRenderMode { nativeFlutter, webView, classicHome }
 
-class _SkyRenderHost extends StatefulWidget {
-  const _SkyRenderHost();
+class _SkyRenderHost extends StatelessWidget {
+  const _SkyRenderHost({required this.mode});
+
+  final ValueNotifier<_SkyRenderMode> mode;
 
   @override
-  State<_SkyRenderHost> createState() => _SkyRenderHostState();
-}
-
-class _SkyRenderHostState extends State<_SkyRenderHost> {
-  var _mode = _SkyRenderMode.nativeFlutter;
-
-  void _openClassicHome() {
-    setState(() => _mode = _SkyRenderMode.classicHome);
-  }
-
-  @override
-  Widget build(BuildContext context) => switch (_mode) {
-    _SkyRenderMode.nativeFlutter => SkyNativeView(
-      onOpenWebView: () => setState(() => _mode = _SkyRenderMode.webView),
-      onOpenHome: _openClassicHome,
-    ),
-    _SkyRenderMode.webView => SkyUiView(onOpenHome: _openClassicHome),
-    _SkyRenderMode.classicHome => const HomePage(),
-  };
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: mode,
+    builder: (context, value, _) => switch (value) {
+      _SkyRenderMode.nativeFlutter => SkyNativeView(
+        onOpenWebView: () => mode.value = _SkyRenderMode.webView,
+        onOpenHome: () => mode.value = _SkyRenderMode.classicHome,
+      ),
+      _SkyRenderMode.webView => SkyUiView(
+        onOpenHome: () => mode.value = _SkyRenderMode.classicHome,
+      ),
+      _SkyRenderMode.classicHome => const HomePage(),
+    },
+  );
 }

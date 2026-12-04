@@ -8,6 +8,8 @@ import 'package:fl_clash/models/config.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/ui/ui.dart';
+import 'package:fl_clash/views/sky_ui/flutter/sky_background.dart';
+import 'package:fl_clash/views/sky_ui/flutter/tokens/sky_theme.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -292,10 +294,29 @@ class _HiddenWindowFocusGuardState extends State<HiddenWindowFocusGuard> {
   }
 }
 
-class WindowHeaderContainer extends StatelessWidget {
+class SkyWindowFrame extends ConsumerWidget {
+  const SkyWindowFrame({super.key, required this.header, required this.child});
+
+  final Widget header;
   final Widget child;
 
-  const WindowHeaderContainer({super.key, required this.child});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = SkyThemeData.fromAppearance(ref.watch(skyAppearanceProvider));
+    return SkyTheme(
+      data: theme,
+      child: SkyBackground(
+        child: WindowHeaderLayout(height: kHeaderHeight, header: header, child: child),
+      ),
+    );
+  }
+}
+
+class WindowHeaderContainer extends StatelessWidget {
+  final Widget child;
+  final bool skyFrame;
+
+  const WindowHeaderContainer({super.key, required this.child, this.skyFrame = false});
 
   @override
   Widget build(BuildContext context) {
@@ -311,6 +332,9 @@ class WindowHeaderContainer extends StatelessWidget {
         );
         if (!showsHeader) {
           return child!;
+        }
+        if (skyFrame) {
+          return SkyWindowFrame(header: const WindowHeader(sky: true), child: child!);
         }
         return WindowHeaderLayout(
           height: kHeaderHeight,
@@ -470,7 +494,9 @@ class WindowCaptionController extends ValueNotifier<WindowCaptionState>
 }
 
 class WindowHeader extends ConsumerStatefulWidget {
-  const WindowHeader({super.key});
+  const WindowHeader({super.key, this.sky = false});
+
+  final bool sky;
 
   @override
   ConsumerState<WindowHeader> createState() => _WindowHeaderState();
@@ -487,6 +513,15 @@ class _WindowHeaderState extends ConsumerState<WindowHeader> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.sky) {
+      return SkyWindowHeader(
+        caption: caption,
+        onDragStart: desktopWindow.startDragging,
+        onMinimize: desktopWindow.minimize,
+        onClose: () => ref.read(systemActionProvider.notifier).handleClose(),
+        leading: WindowHeaderBrand(color: SkyTheme.of(context).ink2),
+      );
+    }
     return WindowHeaderBar(
       height: kHeaderHeight,
       backdropOpacity: null,
@@ -510,8 +545,44 @@ class _WindowHeaderState extends ConsumerState<WindowHeader> {
   }
 }
 
+class SkyWindowHeader extends StatelessWidget {
+  const SkyWindowHeader({
+    super.key,
+    required this.caption,
+    required this.onDragStart,
+    required this.onMinimize,
+    required this.onClose,
+    this.leading,
+  });
+
+  final WindowCaptionController caption;
+  final VoidCallback onDragStart;
+  final VoidCallback onMinimize;
+  final VoidCallback onClose;
+  final Widget? leading;
+
+  @override
+  Widget build(BuildContext context) => WindowHeaderBar(
+    height: kHeaderHeight,
+    transparent: true,
+    foreground: SkyTheme.of(context).ink2,
+    onDragStart: onDragStart,
+    onDoubleTap: caption.toggleMaximized,
+    leading: leading,
+    actions: WindowHeaderActions(
+      state: caption,
+      onPin: caption.togglePin,
+      onMinimize: onMinimize,
+      onMaximize: caption.toggleMaximized,
+      onClose: onClose,
+    ),
+  );
+}
+
 class WindowHeaderBrand extends StatelessWidget {
-  const WindowHeaderBrand({super.key});
+  const WindowHeaderBrand({super.key, this.color});
+
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -523,7 +594,7 @@ class WindowHeaderBrand extends StatelessWidget {
         appName,
         style: AppTextStyle.caption1
             .of(context)
-            .copyWith(color: context.colorScheme.onSurfaceVariant),
+            .copyWith(color: color ?? context.colorScheme.onSurfaceVariant),
       ),
     ],
   );
@@ -539,6 +610,8 @@ class WindowHeaderBar extends StatelessWidget {
     this.title,
     this.leading,
     this.actions,
+    this.transparent = false,
+    this.foreground,
   });
 
   final double height;
@@ -548,14 +621,16 @@ class WindowHeaderBar extends StatelessWidget {
   final Widget? title;
   final Widget? leading;
   final Widget? actions;
+  final bool transparent;
+  final Color? foreground;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
     final backdropOpacity = this.backdropOpacity;
     return Surface(
-      color: backdropOpacity != null ? Colors.transparent : colorScheme.surface,
-      shape: colorScheme.brightness == Brightness.dark
+      color: transparent || backdropOpacity != null ? Colors.transparent : colorScheme.surface,
+      shape: !transparent && colorScheme.brightness == Brightness.dark
           ? Border(bottom: Divider.createBorderSide(context))
           : null,
       child: SizedBox(
@@ -570,7 +645,7 @@ class WindowHeaderBar extends StatelessWidget {
                 },
                 onDoubleTap: onDoubleTap,
                 child: ColoredBox(
-                  color: backdropOpacity != null
+                  color: transparent ? Colors.transparent : backdropOpacity != null
                       ? colorScheme.appChromeSurface.withValues(
                           alpha: backdropOpacity,
                         )
@@ -604,7 +679,7 @@ class WindowHeaderBar extends StatelessWidget {
                       padding: EdgeInsets.zero,
                       shape: AppShape.none,
                       foregroundColor: WidgetStatePropertyAll(
-                        colorScheme.onSurface,
+                        foreground ?? colorScheme.onSurface,
                       ),
                       overlayColor: WidgetStateProperty.fromMap({
                         WidgetState.pressed:

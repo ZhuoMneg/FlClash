@@ -1,5 +1,6 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/manager/window_manager.dart';
+import 'package:fl_clash/views/sky_ui/flutter/sky_background.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
@@ -690,6 +691,7 @@ void main() {
       WidgetTester tester, {
       required int version,
       required Size viewSize,
+      bool skyFrame = false,
     }) async {
       container = ProviderContainer(
         overrides: [
@@ -708,10 +710,11 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const TestApp(
+          child: TestApp(
             includeNavigatorKey: false,
             child: WindowHeaderContainer(
-              child: ColoredBox(key: _contentKey, color: Color(0xFF00FF00)),
+              skyFrame: skyFrame,
+              child: const ColoredBox(key: _contentKey, color: Color(0xFF00FF00)),
             ),
           ),
         ),
@@ -721,6 +724,18 @@ void main() {
 
     setUp(() => FakeDesktopWindow().install());
 
+    testWidgets('Sky frame shares full background and reserves header space', (tester) async {
+      await pumpContainer(tester, version: 15, viewSize: const Size(1200, 800), skyFrame: true);
+      if (_hostShowsHeader(version: 15, isMobileView: false)) {
+        expect(find.byType(SkyWindowFrame), findsOneWidget);
+        expect(find.byType(SkyBackground), findsOneWidget);
+        expect(tester.widget<WindowHeaderBar>(find.byType(WindowHeaderBar)).transparent, isTrue);
+        expect(tester.getTopLeft(find.byKey(_contentKey)).dy, kHeaderHeight);
+        expect(tester.getSize(find.byType(SkyBackground)).height, 800);
+      } else {
+        expect(find.byType(SkyWindowFrame), findsNothing);
+      }
+    });
     testWidgets('a narrow desktop window carries the header', (tester) async {
       await pumpContainer(tester, version: 15, viewSize: const Size(420, 800));
 

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'sky_background.dart';
 import 'tokens/sky_theme.dart';
 import 'widgets/sky_icons.dart';
 
@@ -37,115 +38,62 @@ class SkyShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
+    final content = LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth <= 820;
+        final topInset = MediaQuery.paddingOf(context).top;
+        final topExtra = topInset > 0 ? math.max(0.0, topInset - 12) : 0.0;
+        final pagePadding = constraints.maxWidth <= 600
+            ? EdgeInsets.fromLTRB(16, 16 + topExtra, 16, 20)
+            : EdgeInsets.fromLTRB(32, 24 + topExtra, 32, 32);
+        final content = KeyedSubtree(
+          key: ValueKey(destination),
+          child: SingleChildScrollView(
+            key: const ValueKey('sky-main-scroll'),
+            primary: false,
+            padding: pagePadding,
+            child: child,
+          ),
+        );
+        final dock = _Dock(
+          destination: destination,
+          onDestinationChanged: onDestinationChanged,
+          narrow: narrow,
+          maxHeight: math.max(
+            0,
+            math.min(610, constraints.maxHeight - 40 - topExtra),
+          ),
+        );
+        final contentSlot = Expanded(
+          key: const ValueKey('sky-content-slot'),
+          child: content,
+        );
+        final dockSlot = Padding(
+          key: const ValueKey('sky-dock-slot'),
+          padding: narrow
+              ? EdgeInsets.fromLTRB(
+                  8,
+                  0,
+                  8,
+                  8 + MediaQuery.paddingOf(context).bottom,
+                )
+              : EdgeInsets.fromLTRB(16, 24 + topExtra, 0, 0),
+          child: dock,
+        );
+        return Flex(
+          direction: narrow ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: narrow
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: narrow ? [contentSlot, dockSlot] : [dockSlot, contentSlot],
+        );
+      },
+    );
     return DefaultTextStyle(
       style: theme.textStyle(color: theme.ink),
-      child: ColoredBox(
-        color: theme.bg,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (theme.mode != SkyThemeMode.black) ...[
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: Alignment.topLeft,
-                      radius: 1.05,
-                      colors: [
-                        theme.accent.withValues(
-                          alpha: theme.isLight ? .09 : .11,
-                        ),
-                        theme.accent.withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: Alignment.bottomRight,
-                      radius: 1.05,
-                      colors: [
-                        theme.accent2.withValues(alpha: .07),
-                        theme.accent2.withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              if (theme.isLight)
-                const Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        center: Alignment.topCenter,
-                        radius: .75,
-                        colors: [Color(0x66F5FAFF), Color(0x00FFFFFF)],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final narrow = constraints.maxWidth <= 820;
-                final topInset = MediaQuery.paddingOf(context).top;
-                final topExtra = topInset > 0
-                    ? math.max(0.0, topInset - 12)
-                    : 0.0;
-                final pagePadding = constraints.maxWidth <= 600
-                    ? EdgeInsets.fromLTRB(16, 16 + topExtra, 16, 20)
-                    : EdgeInsets.fromLTRB(32, 24 + topExtra, 32, 32);
-                final content = KeyedSubtree(
-                  key: ValueKey(destination),
-                  child: SingleChildScrollView(
-                    key: const ValueKey('sky-main-scroll'),
-                    primary: false,
-                    padding: pagePadding,
-                    child: child,
-                  ),
-                );
-                final dock = _Dock(
-                  destination: destination,
-                  onDestinationChanged: onDestinationChanged,
-                  narrow: narrow,
-                  maxHeight: math.max(
-                    0,
-                    math.min(610, constraints.maxHeight - 40 - topExtra),
-                  ),
-                );
-                final contentSlot = Expanded(
-                  key: const ValueKey('sky-content-slot'),
-                  child: content,
-                );
-                final dockSlot = Padding(
-                  key: const ValueKey('sky-dock-slot'),
-                  padding: narrow
-                      ? EdgeInsets.fromLTRB(
-                          8,
-                          0,
-                          8,
-                          8 + MediaQuery.paddingOf(context).bottom,
-                        )
-                      : EdgeInsets.fromLTRB(16, 24 + topExtra, 0, 0),
-                  child: dock,
-                );
-                return Flex(
-                  direction: narrow ? Axis.vertical : Axis.horizontal,
-                  crossAxisAlignment: narrow
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
-                  children: narrow
-                      ? [contentSlot, dockSlot]
-                      : [dockSlot, contentSlot],
-                );
-              },
-            ),
-          ],
-        ),
-      ),
+      child: SkyBackground.isPresent(context)
+          ? content
+          : SkyBackground(child: content),
     );
   }
 }
