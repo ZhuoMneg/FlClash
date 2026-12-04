@@ -172,6 +172,7 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
   );
 
   Widget _button(String label, String action) => SkyButton(
+    key: ValueKey('sky-settings-$action'),
     onPressed: _can(action) && !_pending.contains(action)
         ? () => unawaited(_action(action))
         : null,
@@ -380,7 +381,7 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
                     ? '触发核心垃圾回收以释放闲置内存'
                     : '当前内存占用 ${snapshot.memMb!.toStringAsFixed(1)} MB',
               ),
-              _row('Geo 数据库更新', _button('检查并更新', 'updateGeo')),
+              _row('Geo 数据库更新', _button('检查更新', 'updateGeo')),
               _row(
                 '实时内核日志',
                 SkyButton(

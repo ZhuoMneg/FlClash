@@ -279,7 +279,12 @@ void main() {
       onDispatch: (_, _) => true,
     )));
     await tester.pumpAndSettle();
-    await _tap(tester, find.text('检查并更新'));
+    final geoButton = find.byKey(const ValueKey('sky-settings-updateGeo'));
+    expect(
+      find.descendant(of: geoButton, matching: find.text('检查更新')),
+      findsOneWidget,
+    );
+    await _tap(tester, geoButton);
     expect(find.text('已开始更新 Geo 数据库'), findsOneWidget);
     expect(find.text('Geo 数据库更新完成'), findsNothing);
   });
@@ -677,15 +682,20 @@ void main() {
       expect(calls.last.$2['key'], entry.value);
     }
     for (final entry in {
-      '立即清空': 'flushDns',
-      '释放内存': 'runGc',
-      '检查并更新': 'updateGeo',
-      '打开备份管理': 'openBackup',
-      '关于': 'openAbout',
-      '检查更新': 'checkUpdate',
+      'flushDns': '立即清空',
+      'runGc': '释放内存',
+      'updateGeo': '检查更新',
+      'openBackup': '打开备份管理',
+      'openAbout': '关于',
+      'checkUpdate': '检查更新',
     }.entries) {
-      await _tap(tester, find.text(entry.key));
-      expect(calls.last.$1, entry.value);
+      final button = find.byKey(ValueKey('sky-settings-${entry.key}'));
+      expect(
+        find.descendant(of: button, matching: find.text(entry.value)),
+        findsOneWidget,
+      );
+      await _tap(tester, button);
+      expect(calls.last.$1, entry.key);
     }
     await _tap(tester, find.text('对比 WebView2 原版'));
     await _tap(tester, find.text('经典界面'));
