@@ -208,11 +208,13 @@ class ApplicationState extends ConsumerState<Application> {
               button: true,
               child: GestureDetector(
                 onTap: _retryStartup,
-                child: const Padding(
-                  padding: EdgeInsets.all(16),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
                   child: Text(
                     '应用启动失败，点击重试',
-                    style: TextStyle(color: Color(0xffffffff), fontSize: 16),
+                    style: AppTextStyle.callout
+                        .of(context)
+                        .copyWith(color: const Color(0xffffffff)),
                   ),
                 ),
               ),

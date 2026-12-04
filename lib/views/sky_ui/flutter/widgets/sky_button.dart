@@ -110,11 +110,9 @@ class _SkyButtonState extends State<SkyButton> {
             constraints: widget.minWidth == null
                 ? null
                 : BoxConstraints(minWidth: widget.minWidth!),
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: background,
-              borderRadius: BorderRadius.circular(widget.radius),
-              border: Border.all(color: _focused ? theme.accentInk : border),
-              boxShadow: enabled && widget.variant == SkyButtonVariant.primary
+              shadows: enabled && widget.variant == SkyButtonVariant.primary
                   ? [
                       BoxShadow(
                         color: theme.primaryShadow,
@@ -123,6 +121,10 @@ class _SkyButtonState extends State<SkyButton> {
                       ),
                     ]
                   : null,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.circular(widget.radius),
+                side: BorderSide(color: _focused ? theme.accentInk : border),
+              ),
             ),
             child: IconTheme.merge(
               data: IconThemeData(color: foreground, size: 18),

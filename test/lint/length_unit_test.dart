@@ -15,7 +15,7 @@ void main() {
         if (entity is! File ||
             !entity.path.endsWith('.dart') ||
             entity.path.endsWith('.g.dart') ||
-            entity.path.contains('/generated/')) {
+            repositoryPath(entity.path).contains('/generated/')) {
           continue;
         }
         final lines = entity.readAsLinesSync();

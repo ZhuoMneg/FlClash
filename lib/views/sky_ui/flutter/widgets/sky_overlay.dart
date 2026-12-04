@@ -331,8 +331,7 @@ Future<T?> showSkyModal<T>({
               theme: theme,
               borderRadius: radius,
               child: LayoutBuilder(
-                builder: (context, available) => SingleChildScrollView(
-                  primary: false,
+                builder: (context, available) => PrimaryScrollController.none(child: SingleChildScrollView(
                   child: _ModalSections(
                     viewportHeight: available.maxHeight,
                     children: [
@@ -376,7 +375,6 @@ Future<T?> showSkyModal<T>({
                     child: const SizedBox(height: 1),
                   ),
                   SingleChildScrollView(
-                    primary: false,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 20,
                       vertical: 18,
@@ -405,7 +403,7 @@ Future<T?> showSkyModal<T>({
                   ],
                     ],
                   ),
-                ),
+                )),
               ),
             ),
           ),

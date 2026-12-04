@@ -1268,7 +1268,6 @@ class _SkyFormTextFieldState extends State<SkyFormTextField> {
                 ? TextInputAction.newline
                 : TextInputAction.done,
             autocorrect: false,
-            enableSuggestions: false,
             onEditingComplete: widget.onSubmit,
           ),
         ),

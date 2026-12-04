@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'sources.dart';
@@ -32,6 +31,17 @@ String _argumentsOf(String source, int open) {
 }
 
 void main() {
+  test('path exemptions are portable and other lists remain checked', () {
+    for (final path in [
+      r'lib\views\dashboard\edit.dart',
+      'lib/views/dashboard/edit.dart',
+    ]) {
+      expect(_allowed.contains(repositoryPath(path)), isTrue);
+    }
+    expect(_allowed.contains(repositoryPath(r'lib\views\other.dart')), isFalse);
+    expect(_reorderableList.hasMatch('SliverReorderableList('), isTrue);
+  });
+
   test(
     'reorderable lists in lib lift their rows with commonProxyDecorator',
     () {
@@ -40,10 +50,10 @@ void main() {
       for (final entity in sourceEntities()) {
         if (entity is! File ||
             !entity.path.endsWith('.dart') ||
-            entity.path.contains('/generated/')) {
+            repositoryPath(entity.path).contains('/generated/')) {
           continue;
         }
-        final path = p.relative(entity.path);
+        final path = repositoryPath(entity.path);
         if (_allowed.contains(path)) {
           continue;
         }

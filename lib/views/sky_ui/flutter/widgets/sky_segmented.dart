@@ -19,10 +19,12 @@ class SkySegmentedControl<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
     return DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.panel,
-        border: Border.all(color: theme.line),
-        borderRadius: BorderRadius.circular(999),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: BorderSide(color: theme.line),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.all(4),
@@ -93,14 +95,13 @@ class _SegmentState extends State<_Segment> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: widget.selected
                   ? theme.accent
                   : _hovered
                   ? theme.panelHover
                   : theme.panel,
-              borderRadius: BorderRadius.circular(999),
-              boxShadow: widget.selected
+              shadows: widget.selected
                   ? [
                       BoxShadow(
                         color: theme.primaryShadow,
@@ -109,6 +110,7 @@ class _SegmentState extends State<_Segment> {
                       ),
                     ]
                   : null,
+              shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(999)),
             ),
             child: AnimatedDefaultTextStyle(
               duration: const Duration(milliseconds: 150),

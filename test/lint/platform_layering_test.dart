@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'sources.dart';
+
 const _platformLibraries = ['rust_api/tray.dart', 'rust_api/window.dart'];
 
 const _platformModules = [
@@ -18,14 +20,6 @@ final _platformImport = RegExp(
 );
 
 Set<String> _closureOfCommonBarrel() {
-  String resolve(String uri, String from) {
-    if (uri.startsWith('package:fl_clash/')) {
-      return 'lib/${uri.substring('package:fl_clash/'.length)}';
-    }
-    if (uri.startsWith('dart:') || uri.startsWith('package:')) return uri;
-    return p.normalize(p.join(p.dirname(from), uri));
-  }
-
   final directive = RegExp(
     r'''^\s*(?:import|export|part)\s+['"]([^'"]+)['"]''',
     multiLine: true,
@@ -39,7 +33,7 @@ Set<String> _closureOfCommonBarrel() {
     final file = File(current);
     if (!file.existsSync()) continue;
     for (final match in directive.allMatches(file.readAsStringSync())) {
-      final next = resolve(match.group(1)!, current);
+      final next = resolveRepositoryImport(match.group(1)!, current);
       if (!reached.add(next)) continue;
       queue.add(next);
     }
@@ -56,7 +50,7 @@ Iterable<File> _dartFilesIn(String root) sync* {
   for (final entity in directory.listSync(recursive: true)) {
     if (entity is File &&
         entity.path.endsWith('.dart') &&
-        !entity.path.contains('/generated/')) {
+        !repositoryPath(entity.path).contains('/generated/')) {
       yield entity;
     }
   }
@@ -85,7 +79,7 @@ void main() {
 
     for (final root in ['lib/common', 'lib/enum', 'lib/models']) {
       for (final file in _dartFilesIn(root)) {
-        final relative = p.relative(file.path);
+        final relative = repositoryPath(file.path);
         if (_platformModules.contains(relative)) {
           continue;
         }
@@ -143,7 +137,7 @@ void main() {
         "import 'package:fl_clash/manager/manager.dart';",
       )) {
         offenders.add(
-          '${p.relative(file.path)} — import the one manager it needs, not the '
+          '${repositoryPath(file.path)} — import the one manager it needs, not the '
           'barrel that reaches every platform manager',
         );
       }

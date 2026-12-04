@@ -118,10 +118,10 @@ class SkyProxiesPage extends StatelessWidget {
                 child: Container(
                   constraints: const BoxConstraints(maxWidth: 400),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: theme.panel,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: theme.shadowCard,
+                    shadows: theme.shadowCard,
+                    shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                   child: Text(fullSummary, style: theme.textStyle(size: 13)),
                 ),
@@ -136,10 +136,8 @@ class SkyProxiesPage extends StatelessWidget {
     final control = _exitIp(theme, exit.ip);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-      decoration: BoxDecoration(
-        borderRadius: _cardRadius,
-        border: Border.all(color: theme.glassBorder),
-        boxShadow: theme.shadowCard,
+      decoration: ShapeDecoration(
+        shadows: theme.shadowCard,
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
@@ -147,6 +145,10 @@ class SkyProxiesPage extends StatelessWidget {
             Color.alphaBlend(theme.glassSpecularTop, theme.glassSurface),
             theme.glassSurface,
           ],
+        ),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: _cardRadius,
+          side: BorderSide(color: theme.glassBorder),
         ),
       ),
       child: LayoutBuilder(
@@ -186,9 +188,9 @@ class SkyProxiesPage extends StatelessWidget {
         builder: (hovered, focused) => Container(
           constraints: const BoxConstraints(minHeight: 30),
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            borderRadius: _pillRadius,
+          decoration: ShapeDecoration(
             color: hovered || focused ? theme.proxySelectionBg : null,
+            shape: const RoundedSuperellipseBorder(borderRadius: _pillRadius),
           ),
           child: Align(
             widthFactor: 1,
@@ -244,16 +246,16 @@ class SkyProxiesPage extends StatelessWidget {
       builder: (hovered, focused) => AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        decoration: BoxDecoration(
-          borderRadius: _cardRadius,
-          border: Border.all(
-            color: active || hovered || focused
-                ? theme.proxySelectionLine
-                : theme.line,
+        decoration: ShapeDecoration(
+          color: active || hovered || focused ? theme.proxySelectionBg : theme.panel,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: _cardRadius,
+            side: BorderSide(
+              color: active || hovered || focused
+                  ? theme.proxySelectionLine
+                  : theme.line,
+            ),
           ),
-          color: active || hovered || focused
-              ? theme.proxySelectionBg
-              : theme.panel,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -624,9 +626,9 @@ class _NodeTile extends StatelessWidget {
                         horizontal: 6,
                         vertical: 1,
                       ),
-                      decoration: BoxDecoration(
+                      decoration: ShapeDecoration(
                         color: theme.neutralBg,
-                        borderRadius: _pillRadius,
+                        shape: const RoundedSuperellipseBorder(borderRadius: _pillRadius),
                       ),
                       child: Text(
                         mult,
@@ -659,16 +661,18 @@ class _NodeTile extends StatelessWidget {
       final highlighted = selected || hovered;
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          borderRadius: _cardRadius,
-          border: Border.all(
-            color: highlighted ? theme.proxySelectionLine : theme.line,
-          ),
+        decoration: ShapeDecoration(
           color: highlighted ? theme.proxySelectionBg : theme.panel,
-          boxShadow: [
+          shadows: [
             ...theme.shadowCard,
             if (focused) BoxShadow(color: theme.accentInk, spreadRadius: 2),
           ],
+          shape: RoundedSuperellipseBorder(
+            borderRadius: _cardRadius,
+            side: BorderSide(
+              color: highlighted ? theme.proxySelectionLine : theme.line,
+            ),
+          ),
         ),
         child: body,
       );
@@ -807,10 +811,10 @@ class _ProxyActionState extends State<_ProxyAction> {
           opacity: animation,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: theme.panel,
-              borderRadius: _pillRadius,
-              boxShadow: theme.shadowCard,
+              shadows: theme.shadowCard,
+              shape: const RoundedSuperellipseBorder(borderRadius: _pillRadius),
             ),
             child: Text(tooltip, style: theme.textStyle(size: 12)),
           ),

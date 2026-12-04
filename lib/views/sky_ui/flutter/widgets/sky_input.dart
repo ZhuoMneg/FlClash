@@ -72,15 +72,15 @@ class _SkyTextFieldState extends State<SkyTextField> {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: theme.panel,
-          border: Border.all(
-            color: focused ? theme.accentInk : theme.lineStrong,
-          ),
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: focused
+          shadows: focused
               ? [BoxShadow(color: theme.focusRing, spreadRadius: 3)]
               : const [],
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: focused ? theme.accentInk : theme.lineStrong),
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -379,8 +379,7 @@ class _SkySelectState<T> extends State<SkySelect<T>> with WidgetsBindingObserver
                   borderRadius: BorderRadius.circular(18),
                   child: Padding(
                     padding: const EdgeInsets.all(6),
-                    child: SingleChildScrollView(
-                      primary: false,
+                    child: PrimaryScrollController.none(child: SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -398,7 +397,7 @@ class _SkySelectState<T> extends State<SkySelect<T>> with WidgetsBindingObserver
                             ),
                         ],
                       ),
-                    ),
+                    )),
                   ),
                 ),
               ),
@@ -496,21 +495,23 @@ class _SkySelectState<T> extends State<SkySelect<T>> with WidgetsBindingObserver
                   horizontal: 12,
                   vertical: 6,
                 ),
-                decoration: BoxDecoration(
+                decoration: ShapeDecoration(
                   color: !enabled
                       ? theme.neutralBg
                       : (_hovering ? theme.panelHover : theme.panel),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: !enabled
-                        ? theme.line
-                        : focused || isOpen || _hovering
-                        ? theme.accentInk
-                        : theme.lineStrong,
-                  ),
-                  boxShadow: enabled && (focused || isOpen)
+                  shadows: enabled && (focused || isOpen)
                       ? [BoxShadow(color: theme.focusRing, spreadRadius: 3)]
                       : const [],
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: !enabled
+                          ? theme.line
+                          : focused || isOpen || _hovering
+                          ? theme.accentInk
+                          : theme.lineStrong,
+                    ),
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -589,13 +590,13 @@ class _SkySelectOptionState extends State<_SkySelectOption> {
           onTap: widget.onTap,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: widget.selected
                   ? theme.tint
                   : active
                   ? theme.panelHover
                   : const Color(0x00000000),
-              borderRadius: BorderRadius.circular(12),
+              shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(12)),
             ),
             child: Row(
               children: [

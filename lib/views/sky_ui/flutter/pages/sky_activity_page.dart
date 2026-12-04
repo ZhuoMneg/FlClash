@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/prism_list.dart';
 
 import '../models/sky_snapshot.dart';
 import '../tokens/sky_theme.dart';
@@ -605,7 +606,6 @@ class _AnchoredActivityListState extends State<_AnchoredActivityList> {
 
   @override
   Widget build(BuildContext context) => CustomScrollView(
-    primary: false,
     controller: _scroll,
     semanticChildCount: widget.count,
     slivers: [
@@ -920,9 +920,8 @@ class _LogsDrawerState extends State<_LogsDrawer> {
                           ),
                         ),
                       )
-                    : ListView.builder(
+                    : PrismListView(
                         controller: _scroll,
-                        primary: false,
                         itemCount: logs.length,
                         itemBuilder: (context, index) {
                           final log = logs[logs.length - 1 - index];

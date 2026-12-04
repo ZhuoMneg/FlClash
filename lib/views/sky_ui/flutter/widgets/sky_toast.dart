@@ -14,11 +14,13 @@ class SkyToast extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
     return DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.panel,
-        border: Border.all(color: theme.lineStrong),
-        borderRadius: BorderRadius.circular(999),
-        boxShadow: theme.shadowCard,
+        shadows: theme.shadowCard,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: BorderSide(color: theme.lineStrong),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),

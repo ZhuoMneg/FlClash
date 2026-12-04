@@ -26,9 +26,9 @@ class SkyChip extends StatelessWidget {
       SkyChipTone.bad => (theme.bad, theme.badBg),
     };
     return DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(999),
+        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(999)),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),

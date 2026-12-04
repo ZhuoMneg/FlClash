@@ -63,19 +63,9 @@ class _SkySwitchState extends State<SkySwitch> {
             duration: const Duration(milliseconds: 180),
             width: 42,
             height: 24,
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: track,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: !enabled
-                    ? theme.lineStrong
-                    : _focused
-                    ? theme.accentInk
-                    : widget.value
-                    ? const Color(0x00000000)
-                    : theme.switchBorder,
-              ),
-              boxShadow: active
+              shadows: active
                   ? [
                       BoxShadow(
                         color: theme.switchShadow,
@@ -85,20 +75,32 @@ class _SkySwitchState extends State<SkySwitch> {
                       ),
                     ]
                   : null,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.circular(999),
+                side: BorderSide(
+                  color: !enabled
+                      ? theme.lineStrong
+                      : _focused
+                      ? theme.accentInk
+                      : widget.value
+                      ? const Color(0x00000000)
+                      : theme.switchBorder,
+                ),
+              ),
             ),
             child: Stack(
               children: [
                 if (active)
                   Positioned.fill(
                     child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(999),
+                      decoration: ShapeDecoration(
                         gradient: const LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.center,
                           colors: [Color(0x42ffffff), Color(0x00ffffff)],
                           stops: [0, 0.25],
                         ),
+                        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(999)),
                       ),
                     ),
                   ),

@@ -5,6 +5,7 @@ import 'package:fl_clash/ui/qr_matrix.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/prism_list.dart';
 
 import '../models/sky_snapshot.dart';
 import '../tokens/sky_theme.dart';
@@ -1799,7 +1800,7 @@ class _YamlDrawerState extends State<_YamlDrawer> {
                       constraints.maxWidth,
                       _codeWidth + _gutterWidth + 25,
                     ),
-                    child: ListView.builder(
+                    child: PrismListView(
                       controller: _vertical,
                       padding: const EdgeInsets.all(12),
                       itemCount: _lines.length,

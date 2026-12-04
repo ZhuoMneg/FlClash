@@ -14,12 +14,14 @@ class SkyProgressBar extends StatelessWidget {
       value: '${(value.clamp(0.0, 1.0) * 100).round()}%',
       child: Container(
         height: 7,
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: theme.panel,
-          border: Border.all(color: theme.line),
-          borderRadius: BorderRadius.circular(999),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(999),
+            side: BorderSide(color: theme.line),
+          ),
         ),
-        child: ClipRRect(
+        child: ClipRSuperellipse(
           borderRadius: BorderRadius.circular(999),
           child: LayoutBuilder(
             builder: (context, constraints) => Align(
@@ -28,11 +30,9 @@ class SkyProgressBar extends StatelessWidget {
                 duration: const Duration(milliseconds: 300),
                 curve: Curves.ease,
                 width: constraints.maxWidth * value.clamp(0.0, 1.0),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(999),
-                  gradient: LinearGradient(
-                    colors: [theme.accent, theme.accent2],
-                  ),
+                decoration: ShapeDecoration(
+                  gradient: LinearGradient(colors: [theme.accent, theme.accent2]),
+                  shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(999)),
                 ),
               ),
             ),
@@ -52,10 +52,12 @@ class SkyDividerList extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = SkyTheme.of(context);
     return Container(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.panel,
-        border: Border.all(color: theme.line),
-        borderRadius: BorderRadius.circular(SkyThemeData.radiusSm),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(SkyThemeData.radiusSm),
+          side: BorderSide(color: theme.line),
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(

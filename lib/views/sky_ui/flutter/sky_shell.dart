@@ -48,12 +48,11 @@ class SkyShell extends StatelessWidget {
             : EdgeInsets.fromLTRB(32, 24 + topExtra, 32, 32);
         final content = KeyedSubtree(
           key: ValueKey(destination),
-          child: SingleChildScrollView(
+          child: PrimaryScrollController.none(child: SingleChildScrollView(
             key: const ValueKey('sky-main-scroll'),
-            primary: false,
             padding: pagePadding,
             child: child,
-          ),
+          )),
         );
         final dock = _Dock(
           destination: destination,
@@ -328,10 +327,10 @@ class _NavigationItemState extends State<_NavigationItem> {
     final tile = Container(
       width: widget.narrow ? 24 : 32,
       height: widget.narrow ? 24 : 32,
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: active ? theme.panel : theme.tint,
-        borderRadius: BorderRadius.circular(13),
-        boxShadow: active ? theme.shadowCard : null,
+        shadows: active ? theme.shadowCard : null,
+        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(13)),
       ),
       alignment: Alignment.center,
       child: SkyIcon(icon, size: 20, color: active ? theme.accentInk : color),
@@ -365,7 +364,7 @@ class _NavigationItemState extends State<_NavigationItem> {
             padding: widget.narrow
                 ? const EdgeInsets.symmetric(horizontal: 1, vertical: 5)
                 : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: active ? null : (_hovered ? theme.panelHover : null),
               gradient: active
                   ? LinearGradient(
@@ -374,15 +373,17 @@ class _NavigationItemState extends State<_NavigationItem> {
                       colors: [theme.tintStrong, theme.tint],
                     )
                   : null,
-              borderRadius: BorderRadius.circular(999),
+              shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(999)),
             ),
-            foregroundDecoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(999),
-              border: _focused
-                  ? Border.all(color: theme.accentInk, width: 2)
-                  : (active && theme.isLight
-                        ? Border.all(color: theme.activeNavLine)
-                        : null),
+            foregroundDecoration: ShapeDecoration(
+              shape: RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.circular(999),
+                side: _focused
+                    ? BorderSide(color: theme.accentInk, width: 2)
+                    : (active && theme.isLight
+                          ? BorderSide(color: theme.activeNavLine)
+                          : BorderSide.none),
+              ),
             ),
             child: widget.narrow
                 ? Column(

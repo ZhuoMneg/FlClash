@@ -371,7 +371,7 @@ void main() {
     expect(tester.widget<SkyButton>(_key(_testKey)).onPressed, isNotNull);
   });
 
-  testWidgets('empty groups and single-column nodes fit a 480px viewport', (
+  testWidgets('empty groups and single-column nodes fit a 480 dp viewport', (
     tester,
   ) async {
     _size(tester, const Size(480, 800));
