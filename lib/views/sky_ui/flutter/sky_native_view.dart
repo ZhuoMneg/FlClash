@@ -96,6 +96,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
 
   final _scriptChanges = ValueNotifier<int>(0);
   late final _bridge = SkyUiBridge(ref, context);
+  OutboundIpProbe? _outboundProbe;
   late SkyDestination _destination;
   SkySnapshotData _snapshot = SkySnapshotData.empty;
   late final Timer _timer;
@@ -122,6 +123,11 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
   void didUpdateWidget(SkyNativeView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.snapshotOverride != widget.snapshotOverride) {
+      if (oldWidget.snapshotOverride != null &&
+          widget.snapshotOverride == null) {
+        _snapshotState = _SnapshotState.waiting;
+      }
+      _syncOutboundProbe();
       _syncSnapshot(enterPage: true, rebuild: false);
     }
   }
@@ -179,6 +185,21 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
 
   void _refreshSnapshot() => _syncSnapshot();
 
+  void _syncOutboundProbe() {
+    final shouldWatch = _hasBridgeSnapshot && !ref.read(safeModeProvider);
+    if (shouldWatch && _outboundProbe == null) {
+      final probe = ref.read(outboundIpProbeProvider.notifier);
+      _outboundProbe = probe;
+      probe.watch(routedOutbound);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_outboundProbe, probe)) _scheduleRefresh();
+      });
+    } else if (!shouldWatch && _outboundProbe != null) {
+      _outboundProbe!.unwatch(routedOutbound);
+      _outboundProbe = null;
+    }
+  }
+
   void _syncSnapshot({bool enterPage = false, bool rebuild = true}) {
     if (!mounted) return;
     final wasReady = _hasBridgeSnapshot;
@@ -199,6 +220,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
     } else {
       apply();
     }
+    _syncOutboundProbe();
     if (!_hasBridgeSnapshot) return;
     if (enterPage || !wasReady) {
       _loadProxyFavorites();
@@ -503,6 +525,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
 
   @override
   void dispose() {
+    _outboundProbe?.unwatch(routedOutbound);
     _timer.cancel();
     _scriptChanges.dispose();
     super.dispose();
@@ -510,6 +533,7 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(safeModeProvider, (_, _) => _syncOutboundProbe());
     final appearance = ref.watch(skyAppearanceProvider);
     final theme = SkyThemeData.fromAppearance(appearance);
     if (_hasBridgeSnapshot) {

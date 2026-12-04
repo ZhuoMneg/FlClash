@@ -1,3 +1,14 @@
+import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/outbound_ip.dart';
+import 'package:fl_clash/providers/routed_probe.dart';
+import 'package:fl_clash/state.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/views/sky_ui/flutter/models/sky_snapshot.dart';
 import 'package:fl_clash/views/sky_ui/flutter/pages/sky_overview_page.dart';
@@ -8,6 +19,40 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _MockCore extends Mock implements CoreHandlerInterface {}
+
+void _restorePackageInfo() {
+  PackageInfo previous;
+  try {
+    previous = globalState.packageInfo;
+  } catch (_) {
+    previous = PackageInfo(
+      appName: '',
+      packageName: '',
+      version: '',
+      buildNumber: '',
+    );
+  }
+  addTearDown(() => globalState.packageInfo = previous);
+}
+
+class _RecordingProbe extends OutboundIpProbe {
+  int watches = 0;
+  int unwatches = 0;
+
+  @override
+  void watch(String target) {
+    watches++;
+    super.watch(target);
+  }
+
+  @override
+  void unwatch(String target) {
+    unwatches++;
+    super.unwatch(target);
+  }
+}
 
 Map<String, Object?> _snapshot({bool running = true, bool ready = true}) => {
   'coreStatus': running ? 'connected' : 'disconnected',
@@ -352,5 +397,230 @@ void main() {
     final takeover = tester.getRect(_key('sky-overview-takeover'));
     expect(takeover.top, greaterThanOrEqualTo(traffic.bottom));
     expect(tester.takeException(), isNull);
+  });
+  testWidgets('bridge-backed native view starts the real routed IP probe', (
+    tester,
+  ) async {
+    await _prepare(tester);
+    _restorePackageInfo();
+    registerFallbackValue(const OutboundIpParams(timeout: 0));
+    globalState.packageInfo = PackageInfo(
+      appName: 'test',
+      packageName: 'test',
+      version: '1',
+      buildNumber: '1',
+    );
+    final core = _MockCore();
+    final probe = _RecordingProbe();
+    when(() => core.outboundIp(any())).thenAnswer(
+      (_) async => const OutboundIpResult(
+        url: 'https://www.cloudflare.com/cdn-cgi/trace',
+        body: 'ip=203.0.113.77\nloc=US\n',
+        coreEpoch: 1,
+        routeVersion: 1,
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        safeModeProvider.overrideWithValue(false),
+        outboundIpProbeProvider.overrideWith(() => probe),
+        coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+        routeTrackerProvider.overrideWithBuild(
+          (_, _) => const RouteState(
+            coreEpoch: 1,
+            routeVersion: 1,
+            hostEpoch: 1,
+            proxied: true,
+            synced: true,
+            live: true,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(runTimeProvider.notifier).value = 1000;
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xffffffff),
+        builder: (_, _) => UncontrolledProviderScope(
+          container: container,
+          child: const SkyNativeView(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+      container.read(outboundIpProbeProvider).entryOf(routedOutbound).phase,
+      ProbePhase.fresh,
+    );
+    expect(find.text('203.0.113.77'), findsOneWidget);
+    verify(() => core.outboundIp(any())).called(1);
+    expect(probe.watches, 1);
+    await tester.pump(const Duration(seconds: 3));
+    expect(probe.watches, 1);
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xffffffff),
+        builder: (_, _) => UncontrolledProviderScope(
+          container: container,
+          child: SkyNativeView(snapshotOverride: () => _snapshot()),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(probe.unwatches, 1);
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xffffffff),
+        builder: (_, _) => UncontrolledProviderScope(
+          container: container,
+          child: const SkyNativeView(),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(probe.watches, 2);
+    await tester.pumpWidget(const SizedBox());
+    expect(probe.unwatches, 2);
+  });
+  testWidgets('late bridge starts once and failed lookup offers retry', (
+    tester,
+  ) async {
+    await _prepare(tester);
+    _restorePackageInfo();
+    registerFallbackValue(const OutboundIpParams(timeout: 0));
+    PackageInfo info(String version) => PackageInfo(
+      appName: 'test',
+      packageName: 'test',
+      version: version,
+      buildNumber: '1',
+    );
+    globalState.packageInfo = info('');
+    final core = _MockCore();
+    final probe = _RecordingProbe();
+    var requests = 0;
+    when(() => core.outboundIp(any())).thenAnswer((_) async {
+      requests++;
+      if (requests == 1) {
+        return const OutboundIpResult(
+          error: 'timeout',
+          coreEpoch: 1,
+          routeVersion: 1,
+        );
+      }
+      return const OutboundIpResult(
+        url: 'https://www.cloudflare.com/cdn-cgi/trace',
+        body: 'ip=203.0.113.78\nloc=US\n',
+        coreEpoch: 1,
+        routeVersion: 1,
+      );
+    });
+    final container = ProviderContainer(
+      overrides: [
+        safeModeProvider.overrideWithValue(false),
+        outboundIpProbeProvider.overrideWith(() => probe),
+        coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+        routeTrackerProvider.overrideWithBuild(
+          (_, _) => const RouteState(
+            coreEpoch: 1,
+            routeVersion: 1,
+            hostEpoch: 1,
+            proxied: true,
+            synced: true,
+            live: true,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(runTimeProvider.notifier).value = 1000;
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xffffffff),
+        builder: (_, _) => UncontrolledProviderScope(
+          container: container,
+          child: SkyNativeView(snapshotOverride: () => _snapshot()),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(probe.watches, 0);
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xffffffff),
+        builder: (_, _) => UncontrolledProviderScope(
+          container: container,
+          child: const SkyNativeView(),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(probe.watches, 0);
+    expect(requests, 0);
+    globalState.packageInfo = info('1');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(probe.watches, 1);
+    expect(
+      container.read(outboundIpProbeProvider).entryOf(routedOutbound).phase,
+      ProbePhase.failed,
+      reason: 'requests=$requests',
+    );
+    expect(find.text('查询失败'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sky-overview-refresh-exit')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('203.0.113.78'), findsOneWidget);
+    expect(requests, 2);
+    await tester.pumpWidget(const SizedBox());
+    expect(probe.unwatches, 1);
+  });
+
+  testWidgets('safe mode never watches a real outbound probe', (tester) async {
+    await _prepare(tester);
+    _restorePackageInfo();
+    registerFallbackValue(const OutboundIpParams(timeout: 0));
+    globalState.packageInfo = PackageInfo(
+      appName: 'test',
+      packageName: 'test',
+      version: '1',
+      buildNumber: '1',
+    );
+    final core = _MockCore();
+    final probe = _RecordingProbe();
+    final container = ProviderContainer(
+      overrides: [
+        safeModeProvider.overrideWithValue(true),
+        outboundIpProbeProvider.overrideWith(() => probe),
+        coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+        routeTrackerProvider.overrideWithBuild(
+          (_, _) => const RouteState(
+            coreEpoch: 1,
+            routeVersion: 1,
+            hostEpoch: 1,
+            proxied: true,
+            synced: true,
+            live: true,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xffffffff),
+        builder: (_, _) => UncontrolledProviderScope(
+          container: container,
+          child: const SkyNativeView(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(probe.watches, 0);
+    verifyNever(() => core.outboundIp(any()));
+    await tester.pumpWidget(const SizedBox());
+    expect(probe.unwatches, 0);
   });
 }
