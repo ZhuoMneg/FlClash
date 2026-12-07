@@ -56,7 +56,7 @@ git submodule status --recursive
 | Rust | rustup stable，Windows x64 使用 `x86_64-pc-windows-msvc` |
 | Visual Studio 2022 / Build Tools | Desktop development with C++、MSVC、Windows SDK 和 C++ CMake 工具 |
 | Git for Windows | 支持子模块，Git shell 也用于部分 Windows 测试 |
-| Inno Setup 6 | 生成安装版 EXE，`ISCC.exe` 所在目录加入 PATH 或设置 `INNO_SETUP_PATH` |
+| Inno Setup 6.3 或更新版本 | 生成安装版 EXE，`ISCC.exe` 所在目录加入 PATH 或设置 `INNO_SETUP_PATH` |
 
 Core 正式构建由 hook 设置 `CGO_ENABLED=0`。Go 的 race 测试另需支持 CGO 的 C 编译器。打包入口使用 Dart 实现，Windows 安装包通过 Inno Setup 生成。
 
