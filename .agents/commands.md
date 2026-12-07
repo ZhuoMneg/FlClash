@@ -147,26 +147,23 @@ Localizations in `lib/l10n/` come from the ARB files in `arb/` through Flutter's
 flutter gen-l10n
 ```
 
-Tray and Windows app icons are generated, not hand-edited. `assets_source/images/icon/*.svg` is
-the source for Unix and macOS; the full script needs `rsvg-convert` (librsvg) on `PATH`:
+Regenerate the Windows, Unix and macOS tray icons with `rsvg-convert` (librsvg) or `resvg` on `PATH`:
 
 ```bash
-dart run tool/generate_status_icons.dart
+dart tool/generate_status_icons.dart --tray-only
+dart tool/generate_status_icons.dart --tray-only --resvg <path-to-resvg>
 ```
 
-It writes the tray PNGs with Flutter `2.0x/`–`4.0x/` resolution variants to `assets/images/tray/unix/`,
-multi-size tray `.ico` files to `assets/images/tray/windows/`, and `windows/runner/resources/app_icon.ico`
-from `assets/images/icon.png`. On Windows, `status_2` uses `assets/images/icon_transparent.svg`;
-`status_1` and `status_3` use its ring geometry in `assets_source/images/icon/windows/`. Regenerate only these
-three with `dart tool/generate_status_icons.dart --windows-only --resvg <path-to-resvg>` (resvg 0.50.0).
-Unix `status_1`–`status_3` use the original glyph. macOS draws its menu bar icon as a template by default,
-where color is lost: `status_1` renders the bare logo from `assets_source/images/icon/glyph.svg` and `status_4`
-reuses `status_4.svg`, both recolored to black into `assets/images/tray/macos/`; the sources keep their colors.
-With the tray menu's monochrome icon turned off, macOS loads the color PNGs from `assets/images/tray/unix/`.
-`glyph.svg` is also the geometry of the Android notification drawables
-`android/service/src/main/res/drawable/ic.xml` and `ic_service.xml`; change them together. `pubspec.yaml` declares the three tray directories with `platforms:` so each
-build only bundles the formats its tray loads; a new status icon needs a source SVG and an entry in the
-script's `statusIconNames`, nothing in `pubspec.yaml`.
+Windows ICOs and Unix color PNGs share `assets_source/images/icon/status_1.svg` through `status_4.svg`.
+The ICOs in `assets/images/tray/windows/` contain 16, 20, 24, 32, 40, 48 and 64 px frames. The PNGs in
+`assets/images/tray/unix/` and `assets/images/tray/macos/` come in 18, 36, 54 and 72 px sizes, with Flutter
+resolution variants in `2.0x/` through `4.0x/`. macOS templates use `glyph.svg` for `status_1` and `status_4.svg`
+for `status_4`. The generator removes the highlights and renders both templates in black. When monochrome
+icons are disabled on macOS, it loads the Unix color PNGs.
+
+`--windows-only` regenerates the four Windows tray ICOs. Running without either scope flag also regenerates
+`windows/runner/resources/app_icon.ico` from `assets/images/icon.png`. `pubspec.yaml` declares the three tray
+directories with `platforms:` so each build bundles the formats its tray loads.
 
 ## Testing
 

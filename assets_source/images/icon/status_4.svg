@@ -1,12 +1,37 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Glyph: Material Symbols "bug_report" (Rounded, filled), Apache License 2.0 -->
-<svg width="108" height="108" viewBox="100 -854 760 760" xmlns="http://www.w3.org/2000/svg">
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
   <title>status_4</title>
   <defs>
-    <linearGradient id="bug-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F59E0B"/>
-      <stop offset="100%" stop-color="#EA580C"/>
+    <linearGradient id="r1" x1="48" y1="86" x2="326" y2="312" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#D97706"/>
+      <stop offset="0.55" stop-color="#EA580C"/>
+      <stop offset="1" stop-color="#F97316"/>
+    </linearGradient>
+    <linearGradient id="r2" x1="186" y1="200" x2="464" y2="426" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F59E0B"/>
+      <stop offset="0.55" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#FCD34D"/>
+    </linearGradient>
+    <linearGradient id="s1" x1="187" y1="54" x2="187" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.80"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="s2" x1="325" y1="168" x2="325" y2="324" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.80"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="dot" x1="365" y1="365" x2="485" y2="485" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF5A4E"/>
+      <stop offset="1" stop-color="#DC2626"/>
     </linearGradient>
   </defs>
-  <path fill="url(#bug-grad)" d="M480-120q-65.37 0-121.18-31Q303-182 276-240h-86q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h62q-7-26-7-52.67V-406h-56q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h56q0-29 .5-57.5T254-580h-64q-12.75 0-21.37-8.68-8.63-8.67-8.63-21.5 0-12.82 8.63-21.32 8.62-8.5 21.37-8.5h90q14-28 37-49t51-35l-57-56q-8-8-8-19.79 0-11.78 8.42-20.35 7.72-7.86 19.65-7.86t19.93 8l74 74q27.67-10 56.34-10Q510-756 538-746l74-74q8-8 19.79-8 11.78 0 20.35 8.42 7.86 7.72 7.86 19.65T652-780l-56 56q28 14 49.4 35.67Q666.8-666.67 683-640h88q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5h-65q9 28 8.5 56.67-.5 28.66-.5 57.33h57q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5h-57q0 27 .5 53.5T708-300h63q12.75 0 21.38 8.68 8.62 8.67 8.62 21.5 0 12.82-8.62 21.32-8.63 8.5-21.38 8.5h-86q-26 59-82.45 89.5Q546.11-120 480-120Zm-50-200h100q12.75 0 21.38-8.68 8.62-8.67 8.62-21.5 0-12.82-8.62-21.32-8.63-8.5-21.38-8.5H430q-12.75 0-21.37 8.68-8.63 8.67-8.63 21.5 0 12.82 8.63 21.32 8.62 8.5 21.37 8.5Zm0-173h100q12.75 0 21.38-8.68 8.62-8.67 8.62-21.5 0-12.82-8.62-21.32-8.63-8.5-21.38-8.5H430q-12.75 0-21.37 8.68-8.63 8.67-8.63 21.5 0 12.82 8.63 21.32 8.62 8.5 21.37 8.5Z"/>
+  <path d="M 246,312 H 274 A 52,52 0 0 0 326,260 V 138 A 52,52 0 0 0 274,86 H 100 A 52,52 0 0 0 48,138 V 260 A 52,52 0 0 0 100,312 H 126"
+    fill="none" stroke="url(#r1)" stroke-width="64" stroke-linecap="butt"/>
+  <path d="M 246,312 H 274 A 52,52 0 0 0 326,260 V 138 A 52,52 0 0 0 274,86 H 100 A 52,52 0 0 0 48,138 V 260 A 52,52 0 0 0 100,312 H 126"
+    fill="none" stroke="url(#s1)" stroke-width="64" stroke-linecap="butt" opacity="0.18"/>
+  <path d="M 386,200 H 412 A 52,52 0 0 1 464,252 V 374 A 52,52 0 0 1 412,426 H 238 A 52,52 0 0 1 186,374 V 252 A 52,52 0 0 1 238,200 H 266"
+    fill="none" stroke="url(#r2)" stroke-width="64" stroke-linecap="butt"/>
+  <path d="M 386,200 H 412 A 52,52 0 0 1 464,252 V 374 A 52,52 0 0 1 412,426 H 238 A 52,52 0 0 1 186,374 V 252 A 52,52 0 0 1 238,200 H 266"
+    fill="none" stroke="url(#s2)" stroke-width="64" stroke-linecap="butt" opacity="0.18"/>
+  <circle cx="426" cy="426" r="76" fill="url(#dot)"/>
 </svg>

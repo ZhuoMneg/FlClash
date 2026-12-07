@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:args/args.dart';
+
 import 'src/icons/ico.dart';
 
 const sourceDir = 'assets_source/images/icon';
@@ -12,60 +14,47 @@ const macosStatusIconSources = {
   'status_1': '$sourceDir/glyph.svg',
   'status_4': '$sourceDir/status_4.svg',
 };
-const windowsStatusIconSources = {
-  'status_1': '$sourceDir/windows/status_1.svg',
-  'status_2': 'assets/images/icon_transparent.svg',
-  'status_3': '$sourceDir/windows/status_3.svg',
-};
 const trayBaseSize = 18;
 const trayScales = [1, 2, 3, 4];
 const appIconSource = 'assets/images/icon.png';
 const appIconOutput = 'windows/runner/resources/app_icon.ico';
 
 Future<void> main(List<String> args) async {
-  final bool windowsOnly;
-  final String? resvgPath;
-  switch (args) {
-    case []:
-      windowsOnly = false;
-      resvgPath = null;
-    case ['--windows-only']:
-      windowsOnly = true;
-      resvgPath = null;
-    case ['--windows-only', '--resvg', final path] when path.isNotEmpty:
-      windowsOnly = true;
-      resvgPath = path;
-    default:
-      stderr.writeln(
-        'Usage: dart tool/generate_status_icons.dart [--windows-only [--resvg path]]',
+  final parser = ArgParser()
+    ..addFlag('tray-only', negatable: false)
+    ..addFlag('windows-only', negatable: false)
+    ..addOption('resvg');
+  final ArgResults options;
+  try {
+    options = parser.parse(args);
+    if (options.rest.isNotEmpty || options.option('resvg') == '') {
+      throw const FormatException('Invalid icon generator arguments');
+    }
+  } on FormatException catch (error) {
+    stderr
+      ..writeln(error.message)
+      ..writeln(
+        'Usage: dart tool/generate_status_icons.dart '
+        '[--tray-only | --windows-only] [--resvg <path>]',
       );
-      exitCode = 1;
-      return;
+    exitCode = 1;
+    return;
   }
-  final rsvgConvert = resvgPath ?? await _findExecutable('rsvg-convert');
-  if (rsvgConvert == null) {
-    stderr.writeln(
-      'rsvg-convert is required. Install librsvg before generating icons.',
-    );
+  final windowsOnly = options.flag('windows-only');
+  final resvgPath = options.option('resvg');
+  final rsvgConvert = resvgPath == null
+      ? await _findExecutable('rsvg-convert')
+      : null;
+  final executable = resvgPath ?? rsvgConvert ?? await _findExecutable('resvg');
+  if (executable == null) {
+    stderr.writeln('Install rsvg-convert or resvg, or pass --resvg <path>.');
     exitCode = 1;
     return;
   }
 
-  await Directory(icoOutputDir).create(recursive: true);
   final tempDir = await Directory.systemTemp.createTemp('status_icons_');
-  final renderer = _Renderer(rsvgConvert, tempDir, resvg: resvgPath != null);
+  final renderer = _Renderer(executable, tempDir, resvg: rsvgConvert == null);
   try {
-    if (windowsOnly) {
-      for (final entry in windowsStatusIconSources.entries) {
-        await _writeIco(
-          renderer,
-          File(entry.value),
-          File('$icoOutputDir/${entry.key}.ico'),
-          sizes: trayIcoSizes,
-        );
-      }
-      return;
-    }
     for (final name in statusIconNames) {
       final source = File('$sourceDir/$name.svg');
       if (!source.existsSync()) {
@@ -73,14 +62,17 @@ Future<void> main(List<String> args) async {
         exitCode = 1;
         return;
       }
-      await _writeTrayVariants(renderer, source, name, pngOutputDir);
+      if (!windowsOnly) {
+        await _writeTrayVariants(renderer, source, name, pngOutputDir);
+      }
       await _writeIco(
         renderer,
-        File(windowsStatusIconSources[name] ?? source.path),
+        source,
         File('$icoOutputDir/$name.ico'),
         sizes: trayIcoSizes,
       );
     }
+    if (windowsOnly) return;
     for (final MapEntry(key: name, value: path)
         in macosStatusIconSources.entries) {
       final source = File(path);
@@ -96,8 +88,13 @@ Future<void> main(List<String> args) async {
         macosOutputDir,
       );
     }
-    final appIcon = await renderer.wrapRaster(File(appIconSource));
-    await _writeIco(renderer, appIcon, File(appIconOutput));
+    if (!options.flag('tray-only')) {
+      final appIcon = await renderer.wrapRaster(File(appIconSource));
+      await _writeIco(renderer, appIcon, File(appIconOutput));
+    }
+  } on ProcessException catch (error) {
+    stderr.writeln(error.message);
+    exitCode = error.errorCode == 0 ? 1 : error.errorCode;
   } finally {
     if (tempDir.existsSync()) {
       await tempDir.delete(recursive: true);
@@ -138,7 +135,7 @@ Future<void> _writeIco(
 }
 
 Future<String?> _findExecutable(String executable) async {
-  final result = await Process.run(Platform.isWindows ? 'where' : 'which', [
+  final result = await Process.run(Platform.isWindows ? 'where.exe' : 'which', [
     executable,
   ]);
   if (result.exitCode != 0) {
@@ -148,16 +145,16 @@ Future<String?> _findExecutable(String executable) async {
 }
 
 class _Renderer {
-  _Renderer(this.rsvgConvert, this.tempDir, {this.resvg = false});
+  _Renderer(this.executable, this.tempDir, {required this.resvg});
 
-  final String rsvgConvert;
+  final String executable;
   final Directory tempDir;
   final bool resvg;
   int _sequence = 0;
 
   Future<Uint8List> render(File source, int size) async {
     final output = File('${tempDir.path}/${_sequence++}-$size.png');
-    final result = await Process.run(rsvgConvert, [
+    final args = [
       '-w',
       '$size',
       '-h',
@@ -165,12 +162,15 @@ class _Renderer {
       if (!resvg) ...['-o', output.path],
       source.path,
       if (resvg) output.path,
-    ]);
+    ];
+    final result = await Process.run(executable, args);
     if (result.exitCode != 0) {
-      stderr
-        ..writeln('Failed to render ${source.path} at ${size}px')
-        ..writeln(result.stderr);
-      exit(result.exitCode);
+      throw ProcessException(
+        executable,
+        args,
+        'Failed to render ${source.path} at ${size}px\n${result.stderr}',
+        result.exitCode,
+      );
     }
     return output.readAsBytes();
   }
@@ -193,10 +193,15 @@ class _Renderer {
   Future<File> monochrome(File source) async {
     final copy = File('${tempDir.path}/mono-${_basename(source)}');
     await copy.writeAsString(
-      (await source.readAsString()).replaceAllMapped(
-        RegExp(r'\b(fill|stroke)="(?!none")[^"]*"'),
-        (match) => '${match[1]}="#000000"',
-      ),
+      (await source.readAsString())
+          .replaceAll(
+            RegExp(r'<path\b[^>]*\bstroke="url\(#s[12]\)"[^>]*/>'),
+            '',
+          )
+          .replaceAllMapped(
+            RegExp(r'\b(fill|stroke)="(?!none")[^"]*"'),
+            (match) => '${match[1]}="#000000"',
+          ),
     );
     return copy;
   }

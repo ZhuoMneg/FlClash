@@ -1,24 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- glyph.svg's geometry; the state shows only in the colors. -->
-<svg width="240" height="240" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
   <title>status_2</title>
   <defs>
-    <linearGradient id="top" x1="0" y1="8.31" x2="0" y2="124.11" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#726BF1"/>
-      <stop offset="1" stop-color="#5B5EE1"/>
+    <linearGradient id="r1" x1="48" y1="86" x2="326" y2="312" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0E5AE8"/>
+      <stop offset="0.55" stop-color="#1473F6"/>
+      <stop offset="1" stop-color="#268BFF"/>
     </linearGradient>
-    <linearGradient id="mid" x1="0" y1="96.53" x2="0" y2="177.59" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#4183F2"/>
-      <stop offset="1" stop-color="#1C76E0"/>
+    <linearGradient id="r2" x1="186" y1="200" x2="464" y2="426" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#35A4FF"/>
+      <stop offset="0.55" stop-color="#52BEFF"/>
+      <stop offset="1" stop-color="#7CD6FF"/>
     </linearGradient>
-    <linearGradient id="dot" x1="0" y1="184.76" x2="0" y2="231.08" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#66B6F4"/>
-      <stop offset="1" stop-color="#4FA8E1"/>
+    <linearGradient id="s1" x1="187" y1="54" x2="187" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.80"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="s2" x1="325" y1="168" x2="325" y2="324" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.80"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <g stroke-width="46.32" stroke-linecap="round">
-    <line x1="59.68" y1="100.95" x2="180.02" y2="31.47" stroke="url(#top)"/>
-    <line x1="90.56" y1="154.43" x2="150.74" y2="119.69" stroke="url(#mid)"/>
-  </g>
-  <circle cx="121.44" cy="207.92" r="23.16" fill="url(#dot)"/>
+  <path d="M 246,312 H 274 A 52,52 0 0 0 326,260 V 138 A 52,52 0 0 0 274,86 H 100 A 52,52 0 0 0 48,138 V 260 A 52,52 0 0 0 100,312 H 126"
+    fill="none" stroke="url(#r1)" stroke-width="64" stroke-linecap="butt"/>
+  <path d="M 246,312 H 274 A 52,52 0 0 0 326,260 V 138 A 52,52 0 0 0 274,86 H 100 A 52,52 0 0 0 48,138 V 260 A 52,52 0 0 0 100,312 H 126"
+    fill="none" stroke="url(#s1)" stroke-width="64" stroke-linecap="butt" opacity="0.18"/>
+  <path d="M 386,200 H 412 A 52,52 0 0 1 464,252 V 374 A 52,52 0 0 1 412,426 H 238 A 52,52 0 0 1 186,374 V 252 A 52,52 0 0 1 238,200 H 266"
+    fill="none" stroke="url(#r2)" stroke-width="64" stroke-linecap="butt"/>
+  <path d="M 386,200 H 412 A 52,52 0 0 1 464,252 V 374 A 52,52 0 0 1 412,426 H 238 A 52,52 0 0 1 186,374 V 252 A 52,52 0 0 1 238,200 H 266"
+    fill="none" stroke="url(#s2)" stroke-width="64" stroke-linecap="butt" opacity="0.18"/>
 </svg>
