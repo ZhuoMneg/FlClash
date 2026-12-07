@@ -8,6 +8,8 @@ import 'model.dart';
 import 'transport.dart';
 
 abstract interface class DesktopCoreLifecycleController {
+  CoreProcessOwner? get processOwner;
+
   Stream<DesktopCoreFailure> get crashEvents;
 
   Future<CoreLifecycleResult> start();
@@ -102,6 +104,12 @@ final class DesktopCoreLifecycle implements DesktopCoreLifecycleController {
   }
 
   DesktopCoreState get state => _state;
+
+  @override
+  CoreProcessOwner? get processOwner => switch (_core) {
+    _Live(:final session) => session.owner,
+    _ => null,
+  };
 
   Stream<DesktopCoreState> get states => _states.stream;
 

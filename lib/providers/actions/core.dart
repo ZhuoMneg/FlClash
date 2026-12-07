@@ -126,6 +126,13 @@ class CoreAction extends _$CoreAction {
       ref.read(coreStatusProvider.notifier).value = CoreStatus.connecting;
       authorizedNow = await setup._authorizeTunBeforeRestart();
       final result = await restartLifecycle();
+      if (result.outcome != CoreLifecycleOutcome.superseded &&
+          system.hasHelperService &&
+          !ref.read(safeModeProvider) &&
+          ref.read(patchClashConfigProvider).tun.enable &&
+          result.session?.owner == CoreProcessOwner.direct) {
+        setup._failTunAuthorization();
+      }
       if (!await _applyLifecycleResult(result, statusFirst: true)) {
         return false;
       }

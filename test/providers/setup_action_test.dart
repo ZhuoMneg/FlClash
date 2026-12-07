@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/core/spill.dart';
@@ -196,6 +197,9 @@ void main() {
         profilesProvider.overrideWith(TestProfiles.new),
         setupActionProvider.overrideWith(() => action),
         commonActionProvider.overrideWith(TestCommonAction.new),
+        coreHandlerProvider.overrideWithValue(
+          CoreController.scoped(_MockCoreHandlerInterface()),
+        ),
       ],
     );
     globalState.container = container;
@@ -366,6 +370,41 @@ void main() {
       expect(container.read(runTimeProvider), isNull);
       expect(container.read(runningVpnOptionsProvider), isNull);
     });
+
+    test(
+      'TUN start failure leaves listening enabled and rolls TUN back',
+      () async {
+        loadAppLocalizations(const Locale('en'));
+        markInitialized();
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update((state) => state.copyWith.tun(enable: true));
+        container.read(authorizedTunEnableProvider.notifier).value =
+            TunAuthorizationState.authorized;
+        action.coreRunningException = const CoreMethodException(
+          code: 'tun_start_failed',
+          message: 'Failed to start TUN adapter',
+        );
+        final messages = <String>[];
+        final previous = dialogs.presentBanner;
+        dialogs.presentBanner = (text, _, _) {
+          messages.add(text);
+          return true;
+        };
+        addTearDown(() => dialogs.presentBanner = previous);
+
+        expect(await action.setRunning(true), isTrue);
+        expect(container.read(isStartProvider), isTrue);
+        expect(container.read(runningVpnOptionsProvider), isNotNull);
+        expect(container.read(patchClashConfigProvider).tun.enable, isFalse);
+        expect(
+          container.read(authorizedTunEnableProvider),
+          TunAuthorizationState.none,
+        );
+        expect(messages.single, contains('Failed to start TUN adapter'));
+        action.coreRunningException = null;
+      },
+    );
 
     test('a stop the core leaves unanswered fails but stays stopped', () async {
       markInitialized();
@@ -1042,6 +1081,47 @@ void main() {
   });
 
   group('updateConfig', () {
+    test('TUN failure rolls back TUN and reports the Core error', () async {
+      loadAppLocalizations(const Locale('en'));
+      final core = _MockCoreHandlerInterface();
+      when(() => core.processOwner).thenReturn(CoreProcessOwner.helper);
+      when(() => core.updateConfig(any())).thenThrow(
+        const CoreMethodException(
+          code: 'tun_start_failed',
+          message: 'Failed to start TUN adapter',
+        ),
+      );
+      final scopedAction = TestSetupAction();
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(TestProfiles.new),
+          setupActionProvider.overrideWith(() => scopedAction),
+          coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      scoped
+          .read(patchClashConfigProvider.notifier)
+          .update((state) => state.copyWith.tun(enable: true));
+      scoped.read(authorizedTunEnableProvider.notifier).value =
+          TunAuthorizationState.authorized;
+      final messages = <String>[];
+      final previous = dialogs.presentBanner;
+      dialogs.presentBanner = (text, _, _) {
+        messages.add(text);
+        return true;
+      };
+      addTearDown(() => dialogs.presentBanner = previous);
+
+      await scoped.read(setupActionProvider.notifier).updateConfig();
+
+      expect(scoped.read(patchClashConfigProvider).tun.enable, isFalse);
+      expect(
+        scoped.read(authorizedTunEnableProvider),
+        TunAuthorizationState.none,
+      );
+      expect(messages.single, contains('Failed to start TUN adapter'));
+    });
     test('safe mode pushes tun disabled even once authorized', () async {
       final core = _MockCoreHandlerInterface();
       when(() => core.updateConfig(any())).thenAnswer((_) async {});
@@ -1354,6 +1434,78 @@ void main() {
       addedRules: [],
       script: null,
       overrides: ProfileOverrides(),
+    );
+
+    test(
+      'TUN failure during config setup preserves the applied profile',
+      () async {
+        final core = _MockCoreHandlerInterface();
+        when(() => core.processOwner).thenReturn(CoreProcessOwner.helper);
+        when(() => core.getExternalProviders()).thenAnswer((_) async => []);
+        when(() => core.getProxies()).thenAnswer(
+          (_) async => const ProxiesData(
+            all: ['Proxy'],
+            proxies: {
+              'Proxy': {
+                'name': 'Proxy',
+                'type': 'Selector',
+                'all': ['DIRECT'],
+              },
+              'DIRECT': {'name': 'DIRECT', 'type': 'Direct'},
+            },
+          ),
+        );
+        when(() => core.setupConfig(any())).thenThrow(
+          const CoreMethodException(
+            code: 'tun_start_failed',
+            message: 'Failed to start TUN adapter',
+          ),
+        );
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(TestProfiles.new),
+            currentProfileProvider.overrideWithValue(null),
+            setupStateProvider.overrideWith((_, _) => nullProfileSetupState),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(SetupAction.new),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        scoped
+            .read(patchClashConfigProvider.notifier)
+            .update((state) => state.copyWith.tun(enable: true));
+        scoped.read(authorizedTunEnableProvider.notifier).value =
+            TunAuthorizationState.authorized;
+        var preloaded = false;
+        final previous = dialogs.presentBanner;
+        final messages = <String>[];
+        dialogs.presentBanner = (text, _, _) {
+          messages.add(text);
+          return true;
+        };
+        addTearDown(() => dialogs.presentBanner = previous);
+
+        final result = await scoped
+            .read(setupActionProvider.notifier)
+            .applyProfile(
+              force: true,
+              preloadInvoke: () async => preloaded = true,
+            );
+
+        expect(result, isTrue);
+        expect(preloaded, isTrue);
+        expect(globalState.lastConfigMd5, isNotNull);
+        expect(scoped.read(groupsProvider).map((group) => group.name), [
+          'Proxy',
+        ]);
+        verify(() => core.getExternalProviders()).called(1);
+        expect(scoped.read(patchClashConfigProvider).tun.enable, isFalse);
+        expect(
+          scoped.read(authorizedTunEnableProvider),
+          TunAuthorizationState.none,
+        );
+        expect(messages.single, contains('Failed to start TUN adapter'));
+      },
     );
 
     test(

@@ -298,7 +298,7 @@ fn open_core(path: &Path) -> Result<File, Error> {
     options.open(path)
 }
 
-fn sha256_file(file: &mut File) -> Result<String, Error> {
+pub(super) fn sha256_file(file: &mut File) -> Result<String, Error> {
     let mut hasher = Sha256::new();
     let mut buffer = [0; 4096];
 

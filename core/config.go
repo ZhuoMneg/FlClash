@@ -220,7 +220,7 @@ func applyConfig(params *SetupParams) error {
 	hub.ApplyConfig(cfg)
 	currentRuleTable.observe()
 	patchSelectGroup(params.SelectedMap)
-	updateListeners(cfg)
+	listenerErr := updateListeners(cfg)
 	// After the listeners: a probe sent while the TUN is rebuilt carries the
 	// older epoch, and its failure goes with it.
 	bumpRouteEpoch()
@@ -230,7 +230,7 @@ func applyConfig(params *SetupParams) error {
 		// The host tells this apart from a call that failed: the default config runs.
 		return &MethodError{Code: "config_rejected", Message: err.Error()}
 	}
-	return nil
+	return listenerErr
 }
 
 func updateConfig(params *UpdateParams) error {
@@ -292,7 +292,7 @@ func updateConfig(params *UpdateParams) error {
 		applyOptions(*params.Options)
 	}
 
-	updateListeners(currentConfig)
+	listenerErr := updateListeners(currentConfig)
 	for geoType, link := range params.GeoXUrl {
 		setGeoResourceUrl(geoType, link)
 	}
@@ -300,7 +300,7 @@ func updateConfig(params *UpdateParams) error {
 	if routeChange != routeUnchanged {
 		changeRoute(routeChange)
 	}
-	return nil
+	return listenerErr
 }
 
 func applyOptions(options CoreOptions) {

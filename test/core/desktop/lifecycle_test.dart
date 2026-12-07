@@ -20,6 +20,7 @@ void main() {
       );
 
       final start = lifecycle.start();
+      expect(lifecycle.processOwner, isNull);
       expect(lifecycle.state, isA<DesktopCoreStarting>());
       transport.ready();
       await launcher.started;
@@ -28,9 +29,11 @@ void main() {
 
       final result = await start;
       expect(result.session?.owner, CoreProcessOwner.direct);
+      expect(lifecycle.processOwner, CoreProcessOwner.direct);
       expect(result.session?.connectionGeneration, 1);
       expect(lifecycle.state, isA<DesktopCoreRunning>());
       await _closeRunning(lifecycle, transport, launcher.lease, 1);
+      expect(lifecycle.processOwner, isNull);
     },
   );
 

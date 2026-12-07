@@ -255,7 +255,7 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
                   '虚拟网卡',
                   snapshot.tun,
                   'toggleTun',
-                  (enabled) => unawaited(_action('toggleTun', {'enabled': enabled}, (s) => s.tun == enabled)),
+                  (enabled) => unawaited(_action('toggleTun', {'enabled': enabled})),
                 ),
                 subtitle: 'FlClashWintun 全栈三层接管',
               ),

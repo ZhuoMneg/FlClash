@@ -1,5 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:fl_clash/common/boot_record.dart';
@@ -260,6 +261,33 @@ class System {
 
 final system = System();
 
+final class _ShellExecuteInfo extends Struct {
+  @Uint32()
+  external int cbSize;
+  @Uint32()
+  external int fMask;
+  @IntPtr()
+  external int hwnd;
+  external Pointer<Utf16> lpVerb;
+  external Pointer<Utf16> lpFile;
+  external Pointer<Utf16> lpParameters;
+  external Pointer<Utf16> lpDirectory;
+  @Int32()
+  external int nShow;
+  @IntPtr()
+  external int hInstApp;
+  external Pointer<Void> lpIDList;
+  external Pointer<Utf16> lpClass;
+  @IntPtr()
+  external int hkeyClass;
+  @Uint32()
+  external int dwHotKey;
+  @IntPtr()
+  external int hIcon;
+  @IntPtr()
+  external int hProcess;
+}
+
 class Windows {
   static Windows? _instance;
   static const _swHide = 0;
@@ -329,11 +357,150 @@ class Windows {
   static String installArguments(int ownerPid) =>
       'install --owner-pid $ownerPid';
 
-  Future<AuthorizeCode> registerService() {
-    return registerHelperService(
-      () async =>
-          runas(appPath.helperPath, installArguments(pid), showWindow: false),
+  static (int, int?) _launchElevated(String path, String arguments) {
+    const keepProcessHandle = 0x00000040;
+    const waitForShellLaunch = 0x00000100;
+    const coinitApartmentThreaded = 0x2;
+    const coinitDisableOle1Dde = 0x4;
+    final ole32 = DynamicLibrary.open('ole32.dll');
+    final coInitializeEx = ole32
+        .lookupFunction<
+          Int32 Function(Pointer<Void>, Uint32),
+          int Function(Pointer<Void>, int)
+        >('CoInitializeEx');
+    final coUninitialize = ole32
+        .lookupFunction<Void Function(), void Function()>('CoUninitialize');
+    final shellExecute = DynamicLibrary.open('shell32.dll')
+        .lookupFunction<
+          Int32 Function(Pointer<_ShellExecuteInfo>),
+          int Function(Pointer<_ShellExecuteInfo>)
+        >('ShellExecuteExW');
+    final getLastError = DynamicLibrary.open(
+      'kernel32.dll',
+    ).lookupFunction<Uint32 Function(), int Function()>('GetLastError');
+    final comResult = coInitializeEx(
+      nullptr,
+      coinitApartmentThreaded | coinitDisableOle1Dde,
     );
+    final uninitializeCom = comResult == 0 || comResult == 1;
+    final info = calloc<_ShellExecuteInfo>();
+    final command = path.toNativeUtf16();
+    final parameters = arguments.toNativeUtf16();
+    final operation = 'runas'.toNativeUtf16();
+    try {
+      info.ref
+        ..cbSize = sizeOf<_ShellExecuteInfo>()
+        ..fMask = keepProcessHandle | waitForShellLaunch
+        ..lpVerb = operation
+        ..lpFile = command
+        ..lpParameters = parameters
+        ..nShow = _swHide;
+      if (shellExecute(info) == 0) return (0, getLastError());
+      return (info.ref.hProcess, null);
+    } finally {
+      calloc.free(info);
+      calloc.free(command);
+      calloc.free(parameters);
+      calloc.free(operation);
+      if (uninitializeCom) coUninitialize();
+    }
+  }
+
+  Future<bool> _installElevated() async {
+    final path = appPath.helperPath;
+    final arguments = installArguments(pid);
+    final kernel32 = DynamicLibrary.open('kernel32.dll');
+    final waitForSingleObject = kernel32
+        .lookupFunction<
+          Uint32 Function(IntPtr, Uint32),
+          int Function(int, int)
+        >('WaitForSingleObject');
+    final getExitCodeProcess = kernel32
+        .lookupFunction<
+          Int32 Function(IntPtr, Pointer<Uint32>),
+          int Function(int, Pointer<Uint32>)
+        >('GetExitCodeProcess');
+    final closeHandle = kernel32
+        .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+          'CloseHandle',
+        );
+    final (process, error) = await Isolate.run(
+      () => _launchElevated(path, arguments),
+    );
+    if (error != null) {
+      commonPrint.log(
+        error == 1223
+            ? 'elevated helper installation was cancelled by the user (1223)'
+            : 'failed to start elevated helper installation: Windows error $error',
+        logLevel: LogLevel.error,
+      );
+      return false;
+    }
+    if (process == 0) {
+      commonPrint.log(
+        'elevated helper installation returned no process handle',
+        logLevel: LogLevel.error,
+      );
+      return false;
+    }
+    try {
+      return await waitForElevatedInstaller(
+        wait: () => waitForSingleObject(process, 0),
+        exitCode: () {
+          final code = calloc<Uint32>();
+          try {
+            return getExitCodeProcess(process, code) == 0 ? null : code.value;
+          } finally {
+            calloc.free(code);
+          }
+        },
+      );
+    } finally {
+      closeHandle(process);
+    }
+  }
+
+  Future<AuthorizeCode> registerService() {
+    return registerHelperService(_installElevated);
+  }
+}
+
+@visibleForTesting
+Future<bool> waitForElevatedInstaller({
+  required int Function() wait,
+  required int? Function() exitCode,
+  Duration timeout = const Duration(seconds: 30),
+  Duration interval = const Duration(milliseconds: 100),
+}) async {
+  final stopwatch = Stopwatch()..start();
+  while (true) {
+    final result = wait();
+    if (result == 0) {
+      final code = exitCode();
+      if (code == 0) return true;
+      commonPrint.log(
+        code == null
+            ? 'failed to read elevated helper installation exit code'
+            : 'elevated helper installation exited with code $code',
+        logLevel: LogLevel.error,
+      );
+      return false;
+    }
+    if (result != 0x102) {
+      commonPrint.log(
+        'failed to wait for elevated helper installation: $result',
+        logLevel: LogLevel.error,
+      );
+      return false;
+    }
+    if (stopwatch.elapsed >= timeout) {
+      commonPrint.log(
+        'elevated helper installation timed out',
+        logLevel: LogLevel.error,
+      );
+      return false;
+    }
+    await Future<void>.delayed(interval);
   }
 }
 
@@ -341,10 +508,12 @@ typedef ElevatedHelperInstaller = Future<bool> Function();
 
 @visibleForTesting
 Future<AuthorizeCode> registerHelperService(
-  ElevatedHelperInstaller install,
-) async {
-  final readiness = await helperClient.readiness();
-  switch (readiness) {
+  ElevatedHelperInstaller install, {
+  Future<HelperReadiness> Function()? readiness,
+  Future<bool> Function()? waitForReady,
+}) async {
+  final status = await (readiness ?? helperClient.readiness)();
+  switch (status) {
     case HelperReadiness.ready:
       commonPrint.log('helper service is ready');
       return AuthorizeCode.none;
@@ -369,13 +538,13 @@ Future<AuthorizeCode> registerHelperService(
   );
   if (!await install()) {
     commonPrint.log(
-      'failed to launch elevated helper installation',
+      'elevated helper installation failed or was cancelled',
       logLevel: LogLevel.error,
     );
     return AuthorizeCode.error;
   }
 
-  final isRunning = await _waitForHelperService();
+  final isRunning = await (waitForReady ?? _waitForHelperService)();
   commonPrint.log(
     isRunning
         ? 'helper service installation completed'

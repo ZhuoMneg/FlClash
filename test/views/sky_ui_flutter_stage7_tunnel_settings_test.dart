@@ -699,6 +699,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('TUN rollback leaves the settings switch available', (tester) async {
+    _viewport(tester);
+    var data = {..._snapshot(), 'tun': false};
+    var calls = 0;
+    late StateSetter update;
+    await tester.pumpWidget(
+      _host(
+        StatefulBuilder(
+          builder: (_, setState) {
+            update = setState;
+            return SkySettingsPage(
+              snapshot: SkySnapshotData.fromMap(data),
+              onDispatch: (action, args) {
+                if (action == 'toggleTun') {
+                  calls++;
+                  update(() => data = {...data, 'tun': true});
+                  update(() => data = {...data, 'tun': false});
+                }
+                return true;
+              },
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final tun = _switch('虚拟网卡');
+    await _tap(tester, tun);
+    expect(calls, 1);
+    expect(tester.widget<SkySwitch>(tun).value, isFalse);
+    expect(tester.widget<SkySwitch>(tun).onChanged, isNotNull);
+    await tester.pump(const Duration(seconds: 11));
+    expect(find.text('未确认目标状态，正在等待最新快照重新同步'), findsNothing);
+    await _tap(tester, tun);
+    expect(calls, 2);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'port supports Enter and synchronizes external updates after focus loss',
     (tester) async {

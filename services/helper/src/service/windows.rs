@@ -3,16 +3,22 @@ use crate::service::peer::{process_sid, serve_until};
 
 use anyhow::{bail, Context, Result};
 use once_cell::sync::OnceCell;
-use std::ffi::{OsStr, OsString};
-use std::os::windows::{ffi::OsStrExt, fs::MetadataExt};
-use std::path::Path;
-use std::ptr::null_mut;
+use std::ffi::{c_void, OsStr, OsString};
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io::{self, Seek};
+use std::os::windows::{
+    ffi::OsStrExt,
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawHandle,
+};
+use std::path::{Component, Path, PathBuf, Prefix};
+use std::ptr::{null, null_mut};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
-use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
 };
@@ -21,8 +27,15 @@ use windows_sys::Win32::Security::{
     ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE, OWNER_SECURITY_INFORMATION,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD, FILE_WRITE_DATA,
-    WRITE_DAC, WRITE_OWNER,
+    DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_WRITE_DATA, WRITE_DAC, WRITE_OWNER,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{
+    CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_READ, PAGE_READONLY,
+};
+use windows_sys::Win32::System::Registry::{
+    RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY,
 };
 
 use windows_service::{
@@ -39,6 +52,11 @@ use windows_service::{
 };
 
 const SERVICE_NAME: &str = "FlClashHelperService";
+const HELPER_EXE: &str = "FlClashHelperService.exe";
+const CORE_EXE: &str = env!("CORE_NAME");
+const MANAGED_DIRECTORY: &str = "FlClashHelper";
+const MODIFY_FILE: u32 = DELETE | WRITE_DAC | WRITE_OWNER | FILE_WRITE_DATA | FILE_APPEND_DATA;
+const MODIFY_DIRECTORY: u32 = MODIFY_FILE | FILE_DELETE_CHILD;
 const SERVICE_TYPE: ServiceType = ServiceType::OWN_PROCESS;
 const SERVICE_OPERATION_TIMEOUT: Duration = Duration::from_secs(10);
 const SERVICE_POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -161,15 +179,24 @@ fn run_windows_service() -> Result<()> {
 
 fn install_service(owner_pid: u32) -> Result<()> {
     let executable_path = std::env::current_exe().context("resolve helper executable path")?;
-    ensure_safe_service_path(&executable_path)?;
+    let install_in_place = ensure_safe_service_path(&executable_path).is_ok();
     let owner_sid = process_sid(owner_pid)
         .with_context(|| format!("read the account of process {owner_pid}"))?;
+    let staged_install = if install_in_place {
+        None
+    } else {
+        Some(StagedInstall::prepare(&executable_path)?)
+    };
     let manager = ServiceManager::local_computer(
         None::<&str>,
         ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
     )
     .context("open Windows service manager")?;
     remove_existing_service(&manager)?;
+    let executable_path = match staged_install {
+        Some(install) => install.publish()?,
+        None => executable_path,
+    };
 
     let service_info = ServiceInfo {
         name: OsString::from(SERVICE_NAME),
@@ -200,6 +227,186 @@ fn install_service(owner_pid: u32) -> Result<()> {
     wait_for_running(&service)
 }
 
+fn managed_directory() -> Result<PathBuf> {
+    let key = wide(OsStr::new(r"SOFTWARE\Microsoft\Windows\CurrentVersion"));
+    let value = wide(OsStr::new("CommonFilesDir"));
+    let mut buffer = vec![0u16; 32768];
+    let mut bytes = (buffer.len() * size_of::<u16>()) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status as i32))
+            .context("read CommonFilesDir from HKLM");
+    }
+    let common_files = String::from_utf16(&buffer[..bytes as usize / size_of::<u16>()])
+        .context("decode CommonFilesDir from HKLM")?;
+    managed_path(Path::new(common_files.trim_end_matches('\0')))
+}
+
+fn managed_path(common_files: &Path) -> Result<PathBuf> {
+    if !common_files.is_absolute()
+        || !matches!(common_files.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        || common_files.parent().is_none()
+        || common_files
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        bail!("CommonFilesDir must be an absolute local directory");
+    }
+    Ok(common_files.join(MANAGED_DIRECTORY))
+}
+
+fn wide(value: &OsStr) -> Vec<u16> {
+    value.encode_wide().chain(Some(0)).collect()
+}
+
+struct StagedInstall {
+    directory: PathBuf,
+    helper: File,
+    core: File,
+}
+
+impl StagedInstall {
+    fn prepare(executable: &Path) -> Result<Self> {
+        let source_directory = executable
+            .parent()
+            .context("helper executable has no parent")?;
+        for directory in source_directory.ancestors() {
+            reject_reparse_point(directory, &fs::symlink_metadata(directory)?)?;
+        }
+        let helper = open_staging_source(executable)?;
+        ensure_running_image(&helper)?;
+        let mut core = open_staging_source(&source_directory.join(CORE_EXE))?;
+        verify_staging_core(&mut core, env!("CORE_SHA256"))?;
+        let directory = managed_directory()?;
+        ensure_safe_directories(
+            directory
+                .parent()
+                .context("missing Common Files directory")?,
+        )
+        .context("unsafe Common Files directory")?;
+        match fs::symlink_metadata(&directory) {
+            Ok(_) => {
+                ensure_safe_directories(&directory).context("unsafe managed Helper directory")?
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("inspect managed Helper directory"),
+        }
+        Ok(Self {
+            directory,
+            helper,
+            core,
+        })
+    }
+
+    fn publish(mut self) -> Result<PathBuf> {
+        match fs::create_dir(&self.directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error).context("create managed Helper directory"),
+        }
+        ensure_safe_directories(&self.directory).context("unsafe managed Helper directory")?;
+        let executable = self.directory.join(HELPER_EXE);
+        publish_binary(&mut self.core, &self.directory.join(CORE_EXE))?;
+        publish_binary(&mut self.helper, &executable)?;
+        ensure_safe_service_path(&executable).context("unsafe managed Helper installation")?;
+        Ok(executable)
+    }
+}
+
+fn open_staging_source(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .with_context(|| format!("open bundled binary {}", path.display()))?;
+    let metadata = file.metadata()?;
+    reject_reparse_point(path, &metadata)?;
+    if !metadata.is_file() {
+        bail!("bundled binary is not a regular file: {}", path.display());
+    }
+    Ok(file)
+}
+
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtAreMappedFilesTheSame(image: *const c_void, file: *const c_void) -> i32;
+}
+
+fn ensure_running_image(file: &File) -> Result<()> {
+    let mapping = unsafe {
+        CreateFileMappingW(
+            file.as_raw_handle() as isize,
+            null(),
+            PAGE_READONLY,
+            0,
+            0,
+            null(),
+        )
+    };
+    if mapping == 0 {
+        return Err(io::Error::last_os_error()).context("map the bundled Helper executable");
+    }
+    let view = unsafe { MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 1) };
+    let view_error = view.Value.is_null().then(io::Error::last_os_error);
+    unsafe { CloseHandle(mapping) };
+    if let Some(error) = view_error {
+        return Err(error).context("view the bundled Helper executable");
+    }
+    // The portable directory can change after UAC approves the running image.
+    let image = unsafe { GetModuleHandleW(null()) };
+    let same_file =
+        image != 0 && unsafe { NtAreMappedFilesTheSame(image as *const c_void, view.Value) } == 0;
+    unsafe { UnmapViewOfFile(view) };
+    if !same_file {
+        bail!("bundled Helper does not match the elevated executable");
+    }
+    Ok(())
+}
+
+fn verify_staging_core(core: &mut File, expected: &str) -> Result<()> {
+    if !expected.is_empty() {
+        if super::hub::sha256_file(core).context("hash the bundled Core executable")? != expected {
+            bail!("bundled Core executable SHA256 mismatch");
+        }
+        core.rewind()
+            .context("rewind the verified Core executable")?;
+    }
+    Ok(())
+}
+
+fn publish_binary(source: &mut File, destination: &Path) -> Result<()> {
+    let temporary = destination.with_extension(format!("tmp-{}", std::process::id()));
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .with_context(|| format!("create managed binary {}", temporary.display()))?;
+    let result = (|| -> Result<()> {
+        io::copy(source, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+        ensure_safe_acl(&temporary, MODIFY_FILE)?;
+        fs::rename(&temporary, destination)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.with_context(|| format!("publish managed binary {}", destination.display()))
+}
+
 fn trusted_sid(sid: *mut std::ffi::c_void) -> Result<bool> {
     let mut value = null_mut();
     if sid.is_null() || unsafe { ConvertSidToStringSidW(sid, &mut value) } == 0 {
@@ -228,10 +435,8 @@ fn trusted_sid_text(text: &str) -> bool {
 fn ensure_safe_acl(path: &Path, disallowed: u32) -> Result<()> {
     let metadata =
         std::fs::symlink_metadata(path).with_context(|| format!("inspect {}", path.display()))?;
-    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        bail!("service path contains a reparse point: {}", path.display());
-    }
-    let name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    reject_reparse_point(path, &metadata)?;
+    let name = wide(path.as_os_str());
     let mut owner = null_mut();
     let mut dacl = null_mut();
     let mut descriptor = null_mut();
@@ -269,12 +474,18 @@ fn ensure_safe_acl(path: &Path, disallowed: u32) -> Result<()> {
         {
             bail!("unable to inspect service path ACL: {}", path.display());
         }
+        if info.AceCount == 0 {
+            bail!("empty service path ACL: {}", path.display());
+        }
         for index in 0..info.AceCount {
             let mut raw = null_mut();
             if unsafe { GetAce(dacl, index, &mut raw) } == 0 || raw.is_null() {
                 bail!("unable to inspect service path ACL: {}", path.display());
             }
             let header = unsafe { &*(raw as *const ACE_HEADER) };
+            if !matches!(header.AceType, 0 | 1) {
+                bail!("unsupported service path ACL: {}", path.display());
+            }
             if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
                 continue;
             }
@@ -289,8 +500,6 @@ fn ensure_safe_acl(path: &Path, disallowed: u32) -> Result<()> {
                         path.display()
                     );
                 }
-            } else if header.AceType != 1 {
-                bail!("unsupported service path ACL: {}", path.display());
             }
         }
         Ok(())
@@ -299,30 +508,68 @@ fn ensure_safe_acl(path: &Path, disallowed: u32) -> Result<()> {
     result
 }
 
+fn reject_reparse_point(path: &Path, metadata: &Metadata) -> Result<()> {
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        bail!("service path contains a reparse point: {}", path.display());
+    }
+    Ok(())
+}
+
 fn ensure_safe_service_path(executable: &Path) -> Result<()> {
     let parent = executable
         .parent()
         .context("helper executable has no parent")?;
-    let replace = DELETE | WRITE_DAC | WRITE_OWNER;
-    ensure_safe_acl(executable, replace | FILE_WRITE_DATA | FILE_APPEND_DATA)?;
-    let core = super::hub::core_path().context("resolve bundled Core path")?;
-    ensure_safe_acl(&core, replace | FILE_WRITE_DATA | FILE_APPEND_DATA)?;
+    ensure_safe_directories(parent)?;
+    ensure_safe_acl(executable, MODIFY_FILE)?;
+    ensure_safe_acl(&parent.join(CORE_EXE), MODIFY_FILE)
+}
+
+fn ensure_safe_directories(parent: &Path) -> Result<()> {
     for (index, directory) in parent.ancestors().enumerate() {
-        let mut forbidden = replace | FILE_DELETE_CHILD;
-        if index == 0 {
-            forbidden |= FILE_WRITE_DATA | FILE_APPEND_DATA;
-        }
+        let forbidden = if index == 0 {
+            MODIFY_DIRECTORY
+        } else {
+            DELETE | WRITE_DAC | WRITE_OWNER | FILE_DELETE_CHILD
+        };
         ensure_safe_acl(directory, forbidden)?;
     }
+    let windows_temp = std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("Temp"));
+    let path = parent.canonicalize()?;
+    if std::iter::once(std::env::temp_dir())
+        .chain(windows_temp)
+        .any(|temp| {
+            temp.canonicalize()
+                .is_ok_and(|temp| path_is_within(&path, &temp))
+        })
+    {
+        bail!(
+            "service directory is inside a temporary directory: {}",
+            parent.display()
+        );
+    }
     Ok(())
+}
+
+fn path_is_within(path: &Path, directory: &Path) -> bool {
+    let mut components = path.components();
+    directory.components().all(|part| {
+        components.next().is_some_and(|value| {
+            value
+                .as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&part.as_os_str().to_string_lossy())
+        })
+    })
 }
 
 #[cfg(test)]
 mod path_security_tests {
     use super::{
-        ensure_safe_acl, trusted_sid_text, DELETE, FILE_APPEND_DATA, FILE_WRITE_DATA, WRITE_DAC,
-        WRITE_OWNER,
+        ensure_running_image, ensure_safe_acl, managed_path, open_staging_source, path_is_within,
+        trusted_sid_text, verify_staging_core, MODIFY_FILE,
     };
+    use std::io::Read;
+    use std::path::Path;
 
     #[test]
     fn trusts_only_system_administrators_and_trusted_installer() {
@@ -332,6 +579,7 @@ mod path_security_tests {
             "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
         ));
         assert!(!trusted_sid_text("S-1-1-0"));
+        assert!(!trusted_sid_text("S-1-5-11"));
         assert!(!trusted_sid_text("S-1-5-32-545"));
         assert!(!trusted_sid_text("S-1-5-21-1-2-3-1001"));
     }
@@ -341,8 +589,7 @@ mod path_security_tests {
         let temporary =
             std::env::temp_dir().join(format!("flclash-acl-test-{}", std::process::id()));
         std::fs::write(&temporary, b"temporary").expect("create temporary file");
-        let forbidden = DELETE | WRITE_DAC | WRITE_OWNER | FILE_WRITE_DATA | FILE_APPEND_DATA;
-        let untrusted = ensure_safe_acl(&temporary, forbidden);
+        let untrusted = ensure_safe_acl(&temporary, MODIFY_FILE);
         std::fs::remove_file(&temporary).expect("remove temporary file");
         assert!(
             untrusted.is_err(),
@@ -353,7 +600,64 @@ mod path_security_tests {
         let system_file = std::path::PathBuf::from(windows)
             .join("System32")
             .join("cmd.exe");
-        ensure_safe_acl(&system_file, forbidden).expect("system file ACL should be accepted");
+        ensure_safe_acl(&system_file, MODIFY_FILE).expect("system file ACL should be accepted");
+    }
+
+    #[test]
+    fn managed_path_requires_an_absolute_local_common_files_directory() {
+        assert_eq!(
+            managed_path(Path::new(r"C:\Program Files\Common Files")).unwrap(),
+            Path::new(r"C:\Program Files\Common Files\FlClashHelper"),
+        );
+        for path in [
+            r"C:\",
+            r"C:Common Files",
+            r"\\server\share\Common Files",
+            r"C:\parent\..\dir",
+        ] {
+            assert!(managed_path(Path::new(path)).is_err(), "accepted {path}");
+        }
+    }
+
+    #[test]
+    fn identifies_temporary_ancestors_by_component() {
+        let directory = Path::new(r"C:\Windows\Temp");
+        assert!(path_is_within(
+            Path::new(r"c:\WINDOWS\TEMP\FlClash"),
+            directory
+        ));
+        assert!(!path_is_within(
+            Path::new(r"C:\Windows\Temporary\FlClash"),
+            directory
+        ));
+    }
+
+    #[test]
+    fn stages_only_the_running_helper_image() {
+        let executable = std::env::current_exe().unwrap();
+        let helper = open_staging_source(&executable).unwrap();
+        ensure_running_image(&helper).unwrap();
+
+        let other = open_staging_source(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/Cargo.toml"
+        )))
+        .unwrap();
+        assert!(ensure_running_image(&other).is_err());
+    }
+
+    #[test]
+    fn verifies_the_core_source_and_rewinds_the_handle_used_for_copy() {
+        let executable = std::env::current_exe().unwrap();
+        let mut source = open_staging_source(&executable).unwrap();
+        let hash = super::super::hub::sha256_file(&mut source).unwrap();
+        std::io::Seek::rewind(&mut source).unwrap();
+        verify_staging_core(&mut source, &hash).unwrap();
+        let mut signature = [0; 2];
+        source.read_exact(&mut signature).unwrap();
+        assert_eq!(&signature, b"MZ");
+        std::io::Seek::rewind(&mut source).unwrap();
+        assert!(verify_staging_core(&mut source, "unexpected").is_err());
     }
 }
 
@@ -374,7 +678,15 @@ fn crash_recovery() -> ServiceFailureActions {
 fn uninstall_service() -> Result<()> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .context("open Windows service manager")?;
-    remove_existing_service(&manager)
+    remove_existing_service(&manager)?;
+    if let Ok(directory) = managed_directory() {
+        if ensure_safe_directories(&directory).is_ok() {
+            let _ = fs::remove_file(directory.join(HELPER_EXE));
+            let _ = fs::remove_file(directory.join(CORE_EXE));
+            let _ = fs::remove_dir(directory);
+        }
+    }
+    Ok(())
 }
 
 fn remove_existing_service(manager: &ServiceManager) -> Result<()> {

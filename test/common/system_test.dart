@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/core/desktop/helper_client.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -76,6 +77,71 @@ class _FakeProcesses {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('elevated installer process', () {
+    test(
+      'installer failure returns without waiting for service readiness',
+      () async {
+        var waited = false;
+        final result = await registerHelperService(
+          () async => false,
+          readiness: () async => HelperReadiness.notReady,
+          waitForReady: () async {
+            waited = true;
+            return true;
+          },
+        );
+        expect(result, AuthorizeCode.error);
+        expect(waited, isFalse);
+      },
+    );
+
+    test('accepts a successful exit after polling', () async {
+      var polls = 0;
+      final result = await waitForElevatedInstaller(
+        wait: () => ++polls == 1 ? 0x102 : 0,
+        exitCode: () => 0,
+        interval: Duration.zero,
+      );
+      expect(result, isTrue);
+      expect(polls, 2);
+    });
+
+    test('rejects a failed exit without waiting', () async {
+      var polls = 0;
+      final result = await waitForElevatedInstaller(
+        wait: () {
+          polls++;
+          return 0;
+        },
+        exitCode: () => 5,
+      );
+      expect(result, isFalse);
+      expect(polls, 1);
+    });
+
+    test('rejects unavailable exit status, wait failure and timeout', () async {
+      expect(
+        await waitForElevatedInstaller(wait: () => 0, exitCode: () => null),
+        isFalse,
+      );
+      expect(
+        await waitForElevatedInstaller(
+          wait: () => 0xffffffff,
+          exitCode: () => 0,
+        ),
+        isFalse,
+      );
+      expect(
+        await waitForElevatedInstaller(
+          wait: () => 0x102,
+          exitCode: () => 0,
+          timeout: Duration.zero,
+        ),
+        isFalse,
+      );
+    });
+  });
 
   late Directory root;
   late _FakeProcesses processes;

@@ -75,6 +75,11 @@ void main() {
     );
   });
 
+  test('exposes the owner of the live Core session', () {
+    when(() => lifecycle.processOwner).thenReturn(CoreProcessOwner.helper);
+    expect(service.processOwner, CoreProcessOwner.helper);
+  });
+
   test('forwards a lost session once, in words, with its cause', () async {
     final listener = _CrashListener();
     coreEventManager.addListener(listener);

@@ -389,6 +389,26 @@ void main() {
     expect(await client.readiness(), HelperReadiness.ready);
   });
 
+  test('ping accepts the managed Windows Helper path', () async {
+    final client = _client(
+      _ResponseAdapter((options) {
+        expect(options.queryParameters, {'coreSha256': _coreSha256});
+        return ResponseBody.fromString(
+          r' c:\program files\common files\flclashhelper\flclashhelperservice.exe ',
+          HttpStatus.ok,
+          headers: {
+            helperProtocolVersionHeader: [helperProtocolVersion],
+            Headers.contentTypeHeader: ['text/plain'],
+          },
+        );
+      }),
+      managedHelperPath: () =>
+          r'C:\Program Files\Common Files\FlClashHelper\FlClashHelperService.exe',
+    );
+
+    expect(await client.readiness(), HelperReadiness.ready);
+  }, skip: !Platform.isWindows);
+
   test('connection refusal reports a not-ready Helper', () async {
     final client = _client(
       _ResponseAdapter(
@@ -436,21 +456,20 @@ void main() {
     expect(await client.readiness(), HelperReadiness.notReady);
   });
 
-  test(
-    'ping rejects a Helper built for another Core without hashing',
-    () async {
-      final client = _client(
-        _ResponseAdapter(
-          (_) => _jsonResponse({
-            'code': 'coreSha256Mismatch',
-            'message': 'Core SHA256 mismatch',
-          }, statusCode: HttpStatus.conflict),
-        ),
-      );
+  test('ping rejects a Helper built for another Core without hashing', () async {
+    final client = _client(
+      _ResponseAdapter(
+        (_) => _jsonResponse({
+          'code': 'coreSha256Mismatch',
+          'message': 'Core SHA256 mismatch',
+        }, statusCode: HttpStatus.conflict),
+      ),
+      managedHelperPath: () =>
+          r'C:\Program Files\Common Files\FlClashHelper\FlClashHelperService.exe',
+    );
 
-      expect(await client.readiness(), HelperReadiness.notReady);
-    },
-  );
+    expect(await client.readiness(), HelperReadiness.notReady);
+  });
 
   test(
     'ping reports a not-ready Helper when the Core is inaccessible',
@@ -716,6 +735,7 @@ void main() {
 HelperClient _client(
   _ResponseAdapter adapter, {
   String Function()? expectedHelperPath,
+  String? Function()? managedHelperPath,
   Future<String> Function()? readCoreSha256,
 }) {
   final dio = Dio()..httpClientAdapter = adapter;
@@ -723,6 +743,7 @@ HelperClient _client(
     dio: dio,
     baseUrl: 'http://127.0.0.1:12345',
     expectedHelperPath: expectedHelperPath ?? () => r'C:\Helper.exe',
+    managedHelperPath: managedHelperPath ?? () => null,
     readCoreSha256: readCoreSha256 ?? () async => _coreSha256,
   );
 }

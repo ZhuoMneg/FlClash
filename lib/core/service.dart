@@ -79,6 +79,9 @@ class CoreService extends CoreHandlerInterface {
   }
 
   @override
+  CoreProcessOwner? get processOwner => _lifecycle.processOwner;
+
+  @override
   Future<CoreLifecycleResult> start() => _lifecycle.start();
 
   @override

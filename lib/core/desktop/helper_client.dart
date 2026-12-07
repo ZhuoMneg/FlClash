@@ -51,6 +51,7 @@ final class HelperException implements Exception {
 final class HelperClient {
   final Dio _dio;
   final String Function() _expectedHelperPath;
+  final String? Function() _managedHelperPath;
   final Future<String> Function() _readCoreSha256;
   final String Function() _baseUrl;
   String? _coreSha256Cache;
@@ -58,11 +59,13 @@ final class HelperClient {
   HelperClient({
     Dio? dio,
     String Function()? expectedHelperPath,
+    String? Function()? managedHelperPath,
     Future<String> Function()? readCoreSha256,
     String? baseUrl,
   }) : _dio = dio ?? _createDio(),
        _baseUrl = baseUrl == null ? _defaultBaseUrl : (() => baseUrl),
        _expectedHelperPath = expectedHelperPath ?? _defaultHelperPath,
+       _managedHelperPath = managedHelperPath ?? _defaultManagedHelperPath,
        _readCoreSha256 = readCoreSha256 ?? _readBundledCoreSha256;
 
   // The bundled manifest.json is a fixed build artifact; a usable value is read
@@ -147,6 +150,20 @@ final class HelperClient {
     );
   }
 
+  static String? _defaultManagedHelperPath() {
+    final commonFiles =
+        Platform.environment['CommonProgramW6432'] ??
+        Platform.environment['CommonProgramFiles'];
+    if (commonFiles == null || !_pathContext.isAbsolute(commonFiles)) {
+      return null;
+    }
+    return _pathContext.join(
+      commonFiles,
+      'FlClashHelper',
+      '$appHelperService.exe',
+    );
+  }
+
   Future<HelperReadiness> readiness({
     Duration? timeout,
     bool logFailure = true,
@@ -195,10 +212,11 @@ final class HelperClient {
       _logPingFailure('helper protocol mismatch: $protocolVersion', logFailure);
       return HelperReadiness.notReady;
     }
-    final matches = _pathContext.equals(
-      helperPath.trim(),
-      _expectedHelperPath(),
-    );
+    final path = helperPath.trim();
+    final managed = Platform.isWindows ? _managedHelperPath() : null;
+    final matches =
+        _pathContext.equals(path, _expectedHelperPath()) ||
+        managed != null && _pathContext.equals(path, managed);
     if (!matches) {
       _logPingFailure('helper executable path mismatch', logFailure);
       return HelperReadiness.notReady;

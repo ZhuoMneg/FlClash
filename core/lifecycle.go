@@ -63,12 +63,12 @@ func handleStartListener() error {
 		logError("network tunnel start: %v", err)
 		return err
 	}
-	updateListeners(currentConfig)
+	err := updateListeners(currentConfig)
 	resolver.ResetConnection()
 	// A probe already out left before the TUN routes and over the DNS
 	// connections just dropped, so its answer must not stand for this route.
 	bumpRouteEpoch()
-	return nil
+	return err
 }
 
 func handleStopListener() {
@@ -83,9 +83,9 @@ func handleStopListener() {
 	bumpRouteEpoch()
 }
 
-func updateListeners(cfg *config.Config) {
+func updateListeners(cfg *config.Config) error {
 	if cfg == nil || !isRunning.Load() {
-		return
+		return nil
 	}
 	general := cfg.General
 	listener.PatchInboundListeners(cfg.Listeners, tunnel.Tunnel, true)
@@ -107,7 +107,18 @@ func updateListeners(cfg *config.Config) {
 	listener.ReCreateTuic(general.TuicServer, tunnel.Tunnel)
 	if !features.Android {
 		listener.ReCreateTun(general.Tun, tunnel.Tunnel)
+		return checkTunStarted(cfg, listener.GetTunConf().Enable)
 	}
+	return nil
+}
+
+func checkTunStarted(cfg *config.Config, actualEnabled bool) error {
+	if cfg.General.Tun.Enable && !actualEnabled {
+		cfg.General.Tun.Enable = false
+		logError("failed to start TUN adapter")
+		return &MethodError{Code: "tun_start_failed", Message: "Failed to start TUN adapter"}
+	}
+	return nil
 }
 
 func handleShutdown() {

@@ -345,6 +345,10 @@ class SetupAction extends _$SetupAction {
     try {
       await setCoreRunning(running);
     } catch (error) {
+      if (running && _handleTunStartFailure(error)) {
+        ref.read(runningVpnOptionsProvider.notifier).value = vpnOptions;
+        return;
+      }
       if (_isUnanswered(error)) {
         ref.read(runningVpnOptionsProvider.notifier).value = null;
       }
@@ -419,12 +423,16 @@ class SetupAction extends _$SetupAction {
         return;
       }
       final networkSetting = ref.read(networkSettingProvider);
-      await _core.updateConfig(
-        _effectivePatchConfig(patchConfig).toUpdateParams(
-          authentication: networkSetting.authentication.credentials,
-          options: ref.read(coreOptionsProvider),
-        ),
-      );
+      try {
+        await _core.updateConfig(
+          _effectivePatchConfig(patchConfig).toUpdateParams(
+            authentication: networkSetting.authentication.credentials,
+            options: ref.read(coreOptionsProvider),
+          ),
+        );
+      } catch (error) {
+        if (!_handleTunStartFailure(error)) rethrow;
+      }
     });
   }
 
@@ -572,12 +580,33 @@ class SetupAction extends _$SetupAction {
   /// the apply inside the restart must not hand off to the restart it runs in.
   /// Returns whether it was granted now.
   Future<bool> _authorizeTunBeforeRestart() async {
-    return !await requestAdmin(ref.read(patchClashConfigProvider).tun.enable);
+    return !await _requestAdmin(
+      ref.read(patchClashConfigProvider).tun.enable,
+      restarting: true,
+    );
   }
 
   void _forgetTunAuthorization() {
     ref.read(authorizedTunEnableProvider.notifier).value =
         TunAuthorizationState.none;
+  }
+
+  void _failTunAuthorization({String? message}) {
+    _forgetTunAuthorization();
+    ref
+        .read(patchClashConfigProvider.notifier)
+        .update((state) => state.copyWith.tun(enable: false));
+    final failure = message ?? currentAppLocalizations.tunAuthorizationFailed;
+    commonPrint.log(failure, logLevel: LogLevel.error);
+    dialogs.showBanner(failure, level: BannerLevel.error);
+  }
+
+  bool _handleTunStartFailure(Object error) {
+    if (error is! CoreMethodException || error.code != 'tun_start_failed') {
+      return false;
+    }
+    _failTunAuthorization(message: error.message);
+    return true;
   }
 
   /// With a base, [BuiltProfile.yaml] is only the overlay the Core applies.
@@ -846,13 +875,18 @@ class SetupAction extends _$SetupAction {
   }
 
   @visibleForTesting
-  Future<bool> requestAdmin(bool enableTun) async {
+  Future<bool> requestAdmin(bool enableTun) => _requestAdmin(enableTun);
+
+  Future<bool> _requestAdmin(bool enableTun, {bool restarting = false}) async {
     if (!enableTun || ref.read(safeModeProvider)) {
       return true;
     }
     final authorizationState = ref.read(authorizedTunEnableProvider);
     if (authorizationState != TunAuthorizationState.none) {
-      return true;
+      return restarting ||
+          authorizationState != TunAuthorizationState.authorized ||
+          !system.hasHelperService ||
+          _core.processOwner != CoreProcessOwner.direct;
     }
 
     final authorizationNotifier = ref.read(
@@ -868,16 +902,11 @@ class SetupAction extends _$SetupAction {
         return false;
       case AuthorizeCode.none:
         authorizationNotifier.value = TunAuthorizationState.authorized;
-        return true;
+        return restarting ||
+            !system.hasHelperService ||
+            _core.processOwner != CoreProcessOwner.direct;
       case AuthorizeCode.error:
-        authorizationNotifier.value = TunAuthorizationState.none;
-        ref
-            .read(patchClashConfigProvider.notifier)
-            .update((state) => state.copyWith.tun(enable: false));
-        dialogs.showBanner(
-          currentAppLocalizations.tunAuthorizationFailed,
-          level: BannerLevel.error,
-        );
+        _failTunAuthorization();
         return true;
     }
   }
@@ -1012,18 +1041,22 @@ class SetupAction extends _$SetupAction {
             superseded = true;
             return;
           }
-          try {
-            await _core.setupConfig(
-              params: setupParams,
-              preloadInvoke: preloadInvoke,
-            );
-          } on CoreMethodException catch (error) {
-            if (error.code != 'config_rejected') {
-              rethrow;
+          Future<void> pushConfig() async {
+            try {
+              await _core.setupConfig(params: setupParams);
+            } on CoreMethodException catch (error) {
+              if (_handleTunStartFailure(error)) return;
+              if (error.code != 'config_rejected') rethrow;
+              globalState.lastConfigCounts = configCountsOf(const {});
+              await globalState.safeRun(() => onUpdated?.call());
+              throw MessageException(error.message);
             }
-            globalState.lastConfigCounts = configCountsOf(const {});
-            await globalState.safeRun(() => onUpdated?.call());
-            throw MessageException(error.message);
+          }
+
+          if (preloadInvoke == null) {
+            await pushConfig();
+          } else {
+            await (pushConfig(), preloadInvoke()).wait;
           }
         } catch (e, s) {
           setupFailed = true;

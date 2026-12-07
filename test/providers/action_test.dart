@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/common/app_update.dart';
 import 'package:fl_clash/common/dialog.dart';
+import 'package:fl_clash/common/system.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
@@ -22,6 +23,7 @@ import 'package:riverpod/riverpod.dart';
 
 import '../helpers/app_paths.dart';
 import '../helpers/test_profiles.dart';
+import '../core/desktop/fakes.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
@@ -40,6 +42,23 @@ class _BatchProfilesAction extends ProfilesAction {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() {
+    registerFallbackValue(
+      const UpdateParams(
+        tun: Tun(),
+        mixedPort: 7890,
+        allowLan: false,
+        findProcessMode: FindProcessMode.strict,
+        mode: Mode.rule,
+        logLevel: LogLevel.info,
+        ipv6: false,
+        tcpConcurrent: false,
+        externalController: ExternalControllerStatus.close,
+        unifiedDelay: false,
+        options: CoreOptions(testUrl: ''),
+      ),
+    );
+  });
   test(
     'staging cleanup cannot overlap the Android installer or its cleanup',
     () async {
@@ -960,6 +979,98 @@ void main() {
       },
     );
 
+    for (final (owner, alreadyAuthorized) in [
+      (CoreProcessOwner.direct, false),
+      (CoreProcessOwner.direct, true),
+      (CoreProcessOwner.helper, false),
+      (CoreProcessOwner.helper, true),
+    ]) {
+      test('ready Helper migrates $owner Core with authorization '
+          '$alreadyAuthorized', () async {
+        final core = _MockCoreHandlerInterface();
+        when(() => core.processOwner).thenReturn(owner);
+        when(() => core.updateConfig(any())).thenAnswer((_) async {});
+        final setup = _AuthorizationSetupAction([AuthorizeCode.none]);
+        final restart = _RestartRecordingCoreAction();
+        final container = ProviderContainer(
+          overrides: [
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(() => setup),
+            coreActionProvider.overrideWith(() => restart),
+            safeModeProvider.overrideWithValue(false),
+          ],
+        );
+        addTearDown(container.dispose);
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update((state) => state.copyWith.tun(enable: true));
+        if (alreadyAuthorized) {
+          container.read(authorizedTunEnableProvider.notifier).value =
+              TunAuthorizationState.authorized;
+        }
+
+        await container.read(setupActionProvider.notifier).updateConfig();
+
+        expect(restart.restartCount, owner == CoreProcessOwner.direct ? 1 : 0);
+        expect(setup.authorizationRequestCount, alreadyAuthorized ? 0 : 1);
+        if (owner == CoreProcessOwner.helper) {
+          verify(() => core.updateConfig(any())).called(1);
+        }
+      }, skip: !system.hasHelperService);
+    }
+
+    test(
+      'direct fallback after restart disables TUN without restarting again',
+      () async {
+        loadAppLocalizations(const Locale('en'));
+        final messages = <String>[];
+        final previousBanner = dialogs.presentBanner;
+        dialogs.presentBanner = (text, _, _) {
+          messages.add(text);
+          return true;
+        };
+        addTearDown(() => dialogs.presentBanner = previousBanner);
+        final core = _MockCoreHandlerInterface();
+        when(() => core.processOwner).thenReturn(CoreProcessOwner.direct);
+        final setup = _HandoffSetupAction([AuthorizeCode.none]);
+        final action = _TestCoreAction()
+          ..restartResult = CoreLifecycleResult(
+            revision: 1,
+            outcome: CoreLifecycleOutcome.applied,
+            session: DesktopCoreSession(
+              sessionId: 'test',
+              lease: FakeProcessLease(owner: CoreProcessOwner.direct, pid: 42),
+              connectionGeneration: 1,
+            ),
+          );
+        final container = ProviderContainer(
+          overrides: [
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(() => setup),
+            coreActionProvider.overrideWith(() => action),
+            safeModeProvider.overrideWithValue(false),
+          ],
+        );
+        addTearDown(container.dispose);
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update((state) => state.copyWith.tun(enable: true));
+
+        expect(
+          await container.read(coreActionProvider.notifier).restartCore(),
+          isTrue,
+        );
+        expect(action.lifecycleRestartCount, 1);
+        expect(container.read(patchClashConfigProvider).tun.enable, isFalse);
+        expect(
+          container.read(authorizedTunEnableProvider),
+          TunAuthorizationState.none,
+        );
+        expect(messages, hasLength(1));
+      },
+      skip: !system.hasHelperService,
+    );
+
     test(
       'a config Core rejects on the handoff path reports failure, not success',
       () async {
@@ -1120,6 +1231,7 @@ class _TestCoreAction extends CoreAction {
   Completer<CoreLifecycleResult>? restartCompleter;
   Completer<CoreLifecycleResult>? startCompleter;
   CoreLifecycleResult startResult = _restartResult;
+  CoreLifecycleResult restartResult = _restartResult;
 
   @override
   Future<void> initCore() async {
@@ -1134,7 +1246,7 @@ class _TestCoreAction extends CoreAction {
   @override
   Future<CoreLifecycleResult> restartLifecycle() {
     lifecycleRestartCount++;
-    return restartCompleter?.future ?? Future.value(_restartResult);
+    return restartCompleter?.future ?? Future.value(restartResult);
   }
 }
 
