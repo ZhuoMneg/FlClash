@@ -12,13 +12,37 @@ const macosStatusIconSources = {
   'status_1': '$sourceDir/glyph.svg',
   'status_4': '$sourceDir/status_4.svg',
 };
+const windowsStatusIconSources = {
+  'status_1': '$sourceDir/windows/status_1.svg',
+  'status_2': 'assets/images/icon_transparent.svg',
+  'status_3': '$sourceDir/windows/status_3.svg',
+};
 const trayBaseSize = 18;
 const trayScales = [1, 2, 3, 4];
 const appIconSource = 'assets/images/icon.png';
 const appIconOutput = 'windows/runner/resources/app_icon.ico';
 
-Future<void> main() async {
-  final rsvgConvert = await _findExecutable('rsvg-convert');
+Future<void> main(List<String> args) async {
+  final bool windowsOnly;
+  final String? resvgPath;
+  switch (args) {
+    case []:
+      windowsOnly = false;
+      resvgPath = null;
+    case ['--windows-only']:
+      windowsOnly = true;
+      resvgPath = null;
+    case ['--windows-only', '--resvg', final path] when path.isNotEmpty:
+      windowsOnly = true;
+      resvgPath = path;
+    default:
+      stderr.writeln(
+        'Usage: dart tool/generate_status_icons.dart [--windows-only [--resvg path]]',
+      );
+      exitCode = 1;
+      return;
+  }
+  final rsvgConvert = resvgPath ?? await _findExecutable('rsvg-convert');
   if (rsvgConvert == null) {
     stderr.writeln(
       'rsvg-convert is required. Install librsvg before generating icons.',
@@ -29,8 +53,19 @@ Future<void> main() async {
 
   await Directory(icoOutputDir).create(recursive: true);
   final tempDir = await Directory.systemTemp.createTemp('status_icons_');
-  final renderer = _Renderer(rsvgConvert, tempDir);
+  final renderer = _Renderer(rsvgConvert, tempDir, resvg: resvgPath != null);
   try {
+    if (windowsOnly) {
+      for (final entry in windowsStatusIconSources.entries) {
+        await _writeIco(
+          renderer,
+          File(entry.value),
+          File('$icoOutputDir/${entry.key}.ico'),
+          sizes: trayIcoSizes,
+        );
+      }
+      return;
+    }
     for (final name in statusIconNames) {
       final source = File('$sourceDir/$name.svg');
       if (!source.existsSync()) {
@@ -41,7 +76,7 @@ Future<void> main() async {
       await _writeTrayVariants(renderer, source, name, pngOutputDir);
       await _writeIco(
         renderer,
-        source,
+        File(windowsStatusIconSources[name] ?? source.path),
         File('$icoOutputDir/$name.ico'),
         sizes: trayIcoSizes,
       );
@@ -103,18 +138,21 @@ Future<void> _writeIco(
 }
 
 Future<String?> _findExecutable(String executable) async {
-  final result = await Process.run('which', [executable]);
+  final result = await Process.run(Platform.isWindows ? 'where' : 'which', [
+    executable,
+  ]);
   if (result.exitCode != 0) {
     return null;
   }
-  return (result.stdout as String).trim();
+  return (result.stdout as String).trim().split(RegExp(r'\r?\n')).first;
 }
 
 class _Renderer {
-  _Renderer(this.rsvgConvert, this.tempDir);
+  _Renderer(this.rsvgConvert, this.tempDir, {this.resvg = false});
 
   final String rsvgConvert;
   final Directory tempDir;
+  final bool resvg;
   int _sequence = 0;
 
   Future<Uint8List> render(File source, int size) async {
@@ -124,9 +162,9 @@ class _Renderer {
       '$size',
       '-h',
       '$size',
-      '-o',
-      output.path,
+      if (!resvg) ...['-o', output.path],
       source.path,
+      if (resvg) output.path,
     ]);
     if (result.exitCode != 0) {
       stderr

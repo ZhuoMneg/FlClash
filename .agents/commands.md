@@ -148,7 +148,7 @@ flutter gen-l10n
 ```
 
 Tray and Windows app icons are generated, not hand-edited. `assets_source/images/icon/*.svg` is
-the source of truth; the script needs `rsvg-convert` (librsvg) on `PATH`:
+the source for Unix and macOS; the full script needs `rsvg-convert` (librsvg) on `PATH`:
 
 ```bash
 dart run tool/generate_status_icons.dart
@@ -156,8 +156,10 @@ dart run tool/generate_status_icons.dart
 
 It writes the tray PNGs with Flutter `2.0x/`–`4.0x/` resolution variants to `assets/images/tray/unix/`,
 multi-size tray `.ico` files to `assets/images/tray/windows/`, and `windows/runner/resources/app_icon.ico`
-from `assets/images/icon.png`. `status_1`–`status_3` are the logo glyph alone and tell stopped, running and TUN
-apart only by color, so they carry no rings or shadow. macOS draws its menu bar icon as a template by default,
+from `assets/images/icon.png`. On Windows, `status_2` uses `assets/images/icon_transparent.svg`;
+`status_1` and `status_3` use its ring geometry in `assets_source/images/icon/windows/`. Regenerate only these
+three with `dart tool/generate_status_icons.dart --windows-only --resvg <path-to-resvg>` (resvg 0.50.0).
+Unix `status_1`–`status_3` use the original glyph. macOS draws its menu bar icon as a template by default,
 where color is lost: `status_1` renders the bare logo from `assets_source/images/icon/glyph.svg` and `status_4`
 reuses `status_4.svg`, both recolored to black into `assets/images/tray/macos/`; the sources keep their colors.
 With the tray menu's monochrome icon turned off, macOS loads the color PNGs from `assets/images/tray/unix/`.
