@@ -700,20 +700,15 @@ void main() {
     },
   );
 
-  testWidgets('settings changes appearance and opens both exits', (
+  testWidgets('settings changes appearance without interface switch', (
     tester,
   ) async {
     _viewport(tester, const Size(1280, 960));
     await tester.runAsync(() => _preferences());
-    var web = 0;
-    var home = 0;
     await tester.pumpWidget(
       _host(
-        ProviderScope(
-          child: SkyNativeView(
-            onOpenWebView: () => web++,
-            onOpenHome: () => home++,
-          ),
+        const ProviderScope(
+          child: SkyNativeView(),
         ),
       ),
     );
@@ -743,11 +738,10 @@ void main() {
     await tester.tap(_nav(SkyDestination.settings));
     await tester.pumpAndSettle();
     expect(find.text('外观与主题'), findsOneWidget);
-    await tester.ensureVisible(find.text('对比 WebView2 原版'));
-    await tester.tap(find.text('对比 WebView2 原版'));
-    await tester.ensureVisible(find.text('经典界面'));
-    await tester.tap(find.text('经典界面'));
-    expect((web, home), (1, 1));
+    await tester.ensureVisible(find.text('关于 FlClash'));
+    expect(find.text('界面切换'), findsNothing);
+    expect(find.text('对比 WebView2 原版'), findsNothing);
+    expect(find.text('经典界面'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

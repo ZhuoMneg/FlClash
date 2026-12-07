@@ -625,8 +625,6 @@ void main() {
   ) async {
     _viewport(tester);
     final calls = <(String, Map<String, Object?>)>[];
-    var web = 0;
-    var home = 0;
     var state = {..._snapshot(), 'systemProxy': false, 'tun': true};
     Future<void> confirm(Map<String, Object?> patch) async {
       state = {...state, ...patch};
@@ -638,8 +636,6 @@ void main() {
               calls.add((action, args));
               return true;
             },
-            onOpenWebView: () => web++,
-            onOpenHome: () => home++,
           ),
         ),
       );
@@ -697,9 +693,9 @@ void main() {
       await _tap(tester, button);
       expect(calls.last.$1, entry.key);
     }
-    await _tap(tester, find.text('对比 WebView2 原版'));
-    await _tap(tester, find.text('经典界面'));
-    expect((web, home), (1, 1));
+    expect(find.text('界面切换'), findsNothing);
+    expect(find.text('对比 WebView2 原版'), findsNothing);
+    expect(find.text('经典界面'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

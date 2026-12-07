@@ -50,15 +50,11 @@ bool setSkyProfileScript({
 class SkyNativeView extends ConsumerStatefulWidget {
   const SkyNativeView({
     super.key,
-    this.onOpenWebView,
-    this.onOpenHome,
     this.snapshotOverride,
     this.onDispatchOverride,
     this.initialDestination = SkyDestination.overview,
   });
 
-  final VoidCallback? onOpenWebView;
-  final VoidCallback? onOpenHome;
   final Map<String, Object?> Function()? snapshotOverride;
   final FutureOr<Object?> Function(String, Map<String, Object?>)?
   onDispatchOverride;
@@ -760,8 +756,6 @@ class _SkyNativeViewState extends ConsumerState<SkyNativeView> {
                         _settingsLogsVisible = visible;
                         _scheduleRefresh();
                       },
-                      onOpenWebView: widget.onOpenWebView,
-                      onOpenHome: widget.onOpenHome,
                     ),
                   },
                 ),

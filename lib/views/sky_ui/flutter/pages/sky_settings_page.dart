@@ -22,15 +22,11 @@ class SkySettingsPage extends ConsumerStatefulWidget {
     required this.snapshot,
     required this.onDispatch,
     this.onLogVisibility,
-    this.onOpenWebView,
-    this.onOpenHome,
   });
 
   final SkySnapshotData snapshot;
   final FutureOr<Object?> Function(String, Map<String, Object?>) onDispatch;
   final ValueChanged<bool>? onLogVisibility;
-  final VoidCallback? onOpenWebView;
-  final VoidCallback? onOpenHome;
 
   @override
   ConsumerState<SkySettingsPage> createState() => _SkySettingsPageState();
@@ -424,25 +420,6 @@ class _SkySettingsPageState extends ConsumerState<SkySettingsPage> {
                 ),
               ),
             ]),
-            if (widget.onOpenWebView != null || widget.onOpenHome != null)
-              _section('界面切换', [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (widget.onOpenWebView != null)
-                      SkyButton(
-                        onPressed: widget.onOpenWebView,
-                        child: const Text('对比 WebView2 原版'),
-                      ),
-                    if (widget.onOpenHome != null)
-                      SkyButton(
-                        onPressed: widget.onOpenHome,
-                        child: const Text('经典界面'),
-                      ),
-                  ],
-                ),
-              ]),
           ],
         ),
       ),

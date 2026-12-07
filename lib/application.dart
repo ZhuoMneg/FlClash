@@ -13,7 +13,6 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/ui.dart';
 import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
-import 'package:fl_clash/views/sky_ui/view.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
@@ -61,7 +60,6 @@ class Application extends ConsumerStatefulWidget {
 }
 
 class ApplicationState extends ConsumerState<Application> {
-  final _skyMode = ValueNotifier(_SkyRenderMode.nativeFlutter);
   Timer? _autoUpdateProfilesTaskTimer;
   bool _startupFailed = false;
   bool _preHasVpn = false;
@@ -240,17 +238,12 @@ class ApplicationState extends ConsumerState<Application> {
             GlobalWidgetsLocalizations.delegate,
           ],
           builder: (context, child) {
-            return ValueListenableBuilder(
-              valueListenable: _skyMode,
-              builder: (context, mode, child) => buildManagerStack(
-                isDesktop: system.isDesktop,
-                onConnectivityChanged: _handleConnectivityChanged,
-                terminateSignals: _terminateSignals,
-                skyFrame:
-                    system.isWindows && mode == _SkyRenderMode.nativeFlutter,
-                child: child!,
-              ),
-              child: child,
+            return buildManagerStack(
+              isDesktop: system.isDesktop,
+              onConnectivityChanged: _handleConnectivityChanged,
+              terminateSignals: _terminateSignals,
+              skyFrame: system.isWindows,
+              child: child!,
             );
           },
           title: appName,
@@ -286,39 +279,15 @@ class ApplicationState extends ConsumerState<Application> {
               );
       },
       child: system.isWindows
-          ? _SkyRenderHost(mode: _skyMode)
+          ? const SkyNativeView()
           : const HomePage(),
     );
   }
 
   @override
   void dispose() {
-    _skyMode.dispose();
     linkManager.destroy();
     _autoUpdateProfilesTaskTimer?.cancel();
     super.dispose();
   }
-}
-
-enum _SkyRenderMode { nativeFlutter, webView, classicHome }
-
-class _SkyRenderHost extends StatelessWidget {
-  const _SkyRenderHost({required this.mode});
-
-  final ValueNotifier<_SkyRenderMode> mode;
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: mode,
-    builder: (context, value, _) => switch (value) {
-      _SkyRenderMode.nativeFlutter => SkyNativeView(
-        onOpenWebView: () => mode.value = _SkyRenderMode.webView,
-        onOpenHome: () => mode.value = _SkyRenderMode.classicHome,
-      ),
-      _SkyRenderMode.webView => SkyUiView(
-        onOpenHome: () => mode.value = _SkyRenderMode.classicHome,
-      ),
-      _SkyRenderMode.classicHome => const HomePage(),
-    },
-  );
 }
