@@ -2,7 +2,6 @@ package core
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -48,7 +47,7 @@ func handleReadConfig(params PathParams) (*config.RawConfig, error) {
 
 func readRawConfig(path string) (*config.RawConfig, error) {
 	defer scheduleLoadMemoryRelease()
-	buf, err := os.ReadFile(path)
+	buf, err := readConfinedFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +85,7 @@ func handleGetProxyDefinition(params NameParams) (map[string]any, error) {
 
 func handleValidateConfig(params PathParams) *string {
 	if params.Effective {
-		content, err := os.ReadFile(params.Path)
+		content, err := readConfinedFile(params.Path)
 		if err == nil {
 			err = validateEffectiveConfig(string(content), params.NetworkTunnel)
 		}
@@ -117,6 +116,9 @@ func validateEffectiveConfig(document string, networkTunnel *NetworkTunnelConfig
 	} else {
 		blockMissingTunnelRules(raw)
 	}
+	if err := validateConfigPaths(raw); err != nil {
+		return err
+	}
 	cfg, err := config.ValidateRawConfig(raw)
 	if err != nil {
 		return err
@@ -129,7 +131,7 @@ func validateEffectiveConfig(document string, networkTunnel *NetworkTunnelConfig
 }
 
 func handleDecryptConfig(params DecryptConfigParams) (string, error) {
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readConfinedFile(params.Path)
 	if err != nil {
 		return "", err
 	}
@@ -145,7 +147,7 @@ func handleDecryptConfig(params DecryptConfigParams) (string, error) {
 var systemTimeWritable = runtime.GOOS != "android"
 
 func loadConfig(path string) (*config.Config, error) {
-	buf, err := os.ReadFile(path)
+	buf, err := readConfinedFile(path)
 	if err != nil {
 		return nil, err
 	}

@@ -23,7 +23,7 @@ var profileBaseSections = []string{"proxies", "proxy-groups", "sub-rules"}
 
 func handleGetProfileBase(params PathParams) (*ProfileBase, error) {
 	defer scheduleLoadMemoryRelease()
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readConfinedFile(params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func handleGetProfileBase(params PathParams) (*ProfileBase, error) {
 
 func handleGetProfileOutbounds(params PathParams) (*ProfileOutbounds, error) {
 	defer scheduleLoadMemoryRelease()
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readConfinedFile(params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +111,9 @@ func loadConfigWithBase(base *SetupBase, configPath string) (*config.Config, err
 }
 
 func loadUnextendedProfile(raw *config.RawConfig, document *yaml.Node, configPath string) (*config.Config, error) {
+	if err := validateConfigPaths(raw); err != nil {
+		return nil, err
+	}
 	mode := os.FileMode(0o644)
 	if blockMissingTunnelRules(raw) {
 		mode = 0o600
@@ -134,7 +137,7 @@ func loadUnextendedProfile(raw *config.RawConfig, document *yaml.Node, configPat
 }
 
 func mergeProfileBase(base *SetupBase) (*yaml.Node, error) {
-	buf, err := os.ReadFile(base.Path)
+	buf, err := readConfinedFile(base.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +271,10 @@ func isNull(node *yaml.Node) bool {
 // config.yaml is read again without this process: by the Android service
 // starting on its own and by mihomo's own reload through the controller.
 func writeConfigDocumentWithMode(path string, document *yaml.Node, mode os.FileMode) error {
+	if helperPathGuardEnabled() {
+		_, err := writeConfinedDocument(filepath.Dir(path), ".config-*.yaml", filepath.Base(path), document)
+		return err
+	}
 	temporary, err := writeDocumentFileWithMode(filepath.Dir(path), ".config-*.yaml", document, mode)
 	if err != nil {
 		return err
@@ -281,7 +288,22 @@ func writeConfigDocumentWithMode(path string, document *yaml.Node, mode os.FileM
 }
 
 func writeDocumentFile(dir, pattern string, document *yaml.Node) (string, error) {
+	if helperPathGuardEnabled() {
+		return writeConfinedDocument(dir, pattern, "", document)
+	}
 	return writeDocumentFileWithMode(dir, pattern, document, 0o644)
+}
+
+func writeConfinedDocument(dir, pattern, destination string, document *yaml.Node) (string, error) {
+	mapping, err := documentMapping(document)
+	if err != nil {
+		return "", err
+	}
+	inlineAliases(mapping)
+	return writeConfinedTemp(dir, pattern, destination, func(file io.Writer) error {
+		writer := bufio.NewWriterSize(file, 1<<20)
+		return errors.Join(encodeConfigMapping(writer, mapping), writer.Flush())
+	})
 }
 
 func writeDocumentFileWithMode(dir, pattern string, document *yaml.Node, mode os.FileMode) (string, error) {

@@ -409,6 +409,50 @@ void main() {
     expect(await client.readiness(), HelperReadiness.ready);
   }, skip: !Platform.isWindows);
 
+  test(
+    'ping accepts only a single managed Windows version directory',
+    () async {
+      const root = r'C:\Program Files\Common Files\FlClashHelper';
+      const version = 'v-0123456789ab-6456-1765300000000000000';
+      const executable = 'FlClashHelperService.exe';
+      var responsePath = '$root\\$version\\$executable';
+      final client = _client(
+        _ResponseAdapter((options) {
+          expect(options.path, endsWith('/ping'));
+          expect(options.queryParameters, {'coreSha256': _coreSha256});
+          return ResponseBody.fromString(
+            responsePath,
+            HttpStatus.ok,
+            headers: {
+              helperProtocolVersionHeader: [helperProtocolVersion],
+              Headers.contentTypeHeader: ['text/plain'],
+            },
+          );
+        }),
+        managedHelperPath: () => '$root\\$executable',
+      );
+
+      expect(await client.readiness(), HelperReadiness.ready);
+      for (final invalid in [
+        '$root\\release\\$executable',
+        '$root\\v-0123456789ab-pid-1765300000000000000\\$executable',
+        '$root\\nested\\$version\\$executable',
+        '$root\\nested\\..\\$version\\$executable',
+        '$root\\$version\\..\\$executable',
+        '$root\\$version\\$executable:stream',
+        '$root-other\\$version\\$executable',
+      ]) {
+        responsePath = invalid;
+        expect(
+          await client.readiness(logFailure: false),
+          HelperReadiness.notReady,
+          reason: invalid,
+        );
+      }
+    },
+    skip: !Platform.isWindows,
+  );
+
   test('connection refusal reports a not-ready Helper', () async {
     final client = _client(
       _ResponseAdapter(

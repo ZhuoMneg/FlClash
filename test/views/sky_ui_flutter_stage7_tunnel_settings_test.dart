@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_clash/sky_preview_main.dart';
 import 'package:fl_clash/views/sky_ui/flutter/models/sky_snapshot.dart';
+import 'package:fl_clash/views/sky_ui/flutter/pages/sky_overview_page.dart';
 import 'package:fl_clash/views/sky_ui/flutter/pages/sky_settings_page.dart';
 import 'package:fl_clash/views/sky_ui/flutter/pages/sky_tunnel_page.dart';
 import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
@@ -168,7 +169,7 @@ void main() {
       await show({..._configuredTunnel(), 'status': {}});
       expect(policyChip('无活动目录').tone, SkyChipTone.warn);
       await show(_configuredTunnel());
-      expect(find.text('已连接'), findsOneWidget);
+      expect(find.text('已连通'), findsOneWidget);
       expect(find.text('当前命中'), findsOneWidget);
       expect(find.text('容灾策略'), findsOneWidget);
       expect(find.text('主目录超时自动切换备用 · 网卡切换时重绑活动目录'), findsOneWidget);
@@ -220,8 +221,7 @@ void main() {
 
     const traffic = '↓\u00a01.0\u00a0KB · ↑\u00a02.0\u00a0KB';
     await show(connected);
-    expect(find.text('已连接'), findsOneWidget);
-    expect(find.widgetWithText(SkyChip, '已连接'), findsOneWidget);
+    expect(find.widgetWithText(SkyChip, '已连通'), findsOneWidget);
     final connectedText = nicText();
     expect(connectedText.map((text) => text.data), ['网卡状态', traffic]);
     expect(
@@ -229,17 +229,47 @@ void main() {
       contains(const FontFeature.tabularFigures()),
     );
 
-    for (final (changes, label) in [
-      ({'running': false}, '网卡未运行'),
-      ({'errorCode': 'EIO'}, '网卡错误 · EIO'),
-    ]) {
-      await show({...connected, ...changes});
-      final inactiveText = nicText();
-      expect(inactiveText.map((text) => text.data), ['网卡状态', label, traffic]);
-      expect(inactiveText[1].style!.fontFeatures, isNull);
+    await show({...connected, 'running': false});
+    expect(find.widgetWithText(SkyChip, '网卡未运行'), findsOneWidget);
+    expect(nicText().map((text) => text.data), ['网卡状态', '网卡未运行', traffic]);
+    await show({...connected, 'errorCode': 'EIO'});
+    expect(find.widgetWithText(SkyChip, '已连通'), findsOneWidget);
+    expect(nicText().map((text) => text.data), ['网卡状态', traffic]);
+  });
 
-      await show({...connected, ...changes, 'received': 0, 'sent': 0});
-      expect(nicText().map((text) => text.data), ['网卡状态', label]);
+  testWidgets('Overview and Tunnel agree during directory and interface failures', (
+    tester,
+  ) async {
+    _viewport(tester);
+    const traffic = '↓\u00a01.0\u00a0KB · ↑\u00a02.0\u00a0KB';
+    final tunnel = _configuredTunnel();
+    final status = tunnel['status']! as Map<String, Object?>;
+    for (final (running, error, label) in [
+      (true, 'directoryLookupFailed', '已连通'),
+      (false, 'directoryLookupFailed', '网卡未运行'),
+      (false, 'interfaceBindFailed', '网卡绑定失败'),
+    ]) {
+      final snapshot = SkySnapshotData.fromMap(_snapshot(tunnel: {
+        ...tunnel,
+        'status': {...status, 'running': running, 'errorCode': error},
+      }));
+      for (final page in [
+        SkyOverviewPage(snapshot: snapshot, onDispatch: (_, _) {}, onOpenTunnel: () {}),
+        SkyTunnelPage(snapshot: snapshot, onDispatch: (_, _) => null),
+      ]) {
+        await tester.pumpWidget(_host(page));
+        await tester.pump();
+        expect(find.widgetWithText(SkyChip, label), findsOneWidget);
+        final visible = running ? findsOneWidget : findsNothing;
+        expect(find.textContaining('peer.example:51820'), visible);
+        final showsHistoricalTraffic =
+            page is SkyTunnelPage && label == '网卡未运行';
+        expect(
+          find.textContaining(traffic),
+          showsHistoricalTraffic ? findsOneWidget : visible,
+        );
+        expect(find.textContaining('目录查询失败'), visible);
+      }
     }
   });
 
@@ -260,7 +290,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.widgetWithText(SkyChip, '等待回包'), findsOneWidget);
-    expect(find.widgetWithText(SkyChip, '已连接'), findsNothing);
+    expect(find.widgetWithText(SkyChip, '已连通'), findsNothing);
     expect(find.text('↓\u00a01.0\u00a0KB · ↑\u00a02.0\u00a0KB'), findsOneWidget);
   });
 

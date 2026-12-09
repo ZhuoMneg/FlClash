@@ -89,9 +89,20 @@ class BackupAction extends _$BackupAction {
     String? stagingDirPath,
   }) async {
     final configMap = data.configMap;
-    final config = option == RestoreOption.onlyProfiles || configMap == null
-        ? null
-        : Config.fromJson(configMap);
+    final restoreConfig =
+        option != RestoreOption.onlyProfiles && configMap != null;
+    final network = configMap?['networkProps'];
+    if (network case {
+      'networkTunnel': final Object tunnel,
+    } when restoreConfig) {
+      // Config.fromJson salvages malformed fields, including tunnel credentials.
+      try {
+        decodeNetworkTunnelSettings(tunnel, allowEmpty: true);
+      } on FormatException {
+        throw const BackupException(BackupFailure.invalid);
+      }
+    }
+    final config = restoreConfig ? Config.fromJson(configMap) : null;
     final isOverride =
         ref.read(appSettingProvider).restoreStrategy ==
         RestoreStrategy.override;
@@ -149,11 +160,11 @@ class BackupAction extends _$BackupAction {
       ref,
       config.copyWith(
         davProps: config.davProps ?? ref.read(davSettingProvider),
-        networkProps: config.networkProps.networkTunnel.configured
-            ? config.networkProps
-            : config.networkProps.copyWith(
+        networkProps: isNetworkTunnelEmpty(config.networkProps.networkTunnel)
+            ? config.networkProps.copyWith(
                 networkTunnel: ref.read(networkSettingProvider).networkTunnel,
-              ),
+              )
+            : config.networkProps,
         vpnProps: config.vpnProps.copyWith(
           accessControlProps: accessControlProps,
         ),

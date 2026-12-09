@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
@@ -9,6 +13,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:fl_clash/common/preferences.dart';
+import 'package:fl_clash/views/sky_ui/bridge.dart';
 import 'package:fl_clash/views/sky_ui/flutter/models/sky_snapshot.dart';
 import 'package:fl_clash/views/sky_ui/flutter/pages/sky_overview_page.dart';
 import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
@@ -16,8 +21,11 @@ import 'package:fl_clash/views/sky_ui/flutter/widgets/sky_switch.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart' show StateProvider;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/app_paths.dart';
 
 class _MockCore extends Mock implements CoreHandlerInterface {}
 
@@ -202,16 +210,109 @@ void main() {
       'received': 1024,
       'directoryIndex': 0,
       'lastReply': 90000,
+      'errorCode': 'directoryLookupFailed',
     };
     final status = tunnelStatus(SkySnapshotData.fromMap(raw), nowMs: 100000);
     expect(status.state, SkyTunnelState.ok);
     expect(status.label, '已连通');
     expect(status.peer, '198.51.100.1:51820');
+    expect(status.current, isNull);
+    expect(status.directoryWarning, '目录查询失败');
+    expect(status.traffic, contains('1.0\u00a0KB'));
     expect(tunnelDisplay(status), contains('已发现对端 198.51.100.1:51820'));
     expect(
       tunnelStatus(SkySnapshotData.fromMap(raw), nowMs: 150001).state,
       SkyTunnelState.waiting,
     );
+  });
+
+  testWidgets('Routing drops imported rules from older versions of one profile', (
+    tester,
+  ) async {
+    await _prepare(tester);
+    final home = Directory.systemTemp.createTempSync('sky-rules-');
+    addTearDown(() => home.deleteSync(recursive: true));
+    await tester.runAsync(() => useAppPaths(home));
+    _restorePackageInfo();
+    globalState.packageInfo = PackageInfo(
+      appName: 'test',
+      packageName: 'test',
+      version: '1',
+      buildNumber: '1',
+    );
+    final profile = Profile(
+      id: 1,
+      type: ProfileType.url,
+      url: 'https://example.com/profile',
+      autoUpdateDuration: Duration.zero,
+      lastUpdateDate: DateTime.utc(2026, 1, 1),
+    );
+    final current = StateProvider((_) => profile);
+    final core = _MockCore();
+    final older = Completer<Map<String, dynamic>>();
+    final newer = Completer<Map<String, dynamic>>();
+    var reads = 0;
+    when(() => core.readConfig(any())).thenAnswer((_) => switch (reads++) {
+      0 => Future.value({'rule': ['DOMAIN,initial.example,DIRECT']}),
+      1 => older.future,
+      2 => newer.future,
+      _ => throw StateError('Unexpected config read'),
+    });
+    final container = ProviderContainer(
+      overrides: [
+        coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+        coreStatusProvider.overrideWithBuild((_, _) => CoreStatus.connected),
+        currentProfileProvider.overrideWith((ref) => ref.watch(current)),
+        profilesProvider.overrideWithValue([profile]),
+        globalRulesProvider.overrideWithBuild((_, _) => Stream.value([])),
+        profileRulesProvider(1).overrideWithBuild((_, _) => Stream.value([])),
+        profileDisabledRuleIdsProvider(1).overrideWithBuild(
+          (_, _) => Stream.value([]),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(currentProfileIdProvider.notifier).value = 1;
+    container.listen(currentProfileIdProvider, (_, _) {});
+    late SkyUiBridge bridge;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: Consumer(
+          builder: (context, ref, _) {
+            bridge = SkyUiBridge(ref, context);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+
+    Future<Object?> refresh() => bridge.dispatch('refresh', {'page': 'routing'});
+    Iterable<String> imported() =>
+        SkySnapshotData.fromMap(bridge.snapshot(page: 'profiles')).rules
+            .where((rule) => rule.imported)
+            .map((rule) => rule.payload);
+    await refresh();
+    expect(imported(), ['initial.example']);
+
+    container.read(current.notifier).state = profile.copyWith(
+      lastUpdateDate: DateTime.utc(2026, 1, 2),
+    );
+    expect(imported(), isEmpty);
+    final oldRequest = refresh();
+    container.read(current.notifier).state = profile.copyWith(
+      lastUpdateDate: DateTime.utc(2026, 1, 3),
+    );
+    expect(imported(), isEmpty);
+    final newRequest = refresh();
+    newer.complete({'rule': ['DOMAIN,new.example,DIRECT']});
+    await newRequest;
+    expect(imported(), ['new.example']);
+    older.complete({'rule': ['DOMAIN,old.example,DIRECT']});
+    await oldRequest;
+    expect(imported(), ['new.example']);
+    await refresh();
+    expect(reads, 3);
   });
 
   testWidgets('overview opens without workbench and shows running data', (

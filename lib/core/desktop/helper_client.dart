@@ -49,6 +49,10 @@ final class HelperException implements Exception {
 }
 
 final class HelperClient {
+  static final _managedVersionDirectory = RegExp(
+    r'^v-[0-9a-fA-F]{12}-[0-9]+-[0-9]+$',
+  );
+
   final Dio _dio;
   final String Function() _expectedHelperPath;
   final String? Function() _managedHelperPath;
@@ -213,11 +217,21 @@ final class HelperClient {
       return HelperReadiness.notReady;
     }
     final path = helperPath.trim();
+    final context = _pathContext;
     final managed = Platform.isWindows ? _managedHelperPath() : null;
+    final directory = context.dirname(path);
+    final versioned =
+        managed != null &&
+        context.isAbsolute(path) &&
+        _managedVersionDirectory.hasMatch(context.basename(directory)) &&
+        context.equals(context.dirname(directory), context.dirname(managed)) &&
+        context.equals(context.basename(path), context.basename(managed));
     final matches =
-        _pathContext.equals(path, _expectedHelperPath()) ||
-        managed != null && _pathContext.equals(path, managed);
-    if (!matches) {
+        context.equals(path, _expectedHelperPath()) ||
+        managed != null && context.equals(path, managed) ||
+        versioned;
+    if (!matches ||
+        context.split(path).any((part) => part == '.' || part == '..')) {
       _logPingFailure('helper executable path mismatch', logFailure);
       return HelperReadiness.notReady;
     }

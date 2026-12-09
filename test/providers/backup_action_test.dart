@@ -440,6 +440,24 @@ void main() {
   });
 
   group('applyRestore writes the settings providers', () {
+    final localTunnel = NetworkTunnelSettings(
+      host: '192.0.2.10',
+      pin: 'a' * 64,
+      token: 't' * 48,
+      privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      publicKey: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=',
+      ip: '10.203.77.2',
+      dns: '10.203.77.1',
+      profileId: 1,
+      fallbacks: [
+        NetworkTunnelDirectory(
+          host: '198.51.100.20',
+          pin: 'b' * 64,
+          token: 'f' * 48,
+        ),
+      ],
+    );
+
     test('restores every settings provider the config carries', () async {
       final source = buildContainer();
       source
@@ -509,26 +527,6 @@ void main() {
     test(
       'strips tunnel secrets on backup and keeps local tunnel on restore',
       () async {
-        final localTunnel = NetworkTunnelSettings(
-          enabled: true,
-          extension: true,
-          host: '192.0.2.10',
-          port: 27034,
-          pin: 'a' * 64,
-          token: 't' * 48,
-          privateKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-          publicKey: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=',
-          ip: '10.203.77.2',
-          dns: '10.203.77.1',
-          profileId: 1,
-          fallbacks: [
-            NetworkTunnelDirectory(
-              host: '198.51.100.20',
-              pin: 'b' * 64,
-              token: 'f' * 48,
-            ),
-          ],
-        );
         final tempDir = Directory.systemTemp.createTempSync('flclash-tunnel-');
         addTearDown(() => tempDir.deleteSync(recursive: true));
         final source = buildContainer();
@@ -559,8 +557,100 @@ void main() {
             .update((state) => state.copyWith(networkTunnel: localTunnel));
         await actionOf(target).applyRestore(data, RestoreOption.all);
         expect(target.read(networkSettingProvider).networkTunnel, localTunnel);
+
+        final network =
+            data.configMap!['networkProps']! as Map<String, Object?>;
+        network['networkTunnel'] = <String, Object?>{};
+        await actionOf(target).applyRestore(data, RestoreOption.all);
+        expect(target.read(networkSettingProvider).networkTunnel, localTunnel);
       },
     );
+
+    test(
+      'rejects partial or malformed tunnels before restoring files or rows',
+      () async {
+        final target = buildContainer();
+        target
+            .read(networkSettingProvider.notifier)
+            .update((state) => state.copyWith(networkTunnel: localTunnel));
+        final configMap = configMapOf(target);
+        final network = configMap['networkProps']! as Map<String, Object?>;
+        const id = 459;
+        await testDatabase.profilesDao.putAll([
+          _profile(id, 'Existing').toCompanion(0),
+        ]);
+        final file = File(await appPath.getProfilePath('$id'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('current');
+        final staging = Directory.systemTemp.createTempSync('flclash-staging-');
+        addTearDown(() => staging.deleteSync(recursive: true));
+        File(BackupEntries.resolve(staging.path, BackupEntries.profile(id)))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('from backup');
+
+        for (final invalid in [
+          {
+            'host': localTunnel.host,
+            'token': localTunnel.token,
+            'privateKey': localTunnel.privateKey,
+          },
+          {'host': 123},
+          {'port': 0},
+          {'port': 12345},
+          {...localTunnel.toJson(), 'profileId': 1.5},
+        ]) {
+          network['networkTunnel'] = invalid;
+          await expectLater(
+            actionOf(target).applyRestore(
+              MigrationData(
+                configMap: configMap,
+                profiles: [_profile(id, 'Replacement')],
+              ),
+              RestoreOption.all,
+              stagingDirPath: staging.path,
+            ),
+            throwsA(
+              isA<BackupException>().having(
+                (error) => error.failure,
+                'failure',
+                BackupFailure.invalid,
+              ),
+            ),
+          );
+          expect(file.readAsStringSync(), 'current');
+          expect(
+            (await testDatabase.profilesDao.query().get()).single.label,
+            'Existing',
+          );
+          expect(
+            target.read(networkSettingProvider).networkTunnel,
+            localTunnel,
+          );
+        }
+      },
+    );
+
+    test('replaces local credentials with a complete backup tunnel', () async {
+      final target = buildContainer();
+      target
+          .read(networkSettingProvider.notifier)
+          .update((state) => state.copyWith(networkTunnel: localTunnel));
+      final imported = localTunnel.copyWith(
+        host: '203.0.113.25',
+        token: 'r' * 48,
+        enabled: false,
+        profileId: 20,
+      );
+      final configMap = configMapOf(target);
+      (configMap['networkProps']! as Map<String, Object?>)['networkTunnel'] =
+          imported.toJson();
+
+      await actionOf(
+        target,
+      ).applyRestore(MigrationData(configMap: configMap), RestoreOption.all);
+
+      expect(target.read(networkSettingProvider).networkTunnel, imported);
+    });
 
     test('keeps the picked apps when the backup lists none', () async {
       final configMap = configMapOf(buildContainer());

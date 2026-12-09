@@ -1,6 +1,7 @@
 package core
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 
@@ -24,6 +25,9 @@ func spilledResponseDir() string {
 // elevated Core just made would refuse until the debounced reclaim.
 func makeSpilledResponseDir() (string, error) {
 	dir := spilledResponseDir()
+	if helperPathGuardEnabled() {
+		return dir, ensureConfinedDirectory(dir)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -47,6 +51,12 @@ func writeSpilledResponse(data []byte) (path string, err error) {
 	dir, err := makeSpilledResponseDir()
 	if err != nil {
 		return "", err
+	}
+	if helperPathGuardEnabled() {
+		return writeConfinedTemp(dir, "*.json", "", func(file io.Writer) error {
+			_, err := file.Write(data)
+			return err
+		})
 	}
 	file, err := os.CreateTemp(dir, "*.json")
 	if err != nil {
@@ -75,6 +85,10 @@ func writeSpilledResponse(data []byte) (path string, err error) {
 }
 
 func clearSpilledResponses() {
+	if helperPathGuardEnabled() {
+		clearConfinedDirectory(spilledResponseDir())
+		return
+	}
 	entries, err := os.ReadDir(spilledResponseDir())
 	if err != nil {
 		return

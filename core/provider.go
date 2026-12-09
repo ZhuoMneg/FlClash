@@ -292,7 +292,7 @@ func handleSideLoadExternalProvider(params *SideLoadParams) error {
 }
 
 func handleDumpRuleSet(params PathParams) (string, error) {
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readConfinedFile(params.Path)
 	if err != nil {
 		return "", err
 	}
@@ -325,6 +325,9 @@ func handleClearEffect(params ClearEffectParams) error {
 		return errors.New("invalid profile id")
 	}
 	providersRoot, providersPath := providerPaths(constant.Path.HomeDir(), profileId)
+	if helperPathGuardEnabled() {
+		return clearConfinedProvider(providersRoot, filepath.Base(providersPath))
+	}
 	if err := os.RemoveAll(providersPath); err != nil {
 		return err
 	}

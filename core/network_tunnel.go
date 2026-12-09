@@ -645,7 +645,7 @@ func (s *networkTunnelSession) cachePath() string {
 }
 
 func (s *networkTunnelSession) loadCache() {
-	data, err := os.ReadFile(s.cachePath())
+	data, err := readConfinedFile(s.cachePath())
 	if err != nil {
 		return
 	}
@@ -657,6 +657,13 @@ func (s *networkTunnelSession) loadCache() {
 
 func (s *networkTunnelSession) saveCache(address netip.AddrPort) {
 	data, _ := json.Marshal(tunnelEndpoint{IP: address.Addr().String(), Port: int(address.Port())})
+	if helperPathGuardEnabled() {
+		_, _ = writeConfinedTemp(C.Path.HomeDir(), ".tunnel-cache-*", filepath.Base(s.cachePath()), func(file io.Writer) error {
+			_, err := file.Write(data)
+			return err
+		})
+		return
+	}
 	file, err := os.CreateTemp(C.Path.HomeDir(), ".tunnel-cache-*")
 	if err != nil {
 		return
@@ -682,7 +689,7 @@ func loadNetworkTunnelConfig(params *SetupParams) (*config.Config, error) {
 		}
 		document = *merged
 	} else {
-		data, err := os.ReadFile(runningConfigPath())
+		data, err := readConfinedFile(runningConfigPath())
 		if err != nil {
 			return nil, err
 		}
@@ -695,6 +702,9 @@ func loadNetworkTunnelConfig(params *SetupParams) (*config.Config, error) {
 		return nil, err
 	}
 	if err := extendNetworkTunnel(raw, params.NetworkTunnel); err != nil {
+		return nil, err
+	}
+	if err := validateConfigPaths(raw); err != nil {
 		return nil, err
 	}
 	cfg, err := config.ParseRawConfig(raw)

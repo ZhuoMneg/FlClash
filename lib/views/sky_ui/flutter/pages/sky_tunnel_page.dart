@@ -178,42 +178,29 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
     final snapshot = widget.snapshot;
     final tunnel = snapshot.tunnel;
     final theme = SkyTheme.of(context);
-    final ready = _bound(snapshot);
-    final activeDirectoryIndex =
-        snapshot.running &&
-            ready &&
-            tunnel.enabled &&
-            tunnel.directoryIndex != null &&
-            tunnel.directoryIndex! >= 0 &&
-            tunnel.directoryIndex! < tunnel.directories.length
-        ? tunnel.directoryIndex
-        : null;
-    final error = tunnel.errorCode?.trim() ?? '';
+    final wg = tunnelStatus(snapshot);
+    final ready = wg.ready;
+    final activeDirectoryIndex = wg.current == null
+        ? null
+        : tunnel.directoryIndex;
     final canDiscover = snapshot.running && ready && tunnel.enabled;
-    final hasPeer = canDiscover && tunnel.running && error.isEmpty &&
-        (tunnel.peer?.trim().isNotEmpty ?? false);
-    final hasReply = hasPeer && (tunnel.lastReply ?? 0) > 0;
-    final connected = hasReply && isRecentTunnelReply(tunnel.lastReply);
-    final nicReady = hasReply;
-    final blocked = ready && !tunnel.enabled && tunnel.routes;
-    final (status, tone) = error.isNotEmpty
-        ? ('网卡错误 · $error', SkyChipTone.bad)
-        : !tunnel.configured
-        ? ('未配置隧道', SkyChipTone.neutral)
-        : !ready
-        ? ('未绑定配置', SkyChipTone.neutral)
-        : blocked
-        ? ('已阻断', SkyChipTone.bad)
-        : !canDiscover
-        ? ('待启用', SkyChipTone.neutral)
-        : !tunnel.running
-        ? ('网卡未运行', SkyChipTone.warn)
-        : connected
-        ? ('已连接', SkyChipTone.good)
-        : hasPeer
-        ? ('等待回包', SkyChipTone.neutral)
-        : ('发现中', SkyChipTone.neutral);
-    final stages = [ready, activeDirectoryIndex != null, hasPeer, hasReply];
+    final hasPeer = wg.peer != null;
+    final hasReply = hasPeer && (wg.lastReply ?? 0) > 0;
+    final nicTraffic = wg.traffic;
+    final nicReady = hasPeer && nicTraffic != null;
+    final blocked = wg.state == SkyTunnelState.blocked;
+    final tone = switch (wg.tone) {
+      SkyTunnelTone.good => SkyChipTone.good,
+      SkyTunnelTone.warn => SkyChipTone.warn,
+      SkyTunnelTone.bad => SkyChipTone.bad,
+      SkyTunnelTone.neutral => SkyChipTone.neutral,
+    };
+    final stages = [
+      ready,
+      activeDirectoryIndex != null || hasPeer,
+      hasPeer,
+      hasReply,
+    ];
     final nextStage = stages.indexOf(false);
     final profiles = {
       '': '未绑定',
@@ -233,24 +220,19 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
     final directories = tunnel.directories.indexed
         .where((entry) => entry.$2?.isNotEmpty ?? false)
         .toList();
-    final nicTraffic =
-        '↓\u00a0${_nbsp(fmtBytes(tunnel.received))} · ↑\u00a0${_nbsp(fmtBytes(tunnel.sent))}';
+    final lastReply = wg.lastReply;
     final facts = [
       _Fact(label: '本机 WG 地址', value: tunnel.localIp ?? '未配置'),
-      _Fact(label: '已发现对端', value: tunnel.peer ?? '未发现'),
+      _Fact(label: '已发现对端', value: wg.peer ?? '未发现'),
       _Fact(
         label: '最近回包',
-        value: tunnel.lastReply != null && tunnel.lastReply! > 0
-            ? _replyTime(tunnel.lastReply!)
-            : '暂无',
+        value: lastReply != null && lastReply > 0 ? _replyTime(lastReply) : '暂无',
       ),
       _Fact(
         label: '网卡状态',
-        value: nicReady ? nicTraffic : status,
+        value: hasPeer ? nicTraffic ?? wg.label : wg.label,
         tabularFigures: nicReady,
-        detail: !nicReady && (tunnel.received > 0 || tunnel.sent > 0)
-            ? nicTraffic
-            : null,
+        detail: hasPeer ? null : nicTraffic,
       ),
     ];
     return Center(
@@ -279,7 +261,7 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                     ),
                   ),
                   child: SkyIcon(
-                    tunnel.peer != null
+                    hasPeer
                         ? SkyIcons.tunnelFilled
                         : SkyIcons.tunnel,
                     size: 20,
@@ -302,10 +284,12 @@ class _SkyTunnelPageState extends State<SkyTunnelPage> {
                               style: theme.textStyle(size: 16, weight: 700),
                             ),
                             SkyChip(
-                              label: status,
+                              label: wg.label,
                               tone: tone,
                               showDot: true,
                             ),
+                            if (wg.directoryWarning case final warning?)
+                              SkyChip(label: warning, tone: SkyChipTone.warn),
                           ],
                         ),
                         const SizedBox(height: 6),
@@ -818,8 +802,6 @@ class _TunnelHeader extends StatelessWidget {
     );
   }
 }
-
-String _nbsp(String value) => value.replaceAll(' ', '\u00a0');
 
 class _Fact extends StatefulWidget {
   const _Fact({

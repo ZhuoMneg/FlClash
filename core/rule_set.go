@@ -53,7 +53,7 @@ func handleCompileRuleSet(params CompileRuleSetParams) (*RuleSetInfo, error) {
 	if params.URL != "" {
 		buf, err = downloadRuleSet(params.URL, source)
 	} else {
-		buf, err = os.ReadFile(source)
+		buf, err = readConfinedFile(source)
 	}
 	if err != nil {
 		return nil, err
@@ -88,6 +88,17 @@ func downloadRuleSet(url string, path string) ([]byte, error) {
 }
 
 func writeRuleSetFile(path string, buf []byte) error {
+	if helperPathGuardEnabled() {
+		dir := filepath.Dir(path)
+		if err := ensureConfinedDirectory(dir); err != nil {
+			return err
+		}
+		_, err := writeConfinedTemp(dir, ".rules-*.tmp", filepath.Base(path), func(file io.Writer) error {
+			_, err := file.Write(buf)
+			return err
+		})
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

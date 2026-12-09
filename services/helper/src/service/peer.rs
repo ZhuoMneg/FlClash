@@ -1,8 +1,10 @@
 use crate::service::hub::{
-    ensure_core_sha256_configured, log_message, release_managed_core_on_shutdown, routes,
+    ensure_core_sha256_configured, log_message, release_managed_core_on_shutdown, routes_for_owner,
+    CoreOwner,
 };
 use crate::service::owner::{client_pid, same_sid, TcpConnection};
 
+use std::convert::Infallible;
 use std::ffi::c_void;
 use std::future::Future;
 use std::io::{Error, Result as IoResult};
@@ -10,13 +12,17 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::pin::Pin;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::Sleep;
 use tokio_stream::Stream;
+use warp::hyper::service::{make_service_fn, service_fn, Service};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, LocalFree, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, NO_ERROR,
+    CloseHandle, DuplicateHandle, LocalFree, DUPLICATE_SAME_ACCESS, ERROR_INSUFFICIENT_BUFFER,
+    ERROR_SUCCESS, HANDLE, NO_ERROR,
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
@@ -28,7 +34,7 @@ use windows_sys::Win32::System::Registry::{
     KEY_SET_VALUE, REG_DWORD, REG_OPTION_VOLATILE,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 const AF_INET: u32 = 2;
@@ -41,7 +47,7 @@ const ACCEPT_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 static REJECTION_LOGGED: AtomicBool = AtomicBool::new(false);
 
-struct Handle(HANDLE);
+pub(super) struct Handle(pub HANDLE);
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -53,8 +59,11 @@ impl Drop for Handle {
 }
 
 pub fn process_sid(pid: u32) -> IoResult<String> {
-    // SAFETY: both handles are owned by a Handle; the u64 buffer gives the
-    // pointer-bearing TOKEN_USER the alignment it needs.
+    let token = process_token(pid)?;
+    token_sid(&token)
+}
+
+fn process_token(pid: u32) -> IoResult<Handle> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process == 0 {
@@ -66,8 +75,12 @@ pub fn process_sid(pid: u32) -> IoResult<String> {
         if OpenProcessToken(process.0, TOKEN_QUERY, &mut token) == 0 {
             return Err(Error::last_os_error());
         }
-        let token = Handle(token);
+        Ok(Handle(token))
+    }
+}
 
+fn token_sid(token: &Handle) -> IoResult<String> {
+    unsafe {
         let mut length = 0u32;
         GetTokenInformation(token.0, TokenUser, null_mut(), 0, &mut length);
         if length == 0 {
@@ -86,6 +99,28 @@ pub fn process_sid(pid: u32) -> IoResult<String> {
         }
         let user = &*(buffer.as_ptr() as *const TOKEN_USER);
         sid_to_string(user.User.Sid)
+    }
+}
+
+impl Handle {
+    pub(super) fn inheritable(&self) -> IoResult<Self> {
+        let process = unsafe { GetCurrentProcess() };
+        let mut handle = 0;
+        if unsafe {
+            DuplicateHandle(
+                process,
+                self.0,
+                process,
+                &mut handle,
+                0,
+                1,
+                DUPLICATE_SAME_ACCESS,
+            )
+        } == 0
+        {
+            return Err(Error::last_os_error());
+        }
+        Ok(Self(handle))
     }
 }
 
@@ -148,19 +183,25 @@ fn socket_address(address: u32, port: u32) -> SocketAddrV4 {
     )
 }
 
-fn is_owner_connection(stream: &TcpStream, owner_sid: &str) -> bool {
+fn owner_connection_token(stream: &TcpStream, owner_sid: &str) -> IoResult<Handle> {
     let (Ok(SocketAddr::V4(client)), Ok(SocketAddr::V4(server))) =
         (stream.peer_addr(), stream.local_addr())
     else {
-        return false;
+        return Err(Error::other(
+            "the Helper peer is not an IPv4 loopback client",
+        ));
     };
-    let Ok(connections) = tcp_connections() else {
-        return false;
-    };
-    let Some(pid) = client_pid(&connections, client, server) else {
-        return false;
-    };
-    matches!(process_sid(pid), Ok(sid) if same_sid(&sid, owner_sid))
+    let connections = tcp_connections()?;
+    let pid = client_pid(&connections, client, server)
+        .ok_or_else(|| Error::other("the Helper peer process was not found"))?;
+    let token = process_token(pid)?;
+    if !same_sid(&token_sid(&token)?, owner_sid) {
+        return Err(Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the Helper peer SID does not match its owner",
+        ));
+    }
+    Ok(token)
 }
 
 /// Loopback TCP has no peer credential, so the TCP table names the process
@@ -172,8 +213,41 @@ struct AuthorizedIncoming {
     retry: Option<Pin<Box<Sleep>>>,
 }
 
+struct OwnerStream {
+    stream: TcpStream,
+    token: Arc<Handle>,
+}
+
+impl AsyncRead for OwnerStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<IoResult<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for OwnerStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<IoResult<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<IoResult<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
 impl Stream for AuthorizedIncoming {
-    type Item = IoResult<TcpStream>;
+    type Item = IoResult<OwnerStream>;
 
     /// hyper ends the whole server on an accept error, so retry after a pause.
     fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
@@ -186,8 +260,11 @@ impl Stream for AuthorizedIncoming {
             }
             match self.listener.poll_accept(context) {
                 Poll::Ready(Ok((stream, _))) => {
-                    if is_owner_connection(&stream, &self.owner_sid) {
-                        return Poll::Ready(Some(Ok(stream)));
+                    if let Ok(token) = owner_connection_token(&stream, &self.owner_sid) {
+                        return Poll::Ready(Some(Ok(OwnerStream {
+                            stream,
+                            token: Arc::new(token),
+                        })));
                     }
                     if !REJECTION_LOGGED.swap(true, Ordering::Relaxed) {
                         log_message(
@@ -262,7 +339,7 @@ impl Drop for PublishedPort {
 }
 
 pub(super) async fn serve_until<F, S>(
-    owner_sid: String,
+    owner: CoreOwner,
     shutdown: F,
     on_started: S,
 ) -> anyhow::Result<()>
@@ -284,16 +361,30 @@ where
     on_started()?;
     let incoming = AuthorizedIncoming {
         listener,
-        owner_sid,
+        owner_sid: owner.sid.clone(),
         retry: None,
     };
-    warp::serve(routes())
-        .serve_incoming_with_graceful_shutdown(incoming, shutdown)
+    let routes = warp::service(routes_for_owner(Some(owner)));
+    let connections = make_service_fn(move |stream: &OwnerStream| {
+        let token = stream.token.clone();
+        let routes = routes.clone();
+        async move {
+            Ok::<_, Infallible>(service_fn(
+                move |mut request: warp::hyper::Request<warp::hyper::Body>| {
+                    request.extensions_mut().insert(token.clone());
+                    routes.clone().call(request)
+                },
+            ))
+        }
+    });
+    let served = warp::hyper::Server::builder(warp::hyper::server::accept::from_stream(incoming))
+        .serve(connections)
+        .with_graceful_shutdown(shutdown)
         .await;
     drop(published);
     release_managed_core_on_shutdown();
 
-    Ok(())
+    served.map_err(Into::into)
 }
 
 #[cfg(test)]
@@ -338,7 +429,8 @@ mod tests {
         let (accepted, _) = listener.accept().await.unwrap();
         let owner = process_sid(std::process::id()).unwrap();
 
-        assert!(is_owner_connection(&accepted, &owner));
-        assert!(!is_owner_connection(&accepted, "S-1-5-21-1-2-3-1001"));
+        let token = owner_connection_token(&accepted, &owner).unwrap();
+        assert_eq!(token_sid(&token.inheritable().unwrap()).unwrap(), owner);
+        assert!(owner_connection_token(&accepted, "S-1-5-21-1-2-3-1001").is_err());
     }
 }

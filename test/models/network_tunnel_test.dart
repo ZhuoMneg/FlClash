@@ -25,6 +25,38 @@ void main() {
     const settings = NetworkTunnelSettings();
     expect(settings.appliesTo(null), isFalse);
     expect(settings.appliesTo(1), isFalse);
+    expect(isNetworkTunnelEmpty(settings), isTrue);
+    expect(
+      isNetworkTunnelEmpty(settings.copyWith(enabled: false, extension: false)),
+      isTrue,
+    );
+    expect(
+      isNetworkTunnelEmpty(settings.copyWith(interfaceName: 'Ethernet')),
+      isFalse,
+    );
+    expect(isNetworkTunnelEmpty(settings.copyWith(profileId: 1)), isFalse);
+    expect(isValidNetworkTunnelSettings(settings), isFalse);
+  });
+
+  test('strict decoding distinguishes empty settings from port-only data', () {
+    expect(
+      decodeNetworkTunnelSettings(jsonDecode('{}'), allowEmpty: true),
+      const NetworkTunnelSettings(),
+    );
+    for (final port in [0, 12345]) {
+      expect(isNetworkTunnelEmpty(NetworkTunnelSettings(port: port)), isFalse);
+      expect(
+        () => decodeNetworkTunnelSettings({'port': port}, allowEmpty: true),
+        throwsFormatException,
+      );
+    }
+    expect(
+      () => decodeNetworkTunnelSettings({
+        ...validConfig(),
+        'profileId': 1.5,
+      }, allowEmpty: true),
+      throwsFormatException,
+    );
   });
 
   test('import binds to selected profile and enables switches', () {
@@ -41,6 +73,7 @@ void main() {
     expect(settings.appliesTo(999), isFalse);
     expect(settings.enabled && settings.extension, isTrue);
     expect(settings.port, 27034);
+    expect(isValidNetworkTunnelSettings(settings), isTrue);
     expect(settings.fallbacks, isEmpty);
     expect(settings.toString(), isNot(contains(settings.privateKey)));
     expect(settings.toString(), isNot(contains(settings.token)));
@@ -131,6 +164,7 @@ void main() {
       {'privateKey': 'invalid'},
       {'ipv6': '127.0.0.1'},
       {'port': 0},
+      {'port': 27034.5},
       {'pin': 'no'},
       {'token': '${'x' * 48}\n'},
       {'dns': 'example.com'},
@@ -141,7 +175,9 @@ void main() {
       {'ipv6': '::'},
       {'ipv6': '::1'},
       {'ipv6': 'fe80::1'},
+      {'ipv6': 'fe90::1'},
       {'ipv6': 'ff02::1'},
+      {'ipv6': '::ffff:127.0.0.1'},
       {'privateKey': base64Encode(List.filled(32, 1)).replaceAll('=', '')},
     ]) {
       expect(

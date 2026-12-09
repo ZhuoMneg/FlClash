@@ -7,6 +7,12 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 import 'models.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+export 'package:fl_clash/common/network_tunnel.dart'
+    show
+        decodeNetworkTunnelSettings,
+        isNetworkTunnelEmpty,
+        isValidNetworkTunnelSettings;
+
 part 'generated/config.freezed.dart';
 part 'generated/config.g.dart';
 

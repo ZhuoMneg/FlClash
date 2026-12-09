@@ -592,6 +592,8 @@ typedef SkyTunnelStatus = ({
   String? current,
   String? peer,
   int? lastReply,
+  String? traffic,
+  String? directoryWarning,
 });
 
 bool isRecentTunnelReply(int? timestamp, {int? nowMs}) {
@@ -623,18 +625,18 @@ SkyTunnelStatus tunnelStatus(SkySnapshotData snapshot, {int? nowMs}) {
   final home = tunnel.peer;
   final peer =
       statusAvailable &&
+          !interfaceFailed &&
           home != null &&
           home.trim().isNotEmpty &&
           home != 'invalid AddrPort'
       ? home
       : null;
   final lastReply = active && tunnel.enabled ? tunnel.lastReply : null;
-  final receiving =
-      peer != null &&
-      !interfaceFailed &&
-      (tunnel.physical?.isNotEmpty ?? false) &&
-      tunnel.received > 0 &&
-      isRecentTunnelReply(lastReply, nowMs: nowMs);
+  final receiving = peer != null && isRecentTunnelReply(lastReply, nowMs: nowMs);
+  final hasTraffic = (peer != null && (lastReply ?? 0) > 0) ||
+      tunnel.received > 0 ||
+      tunnel.sent > 0;
+  const directoryWarning = '目录查询失败';
   final (state, label, tone, detail) = switch ((
     snapshot.running,
     ready,
@@ -671,6 +673,12 @@ SkyTunnelStatus tunnelStatus(SkySnapshotData snapshot, {int? nowMs}) {
       SkyTunnelTone.bad,
       '正在发现对端并建立隧道。',
     ),
+    _ when !tunnel.running => (
+      SkyTunnelState.waiting,
+      '网卡未运行',
+      SkyTunnelTone.warn,
+      '正在发现对端并建立隧道。',
+    ),
     _ when receiving => (
       SkyTunnelState.ok,
       '已连通',
@@ -679,7 +687,7 @@ SkyTunnelStatus tunnelStatus(SkySnapshotData snapshot, {int? nowMs}) {
     ),
     _ => (
       SkyTunnelState.waiting,
-      directoryFailed ? '目录查询失败' : '等待回包',
+      directoryFailed && peer == null ? directoryWarning : '等待回包',
       SkyTunnelTone.warn,
       '正在发现对端并建立隧道。',
     ),
@@ -694,8 +702,16 @@ SkyTunnelStatus tunnelStatus(SkySnapshotData snapshot, {int? nowMs}) {
     current: current,
     peer: peer,
     lastReply: lastReply,
+    traffic: !interfaceFailed && hasTraffic
+        ? '↓\u00a0${_nbspBytes(tunnel.received)} · ↑\u00a0${_nbspBytes(tunnel.sent)}'
+        : null,
+    directoryWarning: statusAvailable && directoryFailed && peer != null
+        ? directoryWarning
+        : null,
   );
 }
+
+String _nbspBytes(num bytes) => fmtBytes(bytes).replaceAll(' ', '\u00a0');
 
 String tunnelDisplay(SkyTunnelStatus wg) {
   final current = wg.current?.split(RegExp(r'[?#]')).first;
@@ -708,5 +724,9 @@ String tunnelDisplay(SkyTunnelStatus wg) {
   final reply = time == null || time == 0
       ? null
       : DateTime.fromMillisecondsSinceEpoch(time);
-  return '$address · 最近回包 ${reply == null ? '暂无回包' : _clock(reply.hour, reply.minute, reply.second)}';
+  return [
+    address,
+    '最近回包 ${reply == null ? '暂无回包' : _clock(reply.hour, reply.minute, reply.second)}',
+    if (wg.directoryWarning case final warning?) ...[?wg.traffic, warning],
+  ].join(' · ');
 }

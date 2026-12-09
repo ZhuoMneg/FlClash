@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"os"
 	"strings"
 	"sync"
 
@@ -235,6 +234,10 @@ const validationNameSuffix = "\x00validate"
 func handleValidateProxies(params ProxiesParams) []ValidationIssue {
 	issues := []ValidationIssue{}
 	for i, mapping := range params.Proxies {
+		if err := validateConfigProxyPaths(params.Proxies[i : i+1]); err != nil {
+			issues = append(issues, ValidationIssue{Index: i, Message: err.Error()})
+			continue
+		}
 		name, _ := mapping["name"].(string)
 		probe := mapping
 		switch mapping["type"] {
@@ -254,7 +257,7 @@ func handleValidateProxies(params ProxiesParams) []ValidationIssue {
 
 // The share-link list a proxy provider also accepts, plain or base64.
 func handleConvertProxies(params PathParams) ([]map[string]any, error) {
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readConfinedFile(params.Path)
 	if err != nil {
 		return nil, err
 	}

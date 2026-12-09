@@ -52,6 +52,7 @@ class SkyUiBridge {
   int _tunnelPoll = 0;
   num? _memoryMb;
   final _favorites = <(int, String), Set<String>>{};
+  int _ruleRequest = 0;
   (int, DateTime?)? _ruleFile;
   List<Map<String, Object?>> _importedRules = const [];
   int? _startedAt;
@@ -347,11 +348,16 @@ class SkyUiBridge {
     final profile = profileId == null
         ? const <Rule>[]
         : ref.read(profileRulesProvider(profileId)).value ?? [];
-    final isCustom = ref.read(currentProfileProvider)?.type == ProfileType.custom;
+    final current = ref.read(currentProfileProvider);
+    final isCustom = current?.type == ProfileType.custom;
     return [
       for (final rule in profile)
         _ruleRow(rule, 'profile', profileId, enabled: true),
-      if (profileId == _ruleFile?.$1) ..._importedRules,
+      if (current != null &&
+          !isCustom &&
+          current.id == profileId &&
+          (current.id, current.lastUpdateDate) == _ruleFile)
+        ..._importedRules,
       for (final rule in global)
         _ruleRow(
           rule,
@@ -696,9 +702,13 @@ class SkyUiBridge {
     if (profile == null || profile.type == ProfileType.custom) return;
     final key = (profile.id, profile.lastUpdateDate);
     if (key == _ruleFile) return;
+    final request = ++_ruleRequest;
     final config = await ref.read(coreHandlerProvider).readConfig(profile.id);
-    if (!context.mounted ||
-        ref.read(currentProfileProvider)?.id != profile.id) {
+    if (!context.mounted || request != _ruleRequest) return;
+    final current = ref.read(currentProfileProvider);
+    if (current == null ||
+        current.type == ProfileType.custom ||
+        (current.id, current.lastUpdateDate) != key) {
       return;
     }
     final rules = config['rules'] as List? ?? const [];

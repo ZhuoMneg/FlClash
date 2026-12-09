@@ -146,11 +146,12 @@ extension type CoreController._(CoreHandlerInterface _interface)
   }
 
   Future<String?> validateConfigWithData(List<int> data) async {
-    final path = await appPath.tempFilePath;
-    final file = File(path);
-    await file.safeWriteAsBytes(data);
+    final file = File(
+      join(await appPath.homeDirPath, '.validate-$uniqueId.tmp'),
+    );
     try {
-      return await _interface.validateConfig(path);
+      await file.safeWriteAsBytes(data);
+      return await _interface.validateConfig(file.path);
     } finally {
       await file.safeDelete();
     }

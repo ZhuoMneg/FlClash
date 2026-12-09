@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/desktop/helper_client.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/banner.dart';
 
 import '../helpers/app_paths.dart';
 
@@ -120,7 +122,7 @@ void main() {
       expect(polls, 1);
     });
 
-    test('rejects unavailable exit status, wait failure and timeout', () async {
+    test('rejects unavailable exit status and wait failure', () async {
       expect(
         await waitForElevatedInstaller(wait: () => 0, exitCode: () => null),
         isFalse,
@@ -132,14 +134,120 @@ void main() {
         ),
         isFalse,
       );
-      expect(
-        await waitForElevatedInstaller(
-          wait: () => 0x102,
-          exitCode: () => 0,
-          timeout: Duration.zero,
-        ),
-        isFalse,
+    });
+
+    testWidgets(
+      'shows one slow-installation banner and accepts exit after 30s',
+      (tester) async {
+        var exited = false;
+        final notices = <(String, BannerLevel)>[];
+        final previousPresenter = dialogs.presentBanner;
+        addTearDown(() => dialogs.presentBanner = previousPresenter);
+        dialogs.presentBanner = (text, level, _) {
+          notices.add((text, level));
+          return true;
+        };
+        var exitReads = 0;
+        bool? result;
+        final waiting = waitForElevatedInstaller(
+          wait: () => exited ? 0 : 0x102,
+          exitCode: () {
+            exitReads++;
+            return 0;
+          },
+        ).then((value) => result = value);
+
+        await tester.pump(const Duration(seconds: 14));
+        expect(notices, isEmpty);
+        await tester.pump(const Duration(seconds: 1));
+        expect(notices, [
+          ('Installing the helper service. Please wait…', BannerLevel.info),
+        ]);
+        await tester.pump(const Duration(seconds: 16));
+        expect((result, exitReads, notices.length), (null, 0, 1));
+        exited = true;
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(await waiting, isTrue);
+        expect((exitReads, notices.length), (1, 1));
+      },
+    );
+
+    test('installed version is ready through the Windows Helper ping', () async {
+      const managedRoot = r'C:\Program Files\Common Files\FlClashHelper';
+      const executable = 'FlClashHelperService.exe';
+      const sha =
+          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      final previousHttpOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = previousHttpOverrides);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var pings = 0;
+      var launches = 0;
+      server.listen((request) async {
+        pings++;
+        final response = request.response;
+        if (request.uri.path != '/ping' ||
+            request.uri.queryParameters['coreSha256'] != sha ||
+            launches == 0) {
+          response.statusCode = HttpStatus.conflict;
+        } else {
+          response.headers.set(
+            helperProtocolVersionHeader,
+            helperProtocolVersion,
+          );
+          response.write(
+            '$managedRoot\\v-0123456789ab-6456-1765300000000000000\\$executable',
+          );
+        }
+        await response.close();
+      });
+      final client = HelperClient(
+        baseUrl: 'http://127.0.0.1:${server.port}',
+        managedHelperPath: () => '$managedRoot\\$executable',
+        readCoreSha256: () async => sha,
       );
+      expect(
+        await registerHelperService(
+          () async {
+            launches++;
+            return true;
+          },
+          readiness: () => client.readiness(logFailure: false),
+          waitForReady: () async =>
+              await client.readiness() == HelperReadiness.ready,
+        ),
+        AuthorizeCode.success,
+      );
+      expect((launches, pings), (1, 2));
+    }, skip: !Platform.isWindows);
+
+    test('concurrent registrations share one installer and result', () async {
+      final process = Completer<bool>();
+      final launched = Completer<void>();
+      var launches = 0;
+      final windows = Windows.forTesting(
+        () => registerHelperService(
+          () {
+            if (++launches == 1) launched.complete();
+            return process.future;
+          },
+          readiness: () async => HelperReadiness.notReady,
+          waitForReady: () async => true,
+        ),
+      );
+      final first = windows.registerService();
+      await launched.future;
+      final second = windows.registerService();
+      expect(second, same(first));
+      process.complete(true);
+      expect(await Future.wait([first, second]), [
+        AuthorizeCode.success,
+        AuthorizeCode.success,
+      ]);
+      expect(launches, 1);
+      expect(await windows.registerService(), AuthorizeCode.success);
+      expect(launches, 2);
     });
   });
 

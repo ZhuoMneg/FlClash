@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/exception.dart';
+import 'package:fl_clash/common/path.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
@@ -9,7 +10,10 @@ import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import '../helpers/app_paths.dart';
 
 class MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
@@ -108,6 +112,36 @@ void main() {
   });
 
   group('config methods', () {
+    test('validates a temporary file inside HomeDir and removes it', () async {
+      final root = Directory.systemTemp.createTempSync('validate_config_test');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final home = Directory(p.join(root.path, 'home'))..createSync();
+      final temp = Directory(p.join(root.path, 'custom-temp'))..createSync();
+      await useAppPaths(home);
+      AppPath.temporaryDirectory = () async => temp;
+      await appPath.rebind();
+      expect(p.dirname(await appPath.tempFilePath), temp.path);
+
+      final data = 'proxies: []'.codeUnits;
+      final files = <File>[];
+      when(() => mock.validateConfig(any())).thenAnswer((invocation) async {
+        final file = File(invocation.positionalArguments.single as String);
+        expect(p.dirname(file.path), home.path);
+        expect(await file.readAsBytes(), data);
+        files.add(file);
+        if (files.length == 2) throw StateError('validation failed');
+        return null;
+      });
+
+      expect(await controller.validateConfigWithData(data), isNull);
+      expect(await files.single.exists(), isFalse);
+      await expectLater(
+        controller.validateConfigWithData(data),
+        throwsStateError,
+      );
+      expect(await files.last.exists(), isFalse);
+      expect(temp.listSync(), isEmpty);
+    });
     test('validateConfig delegates to interface', () async {
       when(() => mock.validateConfig('/path')).thenAnswer((_) async => 'bad');
       final result = await controller.validateConfig('/path');

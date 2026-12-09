@@ -127,7 +127,9 @@ impl ManagedCore {
             Err(error) => {
                 let mut child = child;
                 if let Err(cleanup) = child.kill().and_then(|()| child.wait()) {
-                    log_message(format!("Helper could not reclaim the unconfined Core: {cleanup}"));
+                    log_message(format!(
+                        "Helper could not reclaim the unconfined Core: {cleanup}"
+                    ));
                 }
                 return Err(error);
             }
@@ -244,12 +246,31 @@ impl VerifiedCore {
         })
     }
 
-    fn spawn(&self, address: &str) -> Result<Child, Error> {
+    fn spawn(&self, address: &str, owner: Option<&CoreOwner>) -> Result<Child, Error> {
         let mut command = Command::new(&self.path);
         command
             .current_dir(&self.directory)
             .stderr(Stdio::piped())
             .arg(address);
+        command.env_remove("FLCLASH_HELPER_OWNER_SID");
+        command.env_remove("FLCLASH_HELPER_USER_PROFILE");
+        command.env_remove("FLCLASH_HELPER_OWNER_TOKEN");
+        if let Some(owner) = owner {
+            command.env("FLCLASH_HELPER_OWNER_SID", &owner.sid);
+            command.env("FLCLASH_HELPER_USER_PROFILE", &owner.profile);
+        }
+        #[cfg(all(feature = "windows-service", target_os = "windows"))]
+        let _inherited_token = if let Some(owner) = owner {
+            let token = owner
+                .token
+                .as_ref()
+                .ok_or_else(|| Error::other("missing authenticated Helper owner token"))?
+                .inheritable()?;
+            command.env("FLCLASH_HELPER_OWNER_TOKEN", token.0.to_string());
+            Some(token)
+        } else {
+            None
+        };
         #[cfg(target_os = "linux")]
         adopt_core_owner(&mut command)?;
         command.spawn()
@@ -441,7 +462,7 @@ fn launch_failure_response(error: &Error) -> warp::reply::Response {
     )
 }
 
-fn start(start_params: StartParams) -> warp::reply::Response {
+fn start(start_params: StartParams, owner: Option<&CoreOwner>) -> warp::reply::Response {
     if !is_allowed_core_address(&start_params.address) {
         return error_response(
             "invalidRequest",
@@ -460,12 +481,20 @@ fn start(start_params: StartParams) -> warp::reply::Response {
     if let Err(error) = super::linux::ensure_owner_socket(&start_params.address) {
         return error_response("invalidRequest", error.to_string(), StatusCode::BAD_REQUEST);
     }
-    launch(start_params)
+    #[cfg(all(feature = "windows-service", target_os = "windows"))]
+    if owner.is_some_and(|owner| owner.token.is_none()) {
+        return error_response(
+            "forbiddenClient",
+            "missing authenticated Helper owner token",
+            StatusCode::FORBIDDEN,
+        );
+    }
+    launch(start_params, owner)
 }
 
 /// Releases the managed Core before anything else, so a request reaching this
 /// point must already be accepted: a rejected one has to leave it running.
-fn launch(start_params: StartParams) -> warp::reply::Response {
+fn launch(start_params: StartParams, owner: Option<&CoreOwner>) -> warp::reply::Response {
     let mut managed = lock_surviving_poison(&MANAGED_CORE);
     if let Err(error) = release_managed_core(&mut managed) {
         log_message(format!(
@@ -488,7 +517,7 @@ fn launch(start_params: StartParams) -> warp::reply::Response {
         }
     };
 
-    match core.spawn(&start_params.address) {
+    match core.spawn(&start_params.address, owner) {
         Ok(mut child) => {
             let process_id = child.id();
             if let Some(stderr) = child.stderr.take() {
@@ -650,9 +679,12 @@ fn ping(ping_params: PingParams) -> warp::reply::Response {
     ping_response(result)
 }
 
-async fn start_request(start_params: StartParams) -> Result<warp::reply::Response, Infallible> {
+async fn start_request(
+    start_params: StartParams,
+    owner: Option<CoreOwner>,
+) -> Result<warp::reply::Response, Infallible> {
     Ok(
-        match tokio::task::spawn_blocking(move || start(start_params)).await {
+        match tokio::task::spawn_blocking(move || start(start_params, owner.as_ref())).await {
             Ok(response) => response,
             Err(error) => error_response(
                 "internalError",
@@ -773,7 +805,22 @@ struct ForbiddenClient;
 
 impl warp::reject::Reject for ForbiddenClient {}
 
+#[derive(Clone)]
+pub(super) struct CoreOwner {
+    pub sid: String,
+    pub profile: PathBuf,
+    #[cfg(all(feature = "windows-service", target_os = "windows"))]
+    pub token: Option<std::sync::Arc<super::peer::Handle>>,
+}
+
+#[cfg(any(test, not(all(feature = "windows-service", target_os = "windows"))))]
 pub(super) fn routes() -> impl Filter<Extract = (impl Reply,), Error = Infallible> + Clone {
+    routes_for_owner(None)
+}
+
+pub(super) fn routes_for_owner(
+    owner: Option<CoreOwner>,
+) -> impl Filter<Extract = (impl Reply,), Error = Infallible> + Clone {
     let native_client = warp::header::optional::<String>("origin")
         .and(warp::header::optional::<String>("host"))
         .and_then(|origin: Option<String>, host: Option<String>| async move {
@@ -803,8 +850,21 @@ pub(super) fn routes() -> impl Filter<Extract = (impl Reply,), Error = Infallibl
         .and(warp::path::end())
         .and(warp::post())
         .and(warp::body::content_length_limit(MAX_REQUEST_BODY_BYTES))
-        .and(warp::body::json())
-        .and_then(start_request);
+        .and(warp::body::json::<StartParams>())
+        .and(warp::any().map(move || owner.clone()));
+    #[cfg(all(feature = "windows-service", target_os = "windows"))]
+    let api_start = api_start
+        .and(warp::filters::ext::optional::<
+            std::sync::Arc<super::peer::Handle>,
+        >())
+        .map(|params, mut owner: Option<CoreOwner>, token| {
+            if let Some(owner) = owner.as_mut() {
+                owner.token = token;
+            }
+            (params, owner)
+        })
+        .untuple_one();
+    let api_start = api_start.and_then(start_request);
 
     let api_stop = warp::path("stop")
         .and(warp::path::end())
@@ -1136,10 +1196,13 @@ mod tests {
             .unwrap(),
         );
 
-        let response = launch(StartParams {
-            address: ALLOWED_CORE_ADDRESS.to_string(),
-            session_id: "0123456789abcdef0123456789abcdef".to_string(),
-        });
+        let response = launch(
+            StartParams {
+                address: ALLOWED_CORE_ADDRESS.to_string(),
+                session_id: "0123456789abcdef0123456789abcdef".to_string(),
+            },
+            None,
+        );
 
         assert_eq!(response.status(), StatusCode::CONFLICT);
         assert!(lock_surviving_poison(&MANAGED_CORE).is_none());

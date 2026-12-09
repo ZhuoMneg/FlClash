@@ -28,9 +28,13 @@ var (
 func handleInit(params *InitParams) error {
 	configMu.Lock()
 	defer configMu.Unlock()
+	home, err := prepareConfinedHome(params.HomeDir)
+	if err != nil {
+		return err
+	}
 	sdkVersion.Store(int32(params.Version))
-	constant.SetHomeDir(params.HomeDir)
-	initOwnership(params.HomeDir)
+	constant.SetHomeDir(home)
+	initOwnership(home)
 	clearSpilledResponses()
 	isInit.Store(true)
 	return nil

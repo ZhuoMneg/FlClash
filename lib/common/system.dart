@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -292,11 +293,14 @@ class Windows {
   static Windows? _instance;
   static const _swHide = 0;
   static const _swShowNormal = 1;
-  late DynamicLibrary _shell32;
+  late final _shell32 = DynamicLibrary.open('shell32.dll');
+  final Future<AuthorizeCode> Function()? _registerHelper;
+  Future<AuthorizeCode>? _registration;
 
-  Windows._internal() {
-    _shell32 = DynamicLibrary.open('shell32.dll');
-  }
+  Windows._internal() : _registerHelper = null;
+
+  @visibleForTesting
+  Windows.forTesting(this._registerHelper);
 
   factory Windows() {
     _instance ??= Windows._internal();
@@ -461,7 +465,16 @@ class Windows {
   }
 
   Future<AuthorizeCode> registerService() {
-    return registerHelperService(_installElevated);
+    return _registration ??= _registerService();
+  }
+
+  Future<AuthorizeCode> _registerService() async {
+    try {
+      return await (_registerHelper?.call() ??
+          registerHelperService(_installElevated));
+    } finally {
+      _registration = null;
+    }
   }
 }
 
@@ -469,38 +482,42 @@ class Windows {
 Future<bool> waitForElevatedInstaller({
   required int Function() wait,
   required int? Function() exitCode,
-  Duration timeout = const Duration(seconds: 30),
+  Duration slowThreshold = const Duration(seconds: 15),
   Duration interval = const Duration(milliseconds: 100),
+  void Function()? onStillRunning,
 }) async {
-  final stopwatch = Stopwatch()..start();
-  while (true) {
-    final result = wait();
-    if (result == 0) {
-      final code = exitCode();
-      if (code == 0) return true;
-      commonPrint.log(
-        code == null
-            ? 'failed to read elevated helper installation exit code'
-            : 'elevated helper installation exited with code $code',
-        logLevel: LogLevel.error,
+  const waitTimeout = 0x102;
+  final notice = Timer(slowThreshold, () {
+    if (wait() != waitTimeout) return;
+    if (onStillRunning != null) {
+      onStillRunning();
+    } else {
+      dialogs.showBanner(
+        currentAppLocalizations.localeName.startsWith('zh')
+            ? '正在安装辅助服务，请稍候…'
+            : 'Installing the helper service. Please wait…',
       );
-      return false;
     }
-    if (result != 0x102) {
-      commonPrint.log(
-        'failed to wait for elevated helper installation: $result',
-        logLevel: LogLevel.error,
-      );
-      return false;
+  });
+  try {
+    var result = wait();
+    while (result == waitTimeout) {
+      await Future<void>.delayed(interval);
+      result = wait();
     }
-    if (stopwatch.elapsed >= timeout) {
-      commonPrint.log(
-        'elevated helper installation timed out',
-        logLevel: LogLevel.error,
-      );
-      return false;
-    }
-    await Future<void>.delayed(interval);
+    final code = exitCode();
+    if (result == 0 && code == 0) return true;
+    commonPrint.log(
+      result != 0
+          ? 'failed to wait for elevated helper installation: $result'
+          : code == null
+          ? 'failed to read elevated helper installation exit code'
+          : 'elevated helper installation exited with code $code',
+      logLevel: LogLevel.error,
+    );
+    return false;
+  } finally {
+    notice.cancel();
   }
 }
 
