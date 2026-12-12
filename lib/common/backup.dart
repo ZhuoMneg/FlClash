@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -308,7 +309,10 @@ Future<Map<String, Object?>> _extract(
     if (archive.files.length > _maxBackupEntries) {
       throw const BackupException(BackupFailure.invalid);
     }
-    final files = <String, ArchiveFile>{};
+    final files = LinkedHashMap<String, ArchiveFile>(
+      equals: context.equals,
+      hashCode: context.hash,
+    );
     var declared = 0;
     for (final file in archive.files.where((entry) => entry.isFile)) {
       final outPath = _stagedEntryPath(stagingDirPath, file.name);
@@ -339,7 +343,7 @@ Future<Map<String, Object?>> _extract(
     var remaining =
         _maxBackupBytes -
         await extract(configPath, config, _maxBackupConfigBytes);
-    final map = _decodeConfig(await File(configPath).readAsString());
+    final map = _decodeConfig(await File(configPath).readAsBytes());
     final version = map['version'] ?? 0;
     if (version is! int) throw const BackupException(BackupFailure.invalid);
     if (version > Migration.currentVersion) {
@@ -372,10 +376,10 @@ String? _stagedEntryPath(String stagingDirPath, String name) {
   return outPath;
 }
 
-Map<String, Object?> _decodeConfig(String source) {
+Map<String, Object?> _decodeConfig(List<int> source) {
   final Object? decoded;
   try {
-    decoded = json.decode(source);
+    decoded = json.decode(utf8.decode(source));
   } on FormatException {
     throw const BackupException(BackupFailure.invalid);
   }
