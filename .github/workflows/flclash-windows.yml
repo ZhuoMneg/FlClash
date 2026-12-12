@@ -99,10 +99,12 @@ jobs:
             printf '\n\n'
             git log --no-decorate --format='- %s (%h)' "$range"
           } > CHANGE-NOTES.md
+          cat CHANGE-NOTES.md >> "$GITHUB_STEP_SUMMARY"
       - name: Include custom build notes
         shell: bash
         run: mv CHANGE-NOTES.md dist/
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: FlClash-windows-amd64
           path: dist/*
