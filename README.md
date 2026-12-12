@@ -35,7 +35,7 @@ Windows desktop edition with custom WireGuard tunnels, local backup and restore,
 
 ## Download
 
-Open the [Windows builds for this branch](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Amain), choose a successful run and download the artifact containing the installer and portable ZIP. Check the branch and commit on the run page.
+Open the [Windows builds for this branch](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Amain) and choose a successful manual run. Check its branch and commit, then download the installer and portable ZIP under **Artifacts**. Push builds show change notes in the run summary and skip the upload.
 
 ### Upstream packages and other platforms
 

@@ -32,7 +32,7 @@ Windows 桌面定制版，包含 WireGuard 隧道管理、备份恢复和浮动�
 
 ## 下载
 
-打开[本分支的 Windows 构建](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Amain)，选择成功的运行，从 Artifacts 下载含安装版 EXE 和便携 ZIP 的压缩包。请核对运行页面的分支与提交。
+打开[本分支的 Windows 构建](https://github.com/ZhuoMneg/FlClash/actions/workflows/flclash-windows.yml?query=branch%3Amain)，选择成功的手动运行，核对分支与提交后，从 **Artifacts** 下载安装版 EXE 和便携 ZIP。普通推送仍会构建并在运行摘要中显示变更说明，跳过临时包上传。
 
 ### 上游项目与其他平台
 
