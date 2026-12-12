@@ -752,6 +752,28 @@ void main() {
       expect(File(join(staging.path, 'unexpected.bin')).existsSync(), isFalse);
     });
 
+    test('malformed UTF-8 is reported as an invalid backup', () async {
+      final archivePath = await zipOf({
+        configJsonName: [0xff, 0xfe],
+      });
+      await expectLater(restore(archivePath), failsWith(BackupFailure.invalid));
+    });
+
+    test('config aliases follow filesystem case rules', () async {
+      final archivePath = await zipOf({
+        configJsonName: utf8.encode('{"version":1}'),
+        configJsonName.toUpperCase(): utf8.encode('{}'),
+      });
+      if (Platform.isWindows) {
+        await expectLater(
+          restore(archivePath),
+          failsWith(BackupFailure.invalid),
+        );
+      } else {
+        expect((await restore(archivePath)).configMap?['version'], 1);
+      }
+    });
+
     test('an archive without a config document is rejected', () async {
       final archivePath = await zipOf({'unrelated.txt': utf8.encode('x')});
 

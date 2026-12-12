@@ -4,6 +4,9 @@ import 'package:fl_clash/common/macos_update.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+String shellPath(String value) => value.replaceAll('\\', '/');
+final _shell = Platform.isWindows ? 'sh' : '/bin/sh';
+
 void main() {
   late Directory temp;
 
@@ -12,7 +15,12 @@ void main() {
   });
 
   tearDown(() async {
-    await Process.run('chmod', ['-R', 'u+w', temp.path]);
+    await Process.run(_shell, [
+      '-c',
+      'chmod -R u+w "\$1"',
+      'test-cleanup',
+      shellPath(temp.path),
+    ]);
     await temp.delete(recursive: true);
   });
 
@@ -27,7 +35,7 @@ void main() {
 
   String? markerOf(String app) {
     final file = File(p.join(app, 'Contents', 'marker'));
-    return file.existsSync() ? file.readAsStringSync() : null;
+    return file.existsSync() ? p.normalize(file.readAsStringSync()) : null;
   }
 
   test('appBundleOf finds the bundle an executable runs from', () {
@@ -46,6 +54,7 @@ void main() {
     late List<List<String>> calls;
     late Map<String, String> bundleIds;
     late int appsInDmg;
+    late bool imageMounted;
 
     setUp(() async {
       bundle = await makeApp(p.join(temp.path, 'FlClash RS.app'), 'old');
@@ -56,6 +65,7 @@ void main() {
       calls = [];
       bundleIds = {bundle: 'com.follow.clash.rs'};
       appsInDmg = 1;
+      imageMounted = false;
     });
 
     Future<ProcessResult> fake(
@@ -65,7 +75,12 @@ void main() {
       calls.add([executable, ...arguments]);
       var stdout = '';
       switch ((executable, arguments.first)) {
+        case ('/usr/bin/stat', '-f'):
+          stdout = imageMounted ? '2\n1' : '1\n1';
+        case ('hdiutil', 'detach'):
+          imageMounted = false;
         case ('hdiutil', 'attach'):
+          imageMounted = true;
           final mount = arguments.last;
           for (var index = 0; index < appsInDmg; index++) {
             final app = p.join(mount, 'FlClash RS $index.app');
@@ -96,6 +111,39 @@ void main() {
         ),
       );
       expect(calls.last, ['xattr', '-dr', 'com.apple.quarantine', staged]);
+    });
+
+    test('a failed detach cannot publish a ready update', () async {
+      var busy = true;
+      final update = MacosAppUpdate(
+        bundle,
+        runProcess: (command, args) async {
+          if (busy && command == 'hdiutil' && args.first == 'detach') {
+            return ProcessResult(0, 1, '', 'device busy');
+          }
+          return fake(command, args);
+        },
+      );
+      await expectLater(
+        update.stage(dmg, directory),
+        throwsA(isA<MacosUpdateException>()),
+      );
+      expect(File(dmg).existsSync(), isTrue);
+      expect(calls.any((call) => call.first == 'xattr'), isFalse);
+      await expectLater(
+        update.stage(dmg, directory),
+        throwsA(isA<MacosUpdateException>()),
+      );
+      expect(
+        calls.where((call) => call.take(2).join(' ') == 'hdiutil attach'),
+        hasLength(1),
+      );
+      busy = false;
+      expect(
+        await update.stage(dmg, directory),
+        p.join(directory, 'FlClash RS.app'),
+      );
+      expect(imageMounted, isFalse);
     });
 
     test('refuses a dmg that does not hold exactly one app', () async {
@@ -137,9 +185,21 @@ void main() {
   group('writability', () {
     test('a bundle this user owns can be replaced and written', () async {
       final bundle = await makeApp(p.join(temp.path, 'FlClash.app'), 'old');
-      final update = MacosAppUpdate(bundle);
+      final checked = <String>[];
+      final update = MacosAppUpdate(
+        bundle,
+        canWrite: Platform.isWindows
+            ? (value) {
+                checked.add(value);
+                return true;
+              }
+            : null,
+      );
 
       expect(update.canReplace, isTrue);
+      if (Platform.isWindows) {
+        expect(checked, [bundle, p.dirname(bundle)]);
+      }
       await update.checkWritable();
       expect(Directory(p.join(bundle, 'Contents')).listSync(), hasLength(1));
     });
@@ -149,9 +209,24 @@ void main() {
       () async {
         final folder = p.join(temp.path, 'Applications');
         final bundle = await makeApp(p.join(folder, 'FlClash.app'), 'old');
-        await Process.run('chmod', ['555', folder]);
+        if (!Platform.isWindows) {
+          await Process.run('chmod', ['555', folder]);
+        }
+        final checked = <String>[];
+        final update = MacosAppUpdate(
+          bundle,
+          canWrite: Platform.isWindows
+              ? (value) {
+                  checked.add(value);
+                  return value != folder;
+                }
+              : null,
+        );
 
-        expect(MacosAppUpdate(bundle).canReplace, isFalse);
+        expect(update.canReplace, isFalse);
+        if (Platform.isWindows) {
+          expect(checked, [bundle, folder]);
+        }
       },
     );
   });
@@ -160,8 +235,13 @@ void main() {
     final opener = p.join(temp.path, 'open.sh');
     await File(
       opener,
-    ).writeAsString('#!/bin/sh\nprintf %s "\$1" > "$opened"\n');
-    await Process.run('chmod', ['+x', opener]);
+    ).writeAsString('#!/bin/sh\nprintf %s "\$1" > "${shellPath(opened)}"\n');
+    await Process.run(_shell, [
+      '-c',
+      'chmod +x "\$1"',
+      'test-opener',
+      shellPath(opener),
+    ]);
     return opener;
   }
 
@@ -202,7 +282,12 @@ void main() {
     Future<void> fakeCommand(String name, String body) async {
       final command = p.join(fakeBin, name);
       await File(command).writeAsString('#!/bin/sh\n$body\n');
-      await Process.run('chmod', ['+x', command]);
+      await Process.run(_shell, [
+        '-c',
+        'chmod +x "\$1"',
+        'test-command',
+        shellPath(command),
+      ]);
     }
 
     setUp(() async {
@@ -223,7 +308,7 @@ void main() {
     });
 
     Future<int> exitedPid() async {
-      final process = await Process.start('true', []);
+      final process = await Process.start(_shell, ['-c', 'true']);
       await process.exitCode;
       return process.pid;
     }
@@ -236,20 +321,24 @@ void main() {
 
     Future<ProcessResult> swap({int? pid, int ticks = 300}) async {
       return Process.run(
-        '/bin/sh',
+        _shell,
         [
           '-c',
-          macosSwapScript,
+          'cd "\$8"\nPATH="\$PWD:/usr/bin:/bin:/usr/sbin:/sbin"\n$macosSwapScript',
           'flclash-update',
           '${pid ?? await exitedPid()}',
-          app,
-          staged,
-          marker,
+          shellPath(app),
+          shellPath(staged),
+          shellPath(marker),
           'v1.0.0',
-          opener,
+          shellPath(opener),
           '$ticks',
+          shellPath(fakeBin),
         ],
-        environment: {'PATH': '$fakeBin:/usr/bin:/bin:/usr/sbin:/sbin'},
+        environment: {
+          if (!Platform.isWindows)
+            'PATH': '$fakeBin:/usr/bin:/bin:/usr/sbin:/sbin',
+        },
       );
     }
 
@@ -261,7 +350,7 @@ void main() {
 
     String? openedApp() {
       final file = File(opened);
-      return file.existsSync() ? file.readAsStringSync() : null;
+      return file.existsSync() ? p.normalize(file.readAsStringSync()) : null;
     }
 
     test('puts the staged app in place and opens it', () async {
@@ -281,7 +370,10 @@ void main() {
       final stuck = p.join(folder, '.FlClash RS.app.old.1', 'Contents');
       await Directory(stuck).create(recursive: true);
       await File(p.join(stuck, 'core')).writeAsString('');
-      await Process.run('chmod', ['555', stuck]);
+      await fakeCommand(
+        'rm',
+        'case "\$*" in *"/.FlClash RS.app.old.1") exit 1 ;; esac\nexec /bin/rm "\$@"',
+      );
 
       expect((await swap()).exitCode, 0);
 
@@ -304,15 +396,21 @@ void main() {
       expect(File(marker).existsSync(), isFalse);
     });
 
-    test('leaves the old app untouched when its folder is read-only', () async {
-      await Process.run('chmod', ['555', folder]);
+    test(
+      'leaves the old app untouched when its folder refuses staging',
+      () async {
+        await fakeCommand(
+          'ditto',
+          'echo "ditto: permission denied" >&2\nexit 1',
+        );
 
-      expect((await swap()).exitCode, 1);
+        expect((await swap()).exitCode, 1);
 
-      expect(markerOf(app), 'old');
-      expect(openedApp(), app);
-      expect((await takeMacosInstallFailure(marker))?.tag, 'v1.0.0');
-    });
+        expect(markerOf(app), 'old');
+        expect(openedApp(), app);
+        expect((await takeMacosInstallFailure(marker))?.tag, 'v1.0.0');
+      },
+    );
 
     test('puts the old app back when the new one cannot move in', () async {
       await refuseMv('*.new.*');
@@ -337,7 +435,7 @@ void main() {
         final old = leftovers().singleWhere((name) => name.contains('.old.'));
         expect(markerOf(p.join(folder, old)), 'old');
         final failure = await takeMacosInstallFailure(marker);
-        expect(failure?.reason, contains(p.join(folder, old)));
+        expect(failure?.reason, contains(shellPath(p.join(folder, old))));
         expect(Directory('$marker.lock').existsSync(), isFalse);
       },
     );
@@ -364,7 +462,7 @@ void main() {
       }, skip: macosOnly('only macOS ps names a process by its executable'));
 
       test('swaps once its pid belongs to another program', () async {
-        running = await Process.start('/bin/sleep', ['30']);
+        running = await Process.start(_shell, ['-c', 'exec sleep 30']);
 
         expect((await swap(pid: running.pid, ticks: 3)).exitCode, 0);
 

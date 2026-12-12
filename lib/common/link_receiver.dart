@@ -141,10 +141,20 @@ class LinkReceiver {
       await response.close();
       return;
     }
-    _link.complete(link);
-    response.write(_page(done: true));
-    await response.close();
-    unawaited(close());
+    response.persistentConnection = false;
+    _link.complete(_acknowledge(response, link));
+  }
+
+  Future<String> _acknowledge(HttpResponse response, String link) async {
+    try {
+      response.write(_page(done: true));
+      await response.close();
+    } on IOException {
+      // A disconnected sender cannot retract the link already received.
+    } finally {
+      await close();
+    }
+    return link;
   }
 
   Future<String?> _readLink(HttpRequest request) async {

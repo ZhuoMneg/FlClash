@@ -17,8 +17,8 @@ void main() {
     for (final entity in sourceEntities()) {
       if (entity is! File ||
           !entity.path.endsWith('.dart') ||
-          entity.path.contains('/generated/') ||
-          _secretFields.contains(entity.path)) {
+          repositoryPath(entity.path).contains('/generated/') ||
+          _secretFields.contains(repositoryPath(entity.path))) {
         continue;
       }
       final lines = entity.readAsLinesSync();

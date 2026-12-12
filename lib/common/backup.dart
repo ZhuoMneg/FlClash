@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -223,8 +224,9 @@ class _BackupOutput extends OutputFileStream {
   final int limit;
 
   void _reserve(int count) {
-    if (count > limit - length)
+    if (count > limit - length) {
       throw const BackupException(BackupFailure.invalid);
+    }
   }
 
   @override
@@ -255,9 +257,13 @@ Future<Map<String, Object?>> _extract(
     }
     const maxBytes = 1024 * 1024 * 1024;
     const maxConfigBytes = 16 * 1024 * 1024;
-    if (archive.files.length > 10000)
+    if (archive.files.length > 10000) {
       throw const BackupException(BackupFailure.invalid);
-    final files = <String, ArchiveFile>{};
+    }
+    final files = LinkedHashMap<String, ArchiveFile>(
+      equals: context.equals,
+      hashCode: context.hash,
+    );
     var declared = 0;
     for (final file in archive.files.where((entry) => entry.isFile)) {
       final outPath = _stagedEntryPath(stagingDirPath, file.name);
@@ -285,11 +291,12 @@ Future<Map<String, Object?>> _extract(
     if (config == null) throw const BackupException(BackupFailure.invalid);
     var remaining =
         maxBytes - await extract(configPath, config, maxConfigBytes);
-    final map = _decodeConfig(await File(configPath).readAsString());
+    final map = _decodeConfig(await File(configPath).readAsBytes());
     final version = map['version'] ?? 0;
     if (version is! int) throw const BackupException(BackupFailure.invalid);
-    if (version > Migration.currentVersion)
+    if (version > Migration.currentVersion) {
       throw const BackupException(BackupFailure.newerVersion);
+    }
     for (final entry in files.entries) {
       remaining -= await extract(entry.key, entry.value, remaining);
     }
@@ -317,10 +324,10 @@ String? _stagedEntryPath(String stagingDirPath, String name) {
   return outPath;
 }
 
-Map<String, Object?> _decodeConfig(String source) {
+Map<String, Object?> _decodeConfig(List<int> source) {
   final Object? decoded;
   try {
-    decoded = json.decode(source);
+    decoded = json.decode(utf8.decode(source));
   } on FormatException {
     throw const BackupException(BackupFailure.invalid);
   }

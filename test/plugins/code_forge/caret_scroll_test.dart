@@ -134,7 +134,8 @@ void main() {
     expect(horizontal.position.maxScrollExtent, 0);
 
     vertical.jumpTo(140 * editorLineHeight);
-    await settle(tester, 2);
+    // Cold lines can be painted over several frames before the width changes.
+    await tester.pumpAndSettle();
 
     expect(
       horizontal.position.maxScrollExtent,

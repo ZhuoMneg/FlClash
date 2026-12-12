@@ -18,7 +18,7 @@ Future<(int, String)> _request(
   String? link,
   String? body,
 }) async {
-  final client = HttpClient();
+  final client = HttpClient()..findProxy = (_) => 'DIRECT';
   try {
     final request = await client.openUrl(method, uri);
     final form =
@@ -122,9 +122,32 @@ void main() {
 
       await expectLater(
         _request(receiver.address),
-        throwsA(isA<SocketException>()),
+        throwsA(anyOf(isA<SocketException>(), isA<HttpException>())),
       );
     });
+
+    test(
+      'closing as soon as the link arrives preserves the sent response',
+      () async {
+        const link = 'https://example.com/sub';
+        for (var attempt = 0; attempt < 30; attempt++) {
+          final peer = (await LinkReceiver.start(_texts, host: '127.0.0.1'))!;
+          addTearDown(peer.close);
+          final finished = peer.link.then((value) async {
+            expect(value, link);
+            await Future.wait([peer.close(), peer.close()]);
+          });
+          final (status, page) = await _request(
+            peer.address,
+            method: 'POST',
+            link: link,
+          );
+          await finished;
+          expect(status, HttpStatus.ok);
+          expect(page, contains('Sent'));
+        }
+      },
+    );
 
     test('accepts a clash install-config link', () async {
       const url = 'https://example.com/sub';

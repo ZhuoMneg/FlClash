@@ -111,7 +111,9 @@ Future<String> fileSha256(String path) {
 Future<void> clearUpdateDownloads() async {
   try {
     await app?.clearDownloads();
-    await safeDeletePath(await appPath.updateDirPath);
+    final directory = await appPath.updateDirPath;
+    await macosAppUpdate?.releaseStagedMount(directory);
+    await safeDeletePath(directory);
   } on PlatformException catch (error) {
     commonPrint.log(
       'Clearing system downloads failed: ${compactError(error)}',
