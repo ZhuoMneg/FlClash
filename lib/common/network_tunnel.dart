@@ -5,8 +5,19 @@ import 'package:fl_clash/models/models.dart';
 
 NetworkTunnelSettings parseNetworkTunnelImport(String text, int profileId) {
   if (text.length > 65536) throw const FormatException('Invalid tunnel config');
-  final data = jsonDecode(text);
+  final Object? data;
+  try {
+    data = jsonDecode(text);
+  } on FormatException {
+    // The decoder's exception retains the original document.
+    throw const FormatException('Invalid tunnel config');
+  }
   if (data is! Map<String, dynamic>) {
+    throw const FormatException('Invalid tunnel config');
+  }
+  // The generated JSON decoder would silently truncate a fractional port.
+  final port = data['port'];
+  if (port != null && port is! int) {
     throw const FormatException('Invalid tunnel config');
   }
   final fallbacks = data['fallbacks'];
@@ -66,6 +77,8 @@ NetworkTunnelSettings parseNetworkTunnelImport(String text, int profileId) {
 
   if (!directory(value.host, value.port, value.pin) ||
       !token(value.token, value.token.length) ||
+      // The core limits the primary token to 512 UTF-8 bytes.
+      utf8.encode(value.token).length > 512 ||
       value.fallbacks.any(
         (fallback) =>
             !directory(fallback.host, fallback.port, fallback.pin) ||

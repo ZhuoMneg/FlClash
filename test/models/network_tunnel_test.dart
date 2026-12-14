@@ -115,11 +115,31 @@ void main() {
     }
   });
 
+  test('invalid JSON does not retain the original input', () {
+    const source = '{"token":"test-marker",';
+    expect(
+      () => parseNetworkTunnelImport(source, 1),
+      throwsA(
+        isA<FormatException>()
+            .having((e) => e.source, 'source', isNull)
+            .having(
+              (e) => e.toString(),
+              'message',
+              isNot(contains('test-marker')),
+            ),
+      ),
+    );
+  });
+
   test('reject malformed imports without exposing their contents', () {
     for (final bad in [
       {'privateKey': 'invalid'},
       {'ipv6': '127.0.0.1'},
       {'port': 0},
+      {'port': 27034.5},
+      {'port': 27034.0},
+      {'port': '27034'},
+      {'token': '测' * 171},
       {'pin': 'no'},
       {'token': '${'x' * 48}\n'},
       {'dns': 'example.com'},
