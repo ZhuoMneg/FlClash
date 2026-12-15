@@ -637,6 +637,7 @@ void main() {
   });
 
   test('home pages keep desktop stacks only while the destination exists', () {
+    navigationPort = const Navigation.forPlatform(isWindows: false);
     container.listen(homePagesProvider, (_, _) {});
     final stacks = container.read(stackedDestinationsProvider.notifier);
     container
@@ -711,6 +712,7 @@ void main() {
 
   test('usage leaves the desktop sidebar for the tools list while traffic '
       'statistics are off', () {
+    navigationPort = const Navigation.forPlatform(isWindows: false);
     final subscription = container.listen(
       currentNavigationItemsStateProvider,
       (_, _) {},
@@ -748,6 +750,35 @@ void main() {
           .update((_) => Size(maxMobileWidth.toDouble(), 800));
       expect(bar(), isNot(contains(PageLabel.usage)), reason: reason);
       expect(tools(), contains(PageLabel.usage), reason: reason);
+    }
+  });
+
+  test('Windows shows usage and enabled logs in Tools at every width', () {
+    navigationPort = const Navigation.forPlatform(isWindows: true);
+    container.listen(currentNavigationItemsStateProvider, (_, _) {});
+    container.listen(moreToolsSelectorStateProvider, (_, _) {});
+    for (final width in [1200.0, 500.0, 1200.0]) {
+      container.read(viewSizeProvider.notifier).value = Size(width, 800);
+      for (final enabled in [true, false, true]) {
+        container
+            .read(appSettingProvider.notifier)
+            .update(
+              (s) => s.copyWith(openLogs: enabled, trafficStatistics: enabled),
+            );
+        final bar = container
+            .read(currentNavigationItemsStateProvider)
+            .value
+            .map((i) => i.label);
+        final tools = container
+            .read(moreToolsSelectorStateProvider)
+            .navigationItems
+            .map((i) => i.label);
+        expect(bar, isNot(contains(PageLabel.logs)));
+        expect(bar, isNot(contains(PageLabel.usage)));
+        expect(tools.contains(PageLabel.logs), enabled);
+        expect(tools, contains(PageLabel.usage));
+        expect(bar.contains(PageLabel.networkTunnel), width > maxMobileWidth);
+      }
     }
   });
 

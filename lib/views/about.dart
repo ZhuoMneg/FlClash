@@ -20,7 +20,12 @@ class Contributor {
 }
 
 class AboutView extends ConsumerWidget {
-  const AboutView({super.key});
+  const AboutView({super.key, this.platform});
+
+  final SupportPlatform? platform;
+
+  bool get _usesBranchBuilds =>
+      (platform ?? SupportPlatform.currentPlatform) == SupportPlatform.Windows;
 
   static const _contributors = [
     Contributor(avatar: 'assets/images/avatar/june2.jpg', name: 'June2'),
@@ -28,6 +33,10 @@ class AboutView extends ConsumerWidget {
   ];
 
   Future<void> _checkUpdate(BuildContext context, WidgetRef ref) async {
+    if (_usesBranchBuilds) {
+      await dialogs.openUrl(customWindowsBuilds);
+      return;
+    }
     final outcome = await ref
         .read(updateActionProvider.notifier)
         .checkUpdate(user: true);
@@ -50,6 +59,47 @@ class AboutView extends ConsumerWidget {
       onTap: () {
         dialogs.openUrl(url);
       },
+    );
+  }
+
+  Widget _buildUpdateSection(
+    BuildContext context,
+    Widget Function(Glyph) buildLeading,
+    double? badgeRowHeight,
+  ) {
+    final appLocalizations = context.appLocalizations;
+    if (_usesBranchBuilds) {
+      return _buildLinkItem(
+        leading: buildLeading(AppGlyphs.openExternal),
+        title: appLocalizations.update,
+        url: customWindowsBuilds,
+        label: 'ZhuoMneg/FlClash · main · Windows artifacts',
+      );
+    }
+    return generateSection(
+      title: appLocalizations.update,
+      items: [
+        ConfigToggleItem(
+          leading: buildLeading(AppGlyphs.autoCheckUpdate),
+          minHeight: badgeRowHeight,
+          title: (l) => l.autoCheckUpdate,
+          selector: appSettingProvider.select((state) => state.autoCheckUpdate),
+          onChanged: (ref, value) => ref
+              .read(appSettingProvider.notifier)
+              .update((state) => state.copyWith(autoCheckUpdate: value)),
+        ),
+        ConfigOptionsItem<UpdateChannel>(
+          leading: buildLeading(AppGlyphs.updateChannel),
+          minHeight: badgeRowHeight,
+          title: (l) => l.updateChannel,
+          options: UpdateChannel.values,
+          textBuilder: (channel) => channel.label,
+          selector: appSettingProvider.select((state) => state.updateChannel),
+          onChanged: (ref, value) => ref
+              .read(appSettingProvider.notifier)
+              .update((state) => state.copyWith(updateChannel: value)),
+        ),
+      ],
     );
   }
 
@@ -151,35 +201,7 @@ class AboutView extends ConsumerWidget {
             },
           ),
           const SizedBox(height: 8),
-          generateSection(
-            title: appLocalizations.update,
-            items: [
-              ConfigToggleItem(
-                leading: buildLeading(AppGlyphs.autoCheckUpdate),
-                minHeight: badgeRowHeight,
-                title: (l) => l.autoCheckUpdate,
-                selector: appSettingProvider.select(
-                  (state) => state.autoCheckUpdate,
-                ),
-                onChanged: (ref, value) => ref
-                    .read(appSettingProvider.notifier)
-                    .update((state) => state.copyWith(autoCheckUpdate: value)),
-              ),
-              ConfigOptionsItem<UpdateChannel>(
-                leading: buildLeading(AppGlyphs.updateChannel),
-                minHeight: badgeRowHeight,
-                title: (l) => l.updateChannel,
-                options: UpdateChannel.values,
-                textBuilder: (channel) => channel.label,
-                selector: appSettingProvider.select(
-                  (state) => state.updateChannel,
-                ),
-                onChanged: (ref, value) => ref
-                    .read(appSettingProvider.notifier)
-                    .update((state) => state.copyWith(updateChannel: value)),
-              ),
-            ],
-          ),
+          _buildUpdateSection(context, buildLeading, badgeRowHeight),
           _buildMoreSection(context, buildLeading),
           generateSection(
             title: appLocalizations.otherContributors,

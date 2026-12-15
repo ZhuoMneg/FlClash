@@ -252,13 +252,33 @@ void main() {
     expect(find.byType(PopupMenu), findsNothing);
   });
 
+  testWidgets(
+    'Windows About points at the fork and hides upstream update controls',
+    (tester) async {
+      final container = _containerFor(tester, size: const Size(1400, 2000));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const TestApp(
+            child: AboutView(platform: SupportPlatform.Windows),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.textContaining('ZhuoMneg/FlClash'), findsOneWidget);
+      expect(find.text(currentAppLocalizations.autoCheckUpdate), findsNothing);
+      expect(find.text(currentAppLocalizations.updateChannel), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('about view renders version and link sections', (tester) async {
     final container = _containerFor(tester);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(child: AboutView()),
+        child: const TestApp(child: AboutView(platform: SupportPlatform.MacOS)),
       ),
     );
     await tester.pump();
@@ -306,7 +326,9 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const TestApp(child: AboutView()),
+          child: const TestApp(
+            child: AboutView(platform: SupportPlatform.MacOS),
+          ),
         ),
       );
       await tester.pump();
@@ -387,7 +409,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(child: AboutView()),
+        child: const TestApp(child: AboutView(platform: SupportPlatform.MacOS)),
       ),
     );
     await tester.pump();
@@ -449,7 +471,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(child: AboutView()),
+        child: const TestApp(child: AboutView(platform: SupportPlatform.MacOS)),
       ),
     );
     await tester.pump();
