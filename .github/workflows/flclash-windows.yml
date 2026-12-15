@@ -1,0 +1,110 @@
+name: FlClash Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['main', 'feat/sky-ui-flutter']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flclash-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugins/rust_api/rust
+          cache-directories: .dart_tool/hooks_runner
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Check installer helper syntax
+        run: python3 -m py_compile tool/windows_installer.py
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+      - name: Skip Concord build hook for UI tests
+        run: yq -i '.hooks.user_defines.setup.build_assets = false' pubspec.yaml
+      - name: Run all Flutter tests
+        run: dart run tool/test.dart -- --reporter expanded --coverage --concurrency 2
+
+  windows:
+    needs: checks
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Enable long paths
+        run: git config --global core.longpaths true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: concord/crates/tsnet/go/go.sum
+      - name: Set up NASM and libclang
+        shell: bash
+        run: |
+          choco install nasm --no-progress -y > /dev/null
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Fetch CA certificates
+        shell: bash
+        run: |
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" https://curl.se/ca/cacert-2026-09-25.pem
+          echo "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505  $bundle" | sha256sum -c -
+      - name: Build and package
+        shell: pwsh
+        run: |
+          $version = (Select-String '^version: ([^+]+)' pubspec.yaml).Matches.Groups[1].Value
+          dart tool/package.dart windows --env stable --tag "v$version" --targets exe,zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Collect changes through the build commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+          range=HEAD
+          if [[ -n "$base" ]]; then range="$base..HEAD"; fi
+          {
+            printf '# Changes\n\n'
+            printf 'Commit `%s`' "$(git rev-parse HEAD)"
+            if [[ -n "$base" ]]; then printf ' since `%s`' "$base"; fi
+            printf '\n\n'
+            git log --no-decorate --format='- %s (%h)' "$range"
+          } > CHANGE-NOTES.md
+          cat CHANGE-NOTES.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Include custom build notes
+        shell: bash
+        run: mv CHANGE-NOTES.md dist/
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: FlClash-windows-amd64
+          path: dist/*
+          if-no-files-found: error
