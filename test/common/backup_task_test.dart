@@ -827,6 +827,24 @@ void main() {
       expect(File(join(staging.path, 'unexpected.bin')).existsSync(), isFalse);
     });
 
+    test(
+      'negative versions are invalid before expanding backup files',
+      () async {
+        final archivePath = await zipOf({
+          configJsonName: utf8.encode('{"version":-1}'),
+          'unexpected.bin': [1, 2, 3],
+        });
+        await expectLater(
+          restore(archivePath),
+          failsWith(BackupFailure.invalid),
+        );
+        expect(
+          File(join(staging.path, 'unexpected.bin')).existsSync(),
+          isFalse,
+        );
+      },
+    );
+
     test('malformed UTF-8 is reported as an invalid backup', () async {
       final archivePath = await zipOf({
         configJsonName: [0xff, 0xfe],

@@ -345,7 +345,9 @@ Future<Map<String, Object?>> _extract(
         await extract(configPath, config, _maxBackupConfigBytes);
     final map = _decodeConfig(await File(configPath).readAsBytes());
     final version = map['version'] ?? 0;
-    if (version is! int) throw const BackupException(BackupFailure.invalid);
+    if (version is! int || version < 0) {
+      throw const BackupException(BackupFailure.invalid);
+    }
     if (version > Migration.currentVersion) {
       throw const BackupException(BackupFailure.newerVersion);
     }
