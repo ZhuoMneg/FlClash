@@ -309,6 +309,121 @@ hooks:
         isEmpty,
       );
     });
+
+    test('Windows installers target the native OS and launch as the user', () {
+      for (final (arch, identifier) in const [
+        (ReleaseArch.amd64, 'x64os'),
+        (ReleaseArch.arm64, 'arm64'),
+      ]) {
+        final context = _context(ReleaseOs.windows, arch: arch);
+        final variables = innoVariables(
+          context,
+          context.makeConfig('exe'),
+          sourceDir: 'stage',
+          outputBaseName: 'out',
+        );
+        final script = renderInnoScript(
+          File('windows/packaging/exe/inno_setup.iss').readAsStringSync(),
+          variables,
+        );
+        final lines = const LineSplitter().convert(script);
+        expect(lines, contains('ArchitecturesAllowed=$identifier'));
+        expect(lines, contains('ArchitecturesInstallIn64BitMode=$identifier'));
+        expect(script, contains('AppVersion=${context.pubspecVersion}'));
+        expect(script, contains(r'DefaultDirName={autopf64}\FlClash'));
+        expect(script, contains('ExecAsOriginalUser(AppPath,'));
+        expect(script, contains('RepointUserRegistrations;'));
+        final launches = script
+            .split('[Run]')
+            .last
+            .split('\n')
+            .where((line) => line.startsWith('Filename:'));
+        expect(launches, hasLength(2));
+        expect(launches, everyElement(contains('Flags: runasoriginaluser ')));
+      }
+    });
+
+    test('install and uninstall check occupied files without killing apps', () {
+      final script = File(
+        'windows/packaging/exe/inno_setup.iss',
+      ).readAsStringSync();
+      expect(script, contains('CloseApplications=no'));
+      expect(script, contains('RestartApplications=no'));
+      expect(script, isNot(contains('Stop-Process')));
+      expect(script, isNot(contains('KillProcesses')));
+      expect(script, isNot(contains('taskkill')));
+      expect(
+        script,
+        contains('WaitForSingleObject(Handle, 15000) = WAIT_OBJECT_0'),
+      );
+      expect(script, contains('ERROR_SHARING_VIOLATION'));
+      expect(script, contains('ERROR_LOCK_VIOLATION'));
+      expect(script, contains('FILE_ATTRIBUTE_READONLY'));
+      expect(script, contains(r'{app}\FlClashCore.exe'));
+      expect(script, contains(r'{app}\concord_tsnet.dll'));
+      expect(script, contains(r'{app}\FlClashHelperService.exe'));
+      expect(
+        'Failure := PrepareInstalledFiles;'.allMatches(script),
+        hasLength(2),
+      );
+    });
+
+    test('shared helpers need a matching origin before service teardown', () {
+      final script = File(
+        'windows/packaging/exe/inno_setup.iss',
+      ).readAsStringSync();
+      final owner = script
+          .split('function OwnsHelper(')
+          .last
+          .split('procedure RemoveManagedFile')
+          .first;
+      expect(owner, contains('SameInstallationDir(Directory, AppDir)'));
+      expect(owner, contains(r'{commonpf64}\FlClashHelperService'));
+      expect(owner, contains(r'{commoncf64}\FlClashHelper'));
+      expect(owner, contains(r'\ManagedSource'));
+      expect(owner, contains("'InstallOriginDir'"));
+      expect(owner, contains('SameInstallationDir(Origin, AppDir)'));
+      final stop = script
+          .split('function StopAndDeleteHelper(')
+          .last
+          .split('function UnregisterHelperService')
+          .first;
+      expect(stop, contains('CurrentCommand <> RegisteredCommand'));
+      expect(stop, contains('not OwnsHelper(CurrentCommand, Directory, Root)'));
+      expect(stop, contains('SERVICE_STOPPED then Break'));
+      expect(
+        stop.indexOf('not OwnsHelper('),
+        lessThan(stop.indexOf('ControlHelperService(')),
+      );
+      expect(
+        stop.indexOf('SERVICE_STOPPED then Break'),
+        lessThan(stop.indexOf('DeleteHelperService(')),
+      );
+      expect(script, isNot(contains("Exec(HelperPath, 'uninstall'")));
+    });
+
+    test('installer errors and file verification have Chinese messages', () {
+      final script = File(
+        'windows/packaging/exe/inno_setup.iss',
+      ).readAsStringSync();
+      final chinese = File(
+        'windows/packaging/exe/ChineseSimplified.isl',
+      ).readAsStringSync();
+      for (final match in RegExp(
+        r"CustomMessage\('(\w+)'\)",
+      ).allMatches(script)) {
+        final key = match[1]!;
+        expect(script, contains('english.$key='));
+        expect(
+          script.contains('chineseSimplified.$key=') ||
+              chinese.contains('\n$key='),
+          isTrue,
+          reason: key,
+        );
+      }
+      expect(chinese, contains('RetryCancelRetry=重试'));
+      expect(chinese, contains('VerificationFileHashIncorrect=文件哈希值不正确'));
+    });
   });
 
   test('points absolute RUNPATH entries at the library directory', () {
