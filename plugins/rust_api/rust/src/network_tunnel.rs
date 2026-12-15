@@ -72,6 +72,7 @@ struct Endpoint {
 #[derive(Default)]
 struct State {
     home: Option<SocketAddr>,
+    client: Option<SocketAddr>,
     generation: u64,
     cache_error: bool,
     physical: String,
@@ -108,8 +109,14 @@ impl State {
 struct Session {
     config: Config,
     state: Arc<Mutex<State>>,
-    wake: watch::Sender<u64>,
+    wake: watch::Sender<Update>,
     worker: thread::JoinHandle<()>,
+}
+
+#[derive(Clone)]
+struct Update {
+    generation: u64,
+    config: Arc<Config>,
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -538,12 +545,7 @@ fn rebind(
     Ok(())
 }
 
-async fn relay(
-    local: &UdpSocket,
-    binding: &Binding,
-    state: &Mutex<State>,
-    client: &mut Option<SocketAddr>,
-) -> std::io::Result<()> {
+async fn relay(local: &UdpSocket, binding: &Binding, state: &Mutex<State>) -> std::io::Result<()> {
     let mut outgoing = vec![0; 65536];
     let mut incoming = vec![0; 65536];
     loop {
@@ -557,31 +559,38 @@ async fn relay(
                     || outgoing[1..4] != [0, 0, 0] {
                     continue;
                 }
-                let home = {
-                    let state = state.lock().unwrap();
+                loop {
+                    binding.socket.writable().await?;
+                    let mut state = state.lock().unwrap();
                     if state.generation != binding.generation { return Ok(()) }
-                    state.home
-                };
-                *client = Some(source);
-                if let Some(home) = home {
-                    binding.socket.send_to(&outgoing[..size], home).await?;
-                    state.lock().unwrap().sent += size as u64;
+                    state.client = Some(source);
+                    let Some(home) = state.home else { break };
+                    match binding.socket.try_send_to(&outgoing[..size], home) {
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                        Err(e) => return Err(e),
+                        Ok(n) => state.sent += n as u64,
+                    }
+                    break;
                 }
             }
             packet = binding.socket.recv_from(&mut incoming) => {
                 let (size, source) = packet?;
-                let Some(client) = *client else { continue };
-                {
-                    let state = state.lock().unwrap();
-                    if state.generation != binding.generation { return Ok(()) }
-                    if state.home != Some(source) { continue }
-                }
-                if local.send_to(&incoming[..size], client).await.is_ok() {
+                loop {
+                    local.writable().await?;
                     let mut state = state.lock().unwrap();
-                    if state.generation == binding.generation && state.home == Some(source) {
-                        state.received += size as u64;
-                        state.last_reply = Some(now());
+                    if state.generation != binding.generation { return Ok(()) }
+                    if state.home != Some(source) { break }
+                    let Some(client) = state.client else { break };
+                    match local.try_send_to(&incoming[..size], client) {
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => state.client = None,
+                        Err(e) => return Err(e),
+                        Ok(n) => {
+                            state.received += n as u64;
+                            state.last_reply = Some(now());
+                        }
                     }
+                    break;
                 }
             }
         }
@@ -601,18 +610,16 @@ fn delay(failures: u32) -> Duration {
 }
 
 async fn run(
-    config: Config,
     local: UdpSocket,
     state: Arc<Mutex<State>>,
-    mut wake: watch::Receiver<u64>,
+    mut wake: watch::Receiver<Update>,
     resolve: InterfaceResolver,
 ) {
     let mut changed = wake.clone();
     let mut binding = None;
     let mut failures = 0;
-    let mut client = None;
     while wake.has_changed().is_ok() {
-        let generation = *wake.borrow_and_update();
+        let Update { generation, config } = wake.borrow_and_update().clone();
         let interface = resolve(&config.interface, &config.host);
         if let Err(error) = rebind(interface, &state, &mut binding, generation) {
             binding = None;
@@ -675,9 +682,9 @@ async fn run(
         };
         tokio::select! {
             biased;
-            _ = changed.wait_for(|value| *value != generation) => (),
+            _ = changed.wait_for(|value| value.generation != generation) => (),
             _ = lookup => (),
-            result = relay(&local, bound, &state, &mut client) => {
+            result = relay(&local, bound, &state) => {
                 binding = None;
                 if let Err(error) = result {
                     let mut state = state.lock().unwrap();
@@ -709,13 +716,15 @@ impl Session {
             home: cached_endpoint(&config),
             ..State::default()
         }));
-        let (wake, receiver) = watch::channel(0);
+        let (wake, receiver) = watch::channel(Update {
+            generation: 0,
+            config: Arc::new(config.clone()),
+        });
         let worker = {
-            let config = config.clone();
             let state = state.clone();
             thread::Builder::new()
                 .spawn(move || {
-                    runtime.block_on(run(config, local, state, receiver, resolve));
+                    runtime.block_on(run(local, state, receiver, resolve));
                     runtime.shutdown_background();
                 })
                 .map_err(|e| e.to_string())?
@@ -733,13 +742,38 @@ impl Session {
         self.worker.join().expect("network tunnel worker");
     }
 
+    fn reconfigure(&mut self, config: Config) -> Result<(), String> {
+        let mut previous = self.config.clone();
+        previous.extension = config.extension;
+        if previous != config {
+            let home = cached_endpoint(&config);
+            let mut state = self.state.lock().unwrap();
+            let generation = state.generation + 1;
+            self.wake
+                .send(Update {
+                    generation,
+                    config: Arc::new(config.clone()),
+                })
+                .map_err(|_| "network tunnel worker stopped")?;
+            *state = State {
+                generation,
+                home,
+                ..State::default()
+            };
+        }
+        self.config = config;
+        Ok(())
+    }
+
     fn network_changed(&self) -> bool {
         let generation = {
             let mut state = self.state.lock().unwrap();
             state.reset_interface();
             state.generation
         };
-        self.wake.send(generation).is_ok()
+        self.wake
+            .send_modify(|update| update.generation = generation);
+        !self.wake.is_closed()
     }
 }
 
@@ -762,13 +796,11 @@ pub fn configure(config_json: &str) -> Result<(), String> {
         validate_directory(directory, token_length)?;
     }
     let mut current = SESSION.lock().unwrap();
-    if let Some(active) = current.as_mut() {
-        let mut next = config.clone();
-        next.extension = active.config.extension;
-        if next == active.config && !active.worker.is_finished() {
-            active.config.extension = config.extension;
-            return Ok(());
-        }
+    if let Some(active) = current
+        .as_mut()
+        .filter(|session| !session.worker.is_finished())
+    {
+        return active.reconfigure(config);
     }
     if let Some(previous) = current.take() {
         previous.stop();
@@ -812,12 +844,16 @@ pub fn refresh() -> bool {
     let Some(session) = current.as_ref() else {
         return false;
     };
-    let generation = session.state.lock().unwrap().generation;
-    session.wake.send(generation).is_ok()
+    session.wake.send_modify(|_| ());
+    !session.wake.is_closed()
 }
 
 pub fn network_changed() -> bool {
-    SESSION.lock().unwrap().as_ref().is_some_and(Session::network_changed)
+    SESSION
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(Session::network_changed)
 }
 
 pub fn stop() {
@@ -848,7 +884,8 @@ mod tests {
             "enabled": true, "extension": true, "host": "192.0.2.10", "port": 27034,
             "pin": "00".repeat(32), "token": "x".repeat(40), "publicKey": "test",
             "fallbacks": [{"host": "198.51.100.20", "pin": "11".repeat(32)}]
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     #[tokio::test]
@@ -865,12 +902,16 @@ mod tests {
             } else {
                 Ok(home)
             })
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!((result, attempts), ((home, 1), 2));
         let primary = discover(&config, |directory| {
             assert_eq!(directory.host, config.host);
             std::future::ready(Ok(home))
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(primary, (home, 0));
         config.fallbacks[0].token = "f".repeat(40);
         let errors = discover(&config, |directory| {
@@ -878,7 +919,9 @@ mod tests {
                 assert_eq!(directory.token, config.fallbacks[0].token);
             }
             std::future::ready(Err("unavailable".into()))
-        }).await.unwrap_err();
+        })
+        .await
+        .unwrap_err();
         assert_eq!(errors, "directory 1: unavailable; directory 2: unavailable");
     }
 
@@ -891,7 +934,11 @@ mod tests {
         let mut fallback = json!({"host": "198.51.100.20", "pin": "11".repeat(32)});
         data["fallbacks"] = json!(vec![fallback.clone(); 5]);
         assert!(configure(&data.to_string()).is_err());
-        for bad_token in ["é".repeat(39), "x".repeat(513), format!("{}\r", "x".repeat(40))] {
+        for bad_token in [
+            "é".repeat(39),
+            "x".repeat(513),
+            format!("{}\r", "x".repeat(40)),
+        ] {
             fallback["token"] = json!(bad_token);
             data["fallbacks"] = json!([fallback]);
             assert!(configure(&data.to_string()).is_err());
@@ -902,7 +949,10 @@ mod tests {
     fn directory_rejects_stale_private_and_oversized_responses() {
         fn response(data: &serde_json::Value) -> Result<SocketAddr, String> {
             let body = data.to_string();
-            let message = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            let message = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
             read_response(message.as_bytes())
         }
         let mut data = json!({"ip":"203.0.113.30", "port":15140, "server_time": now()});
@@ -912,11 +962,21 @@ mod tests {
             assert!(response(&data).is_err());
         }
         data["handshake_age"] = json!(0);
-        assert_eq!(response(&data).unwrap(), "203.0.113.30:15140".parse().unwrap());
+        assert_eq!(
+            response(&data).unwrap(),
+            "203.0.113.30:15140".parse().unwrap()
+        );
         data["server_time"] = json!(i64::MIN);
         assert!(response(&data).is_err());
         data["server_time"] = json!(now());
-        for ip in ["0.0.0.1", "10.0.0.1", "127.0.0.1", "100.64.0.1", "198.18.0.1", "192.168.0.1"] {
+        for ip in [
+            "0.0.0.1",
+            "10.0.0.1",
+            "127.0.0.1",
+            "100.64.0.1",
+            "198.18.0.1",
+            "192.168.0.1",
+        ] {
             data["ip"] = json!(ip);
             assert!(response(&data).is_err());
         }
@@ -932,7 +992,11 @@ mod tests {
     #[test]
     fn cache_is_bound_to_the_peer_and_only_retains_valid_addresses() {
         let mut config = config();
-        let root = std::env::temp_dir().join(format!("flclash-tunnel-cache-{}-{}", std::process::id(), now()));
+        let root = std::env::temp_dir().join(format!(
+            "flclash-tunnel-cache-{}-{}",
+            std::process::id(),
+            now()
+        ));
         fs::create_dir(&root).unwrap();
         config.cache_directory = root.to_string_lossy().into_owned();
         let path = cache_path(&config).unwrap();
@@ -946,7 +1010,10 @@ mod tests {
         let mut other = config.clone();
         other.public_key = "other".into();
         assert!(cached_endpoint(&other).is_none());
-        for value in [r#"{"ip":"10.0.0.1","port":123}"#,r#"{"ip":"203.0.113.3","port":0}"#] {
+        for value in [
+            r#"{"ip":"10.0.0.1","port":123}"#,
+            r#"{"ip":"203.0.113.3","port":0}"#,
+        ] {
             fs::write(&path, value).unwrap();
             assert!(cached_endpoint(&config).is_none());
         }
@@ -959,9 +1026,12 @@ mod tests {
     #[tokio::test]
     async fn switch_and_stop_cancel_a_pending_lookup_and_release_the_listener() {
         fn loopback(_: &str, _: &str) -> Result<(String, Ipv4Addr, u32), String> {
-            let address = socket2::SockAddr::from(SocketAddr::from(([127,0,0,1], 0)));
+            let address = socket2::SockAddr::from(SocketAddr::from(([127, 0, 0, 1], 0)));
             let mut index = 0;
-            assert_eq!(unsafe { GetBestInterfaceEx(address.as_ptr().cast(), &mut index) }, 0);
+            assert_eq!(
+                unsafe { GetBestInterfaceEx(address.as_ptr().cast(), &mut index) },
+                0
+            );
             Ok(("loopback".into(), Ipv4Addr::LOCALHOST, index))
         }
         let directory = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -969,10 +1039,17 @@ mod tests {
         config.host = "127.0.0.1".into();
         config.port = directory.local_addr().unwrap().port();
         config.fallbacks.clear();
-        let local = TestSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let session = Session::start(config.clone(), local.port(), loopback).unwrap();
-        let (first, _) = timeout(Duration::from_secs(2), directory.accept()).await.unwrap().unwrap();
-        let home = "203.0.113.30:15140".parse().unwrap();
+        let local = TestSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let mut session = Session::start(config.clone(), local.port(), loopback).unwrap();
+        let (first, _) = timeout(Duration::from_secs(2), directory.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let home = peer.local_addr().unwrap();
         {
             let mut state = session.state.lock().unwrap();
             state.last_reply = Some(now());
@@ -980,7 +1057,10 @@ mod tests {
             state.home = Some(home);
         }
         assert!(session.network_changed());
-        let (second, _) = timeout(Duration::from_secs(2), directory.accept()).await.unwrap().unwrap();
+        let (second, _) = timeout(Duration::from_secs(2), directory.accept())
+            .await
+            .unwrap()
+            .unwrap();
         {
             let state = session.state.lock().unwrap();
             assert_eq!(state.home, Some(home));
@@ -988,11 +1068,39 @@ mod tests {
             assert!(state.directory_index.is_none());
             assert!(state.error_code.is_empty());
         }
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut packet = [0; 16];
+        packet[0] = 4;
+        client.send_to(&packet, local).await.unwrap();
+        let mut buffer = [0; 32];
+        timeout(Duration::from_secs(2), peer.recv_from(&mut buffer))
+            .await
+            .unwrap()
+            .unwrap();
+        config.extension = false;
+        session.reconfigure(config.clone()).unwrap();
+        assert_eq!(session.state.lock().unwrap().home, Some(home));
+        let next = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        config.port = next.local_addr().unwrap().port();
+        config.public_key = "another".into();
+        session.reconfigure(config.clone()).unwrap();
+        let (third, _) = timeout(Duration::from_secs(2), next.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        {
+            let state = session.state.lock().unwrap();
+            assert!(state.home.is_none());
+            assert!(state.client.is_none());
+            assert_eq!(state.sent, 0);
+            assert_eq!(state.generation, 2);
+        }
+        assert!(TestSocket::bind(local).is_err());
         session.stop();
         let replacement = Session::start(config, local.port(), loopback).unwrap();
         replacement.stop();
         TestSocket::bind(local).unwrap();
-        drop((first, second));
+        drop((first, second, third));
     }
 
     fn test_relay(home: SocketAddr) -> (SocketAddr, Arc<Mutex<State>>, impl FnOnce()) {
@@ -1021,10 +1129,9 @@ mod tests {
                     index: 0,
                     generation: 0,
                 };
-                let mut client = None;
                 tokio::select! {
                     _ = done => (),
-                    result = relay(&local, &binding, &shared, &mut client) => result.unwrap(),
+                    result = relay(&local, &binding, &shared) => result.unwrap(),
                 }
             });
         });
