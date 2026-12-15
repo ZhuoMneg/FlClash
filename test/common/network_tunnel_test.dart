@@ -8,11 +8,25 @@ void main() {
     pin: '0' * 64,
     token: 'test' * 10,
     privateKey: '${'A' * 43}=',
-    publicKey: '${'B' * 43}=',
+    publicKey: '${'B' * 42}A=',
     ip: '10.11.12.2',
     dns: '10.11.12.1',
     profileId: 7,
   );
+
+  test('Concord keys must be canonical Base64 encoding 32 bytes', () {
+    expect(isValidNetworkTunnelSettings(settings), isTrue);
+    for (final key in [
+      '${'B' * 43}=',
+      '\n${settings.publicKey}',
+      'not a key',
+    ]) {
+      expect(
+        isValidNetworkTunnelSettings(settings.copyWith(publicKey: key)),
+        isFalse,
+      );
+    }
+  });
 
   test('the relay follows the selected profile and enabled switch', () {
     expect(activeNetworkTunnel(settings, 7), settings);
@@ -20,15 +34,85 @@ void main() {
     expect(activeNetworkTunnel(settings.copyWith(enabled: false), 7), isNull);
   });
 
+  test('only disabling the extension removes the WG route', () {
+    final stopped = settings.copyWith(enabled: false);
+    expect(networkTunnelExtension(stopped, 7), stopped);
+    expect(networkTunnelExtension(stopped, 8), isNull);
+    expect(networkTunnelExtension(null, 7), isNull);
+    expect(
+      networkTunnelExtension(stopped.copyWith(extension: false), 7),
+      isNull,
+    );
+    expect(
+      activeNetworkTunnel(settings.copyWith(extension: false), 7),
+      isNotNull,
+    );
+  });
+
+  Map<String, dynamic> chained(Map<String, dynamic> group) => {
+    'proxies': [
+      {'name': 'Node', 'type': 'socks5', 'dialer-proxy': 'Via'},
+      {'name': 'Upstream', 'type': 'http'},
+    ],
+    'proxy-groups': [
+      {'name': 'Via', 'type': 'select', ...group},
+    ],
+  };
+
+  test('direct, missing, empty and recursive dialer groups are rejected', () {
+    for (final members in [
+      ['DIRECT', 'Upstream'],
+      ['Node'],
+      ['missing'],
+      <String>[],
+    ]) {
+      final raw = chained({'proxies': members});
+      expect(() => applyNetworkTunnel(raw, settings), throwsFormatException);
+      expect(raw.toString(), isNot(contains(settings.privateKey)));
+    }
+  });
+
+  test(
+    'a filtered dialer group still routes through its original upstream',
+    () {
+      for (final options in <Map<String, dynamic>>[
+        {'include-all': true, 'filter': r'^Upstream$'},
+        {'include-all-proxies': true, 'exclude-type': 'socks5'},
+        {'include-all': true, 'exclude-filter': r'^Node$`^Unused$'},
+        {
+          'proxies': ['Upstream', 'DIRECT'],
+          'exclude-filter': r'^DIRECT$',
+        },
+      ]) {
+        final raw = chained(options);
+        applyNetworkTunnel(raw, settings);
+        final nodes = raw['proxies'] as List;
+        expect(nodes.first['dialer-proxy'], 'Via');
+        expect(nodes[1]['dialer-proxy'], networkTunnelOutbound);
+      }
+    },
+  );
+
   test('adds the Concord peer and leaves existing outbound chains intact', () {
     final config = <String, dynamic>{
       'proxies': [
-        {'name': 'Hop', 'type': 'socks5'},
-        {'name': 'Chained', 'type': 'http', 'dialer-proxy': 'Hop'},
+        {'name': 'Hop', 'type': 'socks5', 'server': '192.0.2.2', 'port': 1080},
+        {
+          'name': 'Chained',
+          'type': 'http',
+          'server': '192.0.2.3',
+          'port': 8080,
+          'dialer-proxy': 'Hop',
+        },
         {'name': 'Direct', 'type': 'direct'},
       ],
       'proxy-groups': [
-        {'name': 'All', 'include-all': true, 'exclude-filter': r'^Old$'},
+        {
+          'name': 'All',
+          'type': 'select',
+          'include-all': true,
+          'exclude-filter': r'^Old$',
+        },
       ],
       'rules': ['MATCH,All'],
     };

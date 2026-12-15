@@ -9,7 +9,18 @@ const networkTunnelPort = 51832;
 NetworkTunnelSettings? activeNetworkTunnel(
   NetworkTunnelSettings? settings,
   int? profileId,
-) => settings != null && settings.enabled && settings.appliesTo(profileId) ? settings : null;
+) => settings != null && settings.enabled && settings.appliesTo(profileId)
+    ? settings
+    : null;
+
+// Turning off the relay alone must leave the subscription behind WG. Only
+// turning off the route extension restores the original outbound paths.
+NetworkTunnelSettings? networkTunnelExtension(
+  NetworkTunnelSettings? settings,
+  int? profileId,
+) => settings != null && settings.extension && settings.appliesTo(profileId)
+    ? settings
+    : null;
 
 void applyNetworkTunnel(
   Map<dynamic, dynamic> config,
@@ -34,11 +45,10 @@ void applyNetworkTunnel(
   }
   final directNames = {
     for (final proxy in proxies)
-      if (proxy['type'] == 'direct') proxy['name'],
+      if (_typeOf(proxy) == 'direct') proxy['name'],
   };
-  const passive = {'direct', 'reject', 'pass', 'dns', 'rematch'};
   for (final proxy in proxies) {
-    if (passive.contains(proxy['type'])) continue;
+    if (_passive.contains(_typeOf(proxy))) continue;
     final upstream = proxy['dialer-proxy'];
     if (upstream == null ||
         upstream == '' ||
@@ -48,6 +58,7 @@ void applyNetworkTunnel(
       proxy['dialer-proxy'] = networkTunnelOutbound;
     }
   }
+  _validateDialers(proxies, config['proxy-groups'] as List? ?? const []);
   config['proxies'] = [
     ...proxies,
     {
@@ -83,6 +94,85 @@ void applyNetworkTunnel(
     'IP-CIDR,127.0.0.1/32,DIRECT,no-resolve',
     ...(config['rules'] as List? ?? const []),
   ];
+}
+
+const _passive = {'direct', 'reject', 'pass', 'dns', 'rematch'};
+
+String? _typeOf(Map proxy) => (proxy['type'] as String?)?.toLowerCase();
+
+// Concord checks node-to-node cycles. A node can also dial through a group
+// whose selected member would bypass WG or lead straight back to that node.
+void _validateDialers(List<Map<String, dynamic>> proxies, List groups) {
+  final nodes = {for (final proxy in proxies) proxy['name'] as String: proxy};
+  final selectors = {
+    for (final group in groups.whereType<Map>())
+      if (group['name'] case final String name) name: group,
+  };
+  final visited = <String>{networkTunnelOutbound, 'REJECT', 'REJECT-DROP'};
+  final path = <String>{};
+
+  void visit(String name) {
+    if (visited.contains(name)) return;
+    if (!path.add(name)) {
+      throw const FormatException('Cycle in WireGuard dialer chain');
+    }
+    if (selectors[name] case final group?) {
+      final members = _dialerMembers(group, nodes);
+      if (members.isEmpty) {
+        throw const FormatException('Empty WireGuard dialer group');
+      }
+      for (final member in members) {
+        visit(member);
+      }
+    } else {
+      final node = nodes[name];
+      if (node == null ||
+          (_passive.contains(_typeOf(node)) && _typeOf(node) != 'reject')) {
+        throw const FormatException('Dialer chain does not lead to WireGuard');
+      }
+      if (_typeOf(node) != 'reject') visit(node['dialer-proxy'] as String);
+    }
+    path.remove(name);
+    visited.add(name);
+  }
+
+  for (final entry in nodes.entries) {
+    if (!_passive.contains(_typeOf(entry.value))) visit(entry.key);
+  }
+}
+
+Set<String> _dialerMembers(Map group, Map<String, Map<String, dynamic>> nodes) {
+  List<RegExp> filters(String key) {
+    final text = group[key] as String? ?? '';
+    if (text.isEmpty) return const [];
+    return [
+      for (final part in text.split('`'))
+        part.startsWith('(?i)')
+            ? RegExp(part.substring(4), caseSensitive: false)
+            : RegExp(part),
+    ];
+  }
+
+  final members = {...(group['proxies'] as List? ?? const []).cast<String>()};
+  if (group['include-all'] == true || group['include-all-proxies'] == true) {
+    final include = filters('filter');
+    members.addAll(
+      nodes.keys.where(
+        (name) =>
+            include.isEmpty || include.any((pattern) => pattern.hasMatch(name)),
+      ),
+    );
+  }
+  final exclude = filters('exclude-filter');
+  final types = (group['exclude-type'] as String? ?? '').toLowerCase().split(
+    '|',
+  );
+  members.removeWhere(
+    (name) =>
+        exclude.any((pattern) => pattern.hasMatch(name)) ||
+        (nodes[name] != null && types.contains(_typeOf(nodes[name]!))),
+  );
+  return members;
 }
 
 Map _excludeNetworkTunnel(Map group) {
@@ -207,8 +297,15 @@ bool isValidNetworkTunnelSettings(NetworkTunnelSettings value) {
 
   final pinPattern = RegExp(r'^[a-fA-F0-9]{64}$');
   final lineBreak = RegExp(r'[\r\n]');
-  final keyPattern = RegExp(r'^[A-Za-z0-9+/]{43}=$');
-  bool key(String text) => keyPattern.hasMatch(text);
+  bool key(String text) {
+    if (text.length != 44) return false;
+    try {
+      final bytes = base64Decode(text);
+      return bytes.length == 32 && base64Encode(bytes) == text;
+    } on FormatException {
+      return false;
+    }
+  }
 
   bool directory(String host, int port, String pin) =>
       publicHost(host) &&

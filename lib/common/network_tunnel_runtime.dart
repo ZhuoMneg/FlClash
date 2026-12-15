@@ -3,8 +3,6 @@ import 'dart:convert';
 import 'package:fl_clash/common/constant.dart';
 import 'package:rust_api/rust_api.dart' as native;
 
-final networkTunnelRuntime = NetworkTunnelRuntime();
-
 class NetworkTunnelRuntime {
   Future<void> configure(Map<String, dynamic> config) async {
     if (safeModeBuild) return;

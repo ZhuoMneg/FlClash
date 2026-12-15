@@ -27,11 +27,14 @@ class _SetupProfileBuilder {
     final defaultUA = globalState.packageInfo.ua;
     final isCustom = setupState.profileType == ProfileType.custom;
     final scriptContent = isCustom ? null : await setupState.script?.content;
-    final active = activeNetworkTunnel(inputs.networkTunnel, profileId);
-    final networkTunnel = active?.extension == true ? active : null;
-    final full = networkTunnel != null ||
+    final networkTunnel = networkTunnelExtension(
+      inputs.networkTunnel,
+      profileId,
+    );
+    final full =
+        networkTunnel != null ||
         (inputs.tailscale.enable &&
-        setupState.overrides.tailscaleDialerProxy != null);
+            setupState.overrides.tailscaleDialerProxy != null);
     if (full &&
         !isCustom &&
         (setupState.script != null && scriptContent == null ||

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/network_tunnel.dart';
+import 'package:fl_clash/common/network_tunnel_runtime.dart';
 import 'package:fl_clash/core/api/channels/ffi_channel.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/database/database.dart' as db;
@@ -18,6 +20,7 @@ import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/http.dart';
+import 'package:fl_clash/providers/network_tunnel.dart';
 import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/providers/tailnet.dart';
 import 'package:fl_clash/state.dart';
@@ -46,6 +49,21 @@ import '../helpers/test_profiles.dart';
 
 // restoreFile checks the file system before it refreshes, so its
 // failure tests need appPath to resolve to a real, writable directory.
+class _DirectoryRuntime extends NetworkTunnelRuntime {
+  final configs = <Map<String, dynamic>>[];
+  int stops = 0;
+
+  @override
+  Future<void> configure(Map<String, dynamic> config) async {
+    configs.add(config);
+  }
+
+  @override
+  Future<void> stop() async {
+    stops++;
+  }
+}
+
 class _Groups extends ProxyGroups {
   _Groups(this.groups);
   final List<ProxyGroup> groups;
@@ -5274,6 +5292,115 @@ void main() {
       setHosts(originalHosts);
       expect(await setupAction.applyProfile(), isTrue);
       verify(() => _applied(mocks.api)).called(3);
+    });
+
+    test(
+      'WG routes follow the subscription even with the relay stopped',
+      () async {
+        final profile = Profile.normal(label: 'WG fixture');
+        final key = base64Encode(List.filled(32, 17));
+        final tunnel = NetworkTunnelSettings(
+          profileId: profile.id,
+          host: '192.0.2.3',
+          pin: 'a' * 64,
+          privateKey: key,
+          publicKey: base64Encode(List.filled(32, 21)),
+          token: 't' * 48,
+          ip: '10.20.1.2',
+          dns: '10.20.1.1',
+        );
+        final core = coreMocks();
+        when(() => core.api.readConfig(any())).thenAnswer(
+          (_) async => const ConfigReadOutput(
+            config: {
+              'proxies': [
+                {
+                  'name': 'A',
+                  'type': 'socks5',
+                  'server': '192.0.2.5',
+                  'port': 1080,
+                },
+              ],
+              'rules': ['MATCH,A'],
+            },
+          ),
+        );
+        when(
+          () => core.api.inspectProfile(any()),
+        ).thenAnswer((_) async => _inspected());
+        when(
+          () => core.api.buildProfile(any(), any()),
+        ).thenAnswer((_) async => const TextOutput(text: 'proxies: []\n'));
+        final state = nullProfileSetupState.copyWith(profileId: profile.id);
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([profile])),
+            setupStateProvider.overrideWith((_, _) => state),
+            coreHandlerProvider.overrideWithValue(core.controller),
+            networkSettingProvider.overrideWithBuild(
+              (_, _) => NetworkProps(networkTunnel: tunnel),
+            ),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        final action = scoped.read(setupActionProvider.notifier);
+        final inputs = scoped.read(configInputsProvider);
+        for (final enabled in [true, false]) {
+          final result = await action.getProfile(
+            setupState: state,
+            inputs: inputs.copyWith(
+              networkTunnel: tunnel.copyWith(enabled: enabled),
+            ),
+          );
+          expect(result.base, isNull);
+          final proxies = loadYaml(result.yaml)['proxies'] as List;
+          expect(proxies.first['dialer-proxy'], networkTunnelOutbound);
+          expect(proxies.last['private-key'], key);
+          expect(proxies.last['peers'].single['port'], networkTunnelPort);
+          expect(result.yaml, isNot(contains(tunnel.token)));
+        }
+        final other = await action.getProfile(
+          setupState: state,
+          inputs: inputs.copyWith(
+            networkTunnel: tunnel.copyWith(profileId: profile.id + 1),
+          ),
+        );
+        expect(other.base, isNotNull);
+        expect(await action.getProfileWithId(profile.id), isNot(contains(key)));
+      },
+    );
+
+    test('stopping supersedes a delayed directory rollback', () async {
+      final runtime = _DirectoryRuntime();
+      final scoped = ProviderContainer(
+        overrides: [
+          networkTunnelProvider.overrideWith(
+            () => NetworkTunnelController(runtime: runtime),
+          ),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      final relay = scoped.read(networkTunnelProvider.notifier);
+      if (!relay.available) return;
+      const first = NetworkTunnelSettings(
+        host: '192.0.2.1',
+        privateKey: 'local-secret',
+        token: 'fixture',
+      );
+      final second = first.copyWith(host: '192.0.2.2');
+      await relay.use(first);
+      await relay.use(second);
+      await relay.restore(second, first);
+      expect(relay.running, first);
+      expect(
+        runtime.configs.singleWhere((c) => c['host'] == second.host),
+        isNot(contains('privateKey')),
+      );
+      await relay.use(second);
+      await Future.wait([relay.use(null), relay.restore(second, first)]);
+      expect(relay.running, isNull);
+      expect(runtime.stops, 1);
+      expect(runtime.configs, hasLength(4));
     });
 
     group('Tailscale upstream', () {

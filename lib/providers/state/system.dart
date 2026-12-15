@@ -71,8 +71,10 @@ ConfigInputs configInputs(Ref ref) {
     appendSystemDns: network.appendSystemDns,
     bypassPrivateRoute: network.bypassPrivateRoute,
     authentication: network.authentication,
-    networkTunnel: system.isWindows && !safeModeBuild && !ref.watch(safeModeProvider)
-        ? network.networkTunnel : null,
+    networkTunnel:
+        system.isWindows && !safeModeBuild && !ref.watch(safeModeProvider)
+        ? network.networkTunnel
+        : null,
     tailscale: ref.watch(tailscaleSettingProvider),
   );
 }

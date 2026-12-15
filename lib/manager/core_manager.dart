@@ -124,9 +124,11 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
         ref.read(proxiesActionProvider.notifier).closeGroupsFeed();
       }
       if (prev == CoreStatus.connected && next != CoreStatus.connected) {
-        unawaited(globalState.safeRun(
-          () => ref.read(networkTunnelProvider.notifier).use(null),
-        ));
+        unawaited(
+          globalState.safeRun(
+            () => ref.read(networkTunnelProvider.notifier).use(null),
+          ),
+        );
         ref.read(connectionBookProvider).clear();
         ref.read(requestsProvider.notifier).closeAll();
       }

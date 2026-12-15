@@ -387,6 +387,29 @@ void main() {
       expect(await testDatabase.iconSetsDao.query().get(), [oldSet]);
     });
 
+    test(
+      'backup omits directory secrets and restore preserves the local identity',
+      () async {
+        const local = NetworkTunnelSettings(
+          host: '192.0.2.1',
+          privateKey: 'fixture-private-key',
+          token: 'fixture-auth-token',
+          profileId: 7,
+        );
+        final container = buildContainer();
+        container
+            .read(networkSettingProvider.notifier)
+            .update((value) => value.copyWith(networkTunnel: local));
+        final path = await backupToKept(actionOf(container));
+        final zip = ZipDecoder().decodeBytes(await File(path).readAsBytes());
+        final config = utf8.decode(zip.findFile(configJsonName)!.content);
+        expect(config, isNot(contains(local.privateKey)));
+        expect(config, isNot(contains(local.token)));
+        await actionOf(container).restore(RestoreOption.all, (_) async => path);
+        expect(container.read(networkSettingProvider).networkTunnel, local);
+      },
+    );
+
     test('a settings archive skips module checks and file cleanup', () async {
       final archive = await archiveWith(
         config: const {
