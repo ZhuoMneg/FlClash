@@ -540,7 +540,7 @@ final class ConfigInputsProvider
   }
 }
 
-String _$configInputsHash() => r'08be0e5ac3b43ab403c4464c39746e7b1f4faf03';
+String _$configInputsHash() => r'9c6eacc621848d05ecec0c4afa01fef9658ca577';
 
 @ProviderFor(setupPatch)
 final setupPatchProvider = SetupPatchProvider._();

@@ -72,7 +72,25 @@ final class _DesktopRun extends _RunDispatch {
     Future<void> deliver() => _setup._listenerScheduler.run(() async {
       if (!wanted()) return;
       final listen = run.running && !suspended;
-      await _setup.setListening(listen);
+      final tunnel = _ref.read(networkTunnelProvider.notifier);
+      final previous = tunnel.running;
+      final desired = listen ? tunnel.selected : null;
+      if (desired != null && desired != previous) {
+        await tunnel.use(desired);
+        if (!wanted()) {
+          await tunnel.restore(desired, previous);
+          return;
+        }
+      }
+      try {
+        await _setup.setListening(listen);
+      } catch (_) {
+        if (desired != null && desired != previous) {
+          await globalState.safeRun(() => tunnel.restore(desired, previous));
+        }
+        rethrow;
+      }
+      if (desired == null && previous != null) await tunnel.use(null);
       if (listen) {
         run.phase = _DispatchPhase.sent;
       } else if (!run.running) {

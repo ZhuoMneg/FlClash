@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/mitm_module_file.dart';
 import 'package:fl_clash/common/mitm_network.dart';
+import 'package:fl_clash/common/network_tunnel.dart';
 import 'package:fl_clash/common/path.dart';
 import 'package:fl_clash/common/string.dart';
 import 'package:fl_clash/common/yaml.dart';
@@ -209,9 +210,13 @@ void _disableSystemEffects(Map config) {
   return (config: sanitized, ignoredInbounds: ignoredInbounds);
 }
 
-Future<RealProfile> makeRealProfileTask(MakeRealProfileState data) async {
-  return compute<MakeRealProfileState, RealProfile>(_makeRealProfileTask, data);
-}
+Future<RealProfile> makeRealProfileTask(
+  MakeRealProfileState data, {
+  NetworkTunnelSettings? networkTunnel,
+}) => compute((input) => _makeRealProfileTask(input.$1, input.$2), (
+  data,
+  networkTunnel,
+));
 
 void _applyControlAndInbound(
   Map<dynamic, dynamic> rawConfig,
@@ -512,7 +517,10 @@ void _applyRulesAndGroups(
   rawConfig['rules'] = rules;
 }
 
-Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
+Future<RealProfile> _makeRealProfileTask(
+  MakeRealProfileState data,
+  NetworkTunnelSettings? networkTunnel,
+) async {
   final rawConfig = Map.from(data.rawConfig);
   final os = data.os ?? Platform.operatingSystem;
   _applyControlAndInbound(rawConfig, data, os);
@@ -525,6 +533,9 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   }
   _applyRulesAndGroups(rawConfig, data);
   final via = _applyMesh(rawConfig, data);
+  if (!data.safeMode && networkTunnel != null) {
+    applyNetworkTunnel(rawConfig, networkTunnel);
+  }
   final yaml = await _encodeYaml(Map<String, dynamic>.from(rawConfig));
   return (
     yaml: yaml,

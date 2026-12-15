@@ -292,6 +292,8 @@ class _SetupConfigApplier {
     }
     final pushWatch = Stopwatch()..start();
     final inputs = _effectiveInputs(session);
+    final tunnel = _ref.read(networkTunnelProvider.notifier);
+    final desiredTunnel = activeNetworkTunnel(inputs.networkTunnel, profile?.id);
     // Recaptured so _start's catch can roll back after safeRun swallows it.
     (Object, StackTrace)? handoffFailure;
     // Rethrown once the progress ends, so it reaches the caller and not safeRun's banner.
@@ -310,9 +312,21 @@ class _SetupConfigApplier {
           return built;
         }, title: 'build profile');
         profileFailed = realProfile == null;
+        if (profileFailed && desiredTunnel != null) return;
+        final previousTunnel = tunnel.running;
+        Future<void> rollbackTunnel() async {
+          if (desiredTunnel != null && desiredTunnel != previousTunnel) {
+            await globalState.safeRun(
+              () => tunnel.restore(desiredTunnel, previousTunnel),
+            );
+          }
+        }
         final SetupParams setupParams;
         final AppliedConfig onceApplied;
         try {
+          if (desiredTunnel != null && _ref.read(runTimeProvider) != null && !_ref.read(suspendProvider)) {
+            await tunnel.use(desiredTunnel);
+          }
           setupParams = _ref
               .read(setupParamsProvider)
               .copyWith(base: realProfile?.base);
@@ -326,11 +340,13 @@ class _SetupConfigApplier {
           if (onceApplied case AppliedRunning(
             :final md5,
           ) when md5 == globalState.lastConfigMd5 && !force) {
+            if (desiredTunnel == null && previousTunnel != null) await tunnel.use(null);
             unchanged = onceApplied;
             return;
           }
           await _markUnknown();
         } catch (e, s) {
+          await rollbackTunnel();
           prepareFailure = (e, s);
           return;
         }
@@ -344,12 +360,14 @@ class _SetupConfigApplier {
             onUpdated: onUpdated,
           );
         } catch (e, s) {
+          await rollbackTunnel();
           setupFailed = true;
           if (preloadInvoke != null) {
             handoffFailure = (e, s);
           }
           rethrow;
         }
+        if (desiredTunnel == null && previousTunnel != null) await tunnel.use(null);
         await _recordApplied(onceApplied, onUpdated: onUpdated);
       },
       silence: true,

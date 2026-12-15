@@ -80,10 +80,14 @@ class BackupAction extends _$BackupAction {
       database.clashProvidersDao.query().get(),
       database.mitmModulesDao.query().get(),
     ).wait;
-    final configMap = ref
-        .read(configProvider)
-        .copyWith
-        .tailscale(authKey: '')
+    final config = ref.read(configProvider);
+    final configMap = config
+        .copyWith(
+          tailscale: config.tailscale.copyWith(authKey: ''),
+          networkProps: config.networkProps.copyWith(
+            networkTunnel: const NetworkTunnelSettings(),
+          ),
+        )
         .toJson();
     configMap['version'] = await preferences.getVersion();
     final archivePath = join(workDir, 'backup.zip');
@@ -113,6 +117,16 @@ class BackupAction extends _$BackupAction {
     String? stagingDirPath,
   }) async {
     final configMap = data.configMap;
+    final network = configMap?['networkProps'];
+    if (network case {
+      'networkTunnel': final Object tunnel,
+    } when option != RestoreOption.onlyProfiles) {
+      try {
+        decodeNetworkTunnelSettings(tunnel, allowEmpty: true);
+      } on FormatException {
+        throw const BackupException(BackupFailure.invalid);
+      }
+    }
     final config = option == RestoreOption.onlyProfiles || configMap == null
         ? null
         : Config.fromJson(configMap);
@@ -158,6 +172,11 @@ class BackupAction extends _$BackupAction {
         tailscale: config.tailscale.copyWith(
           authKey: ref.read(tailscaleSettingProvider).authKey,
         ),
+        networkProps: isNetworkTunnelEmpty(config.networkProps.networkTunnel)
+            ? config.networkProps.copyWith(
+                networkTunnel: ref.read(networkSettingProvider).networkTunnel,
+              )
+            : config.networkProps,
         vpnProps: config.vpnProps.copyWith(
           accessControlProps: accessControlProps,
         ),

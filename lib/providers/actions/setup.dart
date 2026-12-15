@@ -707,7 +707,8 @@ class SetupAction extends _$SetupAction
       final setupState = await ref.read(setupStateProvider(profileId).future);
       final res = await getProfile(
         setupState: setupState,
-        inputs: ref.read(configInputsProvider),
+        // The exported profile must never contain the local WG private key.
+        inputs: ref.read(configInputsProvider).copyWith(networkTunnel: null),
       );
       return switch (res.base) {
         final base? => await _core.buildProfile(base),

@@ -10,7 +10,9 @@ import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/mitm.dart';
+import 'package:fl_clash/providers/network_tunnel.dart';
 import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/state.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/banner.dart';
@@ -122,6 +124,9 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
         ref.read(proxiesActionProvider.notifier).closeGroupsFeed();
       }
       if (prev == CoreStatus.connected && next != CoreStatus.connected) {
+        unawaited(globalState.safeRun(
+          () => ref.read(networkTunnelProvider.notifier).use(null),
+        ));
         ref.read(connectionBookProvider).clear();
         ref.read(requestsProvider.notifier).closeAll();
       }
