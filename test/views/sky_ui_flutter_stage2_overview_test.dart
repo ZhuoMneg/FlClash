@@ -29,17 +29,15 @@ import '../helpers/app_paths.dart';
 
 class _MockCore extends Mock implements CoreHandlerInterface {}
 
+PackageInfo _emptyPackageInfo() =>
+    PackageInfo(appName: '', packageName: '', version: '', buildNumber: '');
+
 void _restorePackageInfo() {
   PackageInfo previous;
   try {
     previous = globalState.packageInfo;
   } catch (_) {
-    previous = PackageInfo(
-      appName: '',
-      packageName: '',
-      version: '',
-      buildNumber: '',
-    );
+    previous = _emptyPackageInfo();
   }
   addTearDown(() => globalState.packageInfo = previous);
 }
@@ -345,6 +343,8 @@ void main() {
 
   testWidgets('minimal provider scope falls back safely', (tester) async {
     await _prepare(tester);
+    _restorePackageInfo();
+    globalState.packageInfo = _emptyPackageInfo();
     await tester.pumpWidget(_host(const SkyNativeView()));
     await tester.pump();
     expect(find.byType(SkyOverviewPage), findsOneWidget);

@@ -516,7 +516,10 @@ void main() {
 
   testWidgets('bundled transparent brand SVG decodes', (tester) async {
     final size = await tester.runAsync(() async {
-      final picture = await vg.loadPicture(const SvgAssetLoader(_brandAsset), null);
+      final picture = await vg.loadPicture(
+        SvgAssetLoader(_brandAsset, assetBundle: PlatformAssetBundle()),
+        null,
+      );
       final size = picture.size;
       picture.picture.dispose();
       return size;
@@ -707,9 +710,7 @@ void main() {
     await tester.runAsync(() => _preferences());
     await tester.pumpWidget(
       _host(
-        const ProviderScope(
-          child: SkyNativeView(),
-        ),
+        ProviderScope(child: SkyNativeView(snapshotOverride: () => const {})),
       ),
     );
     await tester.pumpAndSettle();
