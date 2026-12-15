@@ -1,3 +1,6 @@
+@TestOn('vm')
+library;
+
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -18,8 +21,8 @@ import 'package:riverpod/riverpod.dart';
 
 import '../helpers/app_paths.dart';
 
-/// Real downloads over loopback: the test binding answers every request with a
-/// 400, so its override is lifted while a test runs.
+/// Run loopback downloads in their own VM isolate. Dio can retain another
+/// test's mock HTTP client even after the binding override is lifted.
 void main() {
   late HttpServer server;
   late Map<String, String> bodies;
