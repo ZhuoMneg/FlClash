@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:fl_clash/common/network_tunnel.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -1114,7 +1114,7 @@ class _TunnelImportFormState extends State<_TunnelImportForm> {
     final json = _controller.text.trim();
     try {
       if (json.isEmpty) throw const FormatException('请输入 JSON 配置');
-      jsonDecode(json);
+      decodeNetworkTunnelJson(json);
     } on FormatException catch (error) {
       setState(() => _error = error.message);
       return;

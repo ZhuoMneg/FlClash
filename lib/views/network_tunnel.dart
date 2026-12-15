@@ -102,11 +102,13 @@ class _NetworkTunnelViewState extends ConsumerState<NetworkTunnelView> {
       final file = await picker.pickerFile();
       if (file == null) return;
       final size = await file.length();
-      if (size == null || size == 0 || size > 65536) {
+      if (size == null || size == 0 || size > networkTunnelImportMaxBytes) {
         throw const FormatException();
       }
       final bytes = await file.readBytes();
-      if (bytes.length > 65536) throw const FormatException();
+      if (bytes.length > networkTunnelImportMaxBytes) {
+        throw const FormatException();
+      }
       final settings = parseNetworkTunnelImport(utf8.decode(bytes), profileId);
       if (!mounted) return;
       if (ref.read(currentProfileIdProvider) != profileId) {

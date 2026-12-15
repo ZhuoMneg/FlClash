@@ -3,10 +3,23 @@ import 'dart:io';
 
 import 'package:fl_clash/models/config.dart';
 
+const networkTunnelImportMaxBytes = 65536;
+
+Object? decodeNetworkTunnelJson(String text) {
+  if (text.length > networkTunnelImportMaxBytes ||
+      utf8.encode(text).length > networkTunnelImportMaxBytes) {
+    throw const FormatException('Invalid tunnel config');
+  }
+  try {
+    return jsonDecode(text);
+  } on FormatException catch (error) {
+    throw FormatException(error.message);
+  }
+}
+
 NetworkTunnelSettings parseNetworkTunnelImport(String text, int profileId) {
-  if (text.length > 65536) throw const FormatException('Invalid tunnel config');
   return decodeNetworkTunnelSettings(
-    jsonDecode(text),
+    decodeNetworkTunnelJson(text),
   ).copyWith(profileId: profileId, enabled: true, extension: true);
 }
 

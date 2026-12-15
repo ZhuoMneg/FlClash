@@ -159,6 +159,31 @@ void main() {
     }
   });
 
+  test('malformed tunnel JSON never travels with the exception', () {
+    const text = '{"privateKey":"test-marker",';
+    expect(
+      () => parseNetworkTunnelImport(text, 1),
+      throwsA(
+        isA<FormatException>()
+            .having((error) => error.source, 'source', isNull)
+            .having(
+              (error) => error.toString(),
+              'message',
+              isNot(contains('test-marker')),
+            ),
+      ),
+    );
+  });
+
+  test('pasted tunnel JSON follows the file limit in UTF-8 bytes', () {
+    final config = {...validConfig(), 'interface': '接口'};
+    final padding = 65536 - utf8.encode(jsonEncode(config)).length;
+    String input(int extra) =>
+        jsonEncode({...config, 'interface': '接口${'a' * (padding + extra)}'});
+    expect(parseNetworkTunnelImport(input(0), 1).enabled, isTrue);
+    expect(() => parseNetworkTunnelImport(input(1), 1), throwsFormatException);
+  });
+
   test('reject malformed imports without exposing their contents', () {
     for (final bad in [
       {'privateKey': 'invalid'},

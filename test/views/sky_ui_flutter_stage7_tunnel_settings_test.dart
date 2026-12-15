@@ -642,6 +642,11 @@ void main() {
         of: find.byKey(const ValueKey('sky-tunnel-json')),
         matching: find.byType(EditableText),
       );
+      final before = calls.length;
+      await tester.enterText(field, '{"privateKey":"test-marker",');
+      await _tap(tester, find.text('导入'));
+      expect(calls, hasLength(before));
+      expect(find.byKey(const ValueKey('sky-tunnel-json')), findsOneWidget);
       await tester.enterText(field, '{"localIp":"10.0.0.2"}');
       await _tap(tester, find.text('导入'));
       expect(calls.last.$1, 'tunnelImport');
