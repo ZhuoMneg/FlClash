@@ -115,6 +115,20 @@ void main() {
     }
   });
 
+  test('primary token bounds are inclusive UTF-8 byte counts', () {
+    NetworkTunnelSettings parse(String token) => parseNetworkTunnelImport(
+      jsonEncode({...validConfig(), 'token': token}),
+      1,
+    );
+
+    for (final token in ['é' * 20, 'é' * 256]) {
+      expect(parse(token).token, token);
+    }
+    for (final token in ['测' * 13, '测' * 171]) {
+      expect(() => parse(token), throwsFormatException);
+    }
+  });
+
   test('invalid JSON does not retain the original input', () {
     const source = '{"token":"test-marker",';
     expect(

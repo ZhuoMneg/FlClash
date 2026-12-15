@@ -76,9 +76,7 @@ NetworkTunnelSettings parseNetworkTunnelImport(String text, int profileId) {
       length >= 40 && length <= 512 && !text.contains(lineBreak);
 
   if (!directory(value.host, value.port, value.pin) ||
-      !token(value.token, value.token.length) ||
-      // The core limits the primary token to 512 UTF-8 bytes.
-      utf8.encode(value.token).length > 512 ||
+      !token(value.token, utf8.encode(value.token).length) ||
       value.fallbacks.any(
         (fallback) =>
             !directory(fallback.host, fallback.port, fallback.pin) ||
