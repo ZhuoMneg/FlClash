@@ -3,14 +3,17 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/core/api/dto.dart' show TextOutput;
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' show isWithin;
 import 'package:riverpod/riverpod.dart';
 
 import '../helpers/app_paths.dart';
+import '../helpers/core_mocks.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -154,8 +157,8 @@ void main() {
       addTearDown(server.close);
     });
 
-    void answerWithHeaderLines(List<String> headerLines) {
-      const body = 'proxies: []';
+    void answerWithHeaderLines(List<String> headerLines, {List<int>? bytes}) {
+      final body = bytes ?? utf8.encode('proxies: []');
       server.listen((socket) {
         socket.listen((_) {
           socket.write(
@@ -165,13 +168,102 @@ void main() {
               'Content-Length: ${body.length}',
               'Connection: close',
               '',
-              body,
+              '',
             ].join('\r\n'),
           );
+          socket.add(body);
           socket.close();
         });
       });
     }
+
+    Future<Profile> cachedProfile() async {
+      final profile = Profile.normal(url: 'http://127.0.0.1:${server.port}/sub')
+          .copyWith(
+            lastUpdateDate: DateTime.utc(2024),
+            subscriptionInfo: const SubscriptionInfo(total: 123),
+          );
+      await (await profile.file).safeWriteAsString('proxies: [saved]');
+      return profile;
+    }
+
+    final failsEmpty = throwsA(
+      isA<MessageException>().having(
+        (error) => error.message,
+        'message',
+        'Empty subscription response',
+      ),
+    );
+
+    for (final (name, body) in [
+      ('empty', <int>[]),
+      ('blank', utf8.encode(' \r\n\t')),
+      ('Unicode whitespace', utf8.encode('\ufeff\u3000')),
+      ('gzip', gzip.encode(utf8.encode(' \n'))),
+      ('zlib', zlib.encode(utf8.encode('\t'))),
+    ]) {
+      test('a $name response preserves the saved subscription', () async {
+        answerWithHeaderLines([
+          'subscription-userinfo: total=999',
+        ], bytes: body);
+        final profile = await cachedProfile();
+        await expectLater(
+          profile.refresh(
+            validate: (_, _) async => fail('empty input reached validation'),
+            accept: () => fail('empty input reached acceptance'),
+          ),
+          failsEmpty,
+        );
+        expect(await (await profile.file).readAsString(), 'proxies: [saved]');
+        expect(profile.lastUpdateDate, DateTime.utc(2024));
+        expect(profile.subscriptionInfo?.total, 123);
+      });
+    }
+
+    test('a blank decryption is rejected only for a download', () async {
+      final encrypted = utf8.encode(
+        '-----BEGIN AGE ENCRYPTED FILE-----\nYWdl\n',
+      );
+      answerWithHeaderLines([], bytes: encrypted);
+      final profile = (await cachedProfile()).copyWith(ageSecretKey: 'key');
+      final mocks = coreMocks();
+      when(
+        () => mocks.api.decryptConfig(any(), 'key'),
+      ).thenAnswer((_) async => const TextOutput(text: ' \t\n'));
+      await expectLater(
+        profile.refresh(
+          validate: mocks.controller.validateRemoteProfile,
+          accept: () => true,
+        ),
+        failsEmpty,
+      );
+      verifyNever(() => mocks.api.validateConfig(any()));
+      expect(await (await profile.file).readAsString(), 'proxies: [saved]');
+      when(() => mocks.api.validateConfig(any())).thenAnswer((_) async => []);
+      await profile.saveFile(
+        encrypted,
+        validate: mocks.controller.validateProfile,
+      );
+      expect(await (await profile.file).readAsString(), ' \t\n');
+    });
+
+    test('a valid download still needs acceptance after validation', () async {
+      answerWithHeaderLines([]);
+      final profile = await cachedProfile();
+      var validated = false;
+      final updated = await profile.refresh(
+        validate: (_, _) async {
+          validated = true;
+          return null;
+        },
+        accept: () {
+          expect(validated, isTrue);
+          return false;
+        },
+      );
+      expect(updated, isNull);
+      expect(await (await profile.file).readAsString(), 'proxies: [saved]');
+    });
 
     test('takes the first of repeated Content-Disposition and '
         'subscription-userinfo headers', () async {

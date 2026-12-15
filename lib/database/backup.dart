@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,6 +17,7 @@ enum BackupFailure { invalid, newerVersion, tooManyEntries, tooLarge }
 
 const maxBackupEntries = 4096;
 const maxBackupExtractedBytes = 512 * 1024 * 1024;
+const _maxConfigBytes = 16 * 1024 * 1024;
 
 final class BackupException implements Exception {
   final BackupFailure failure;
@@ -132,7 +134,8 @@ Future<void> writeBackupArchive({
   required String homeDirPath,
   required Iterable<String> entries,
 }) async {
-  final configJson = json.encode(configMap);
+  final configJson = utf8.encode(json.encode(configMap));
+  _checkConfigSize(configJson.length);
   final files = [(backupDatabaseName, File(databaseSnapshotPath))];
   for (final entry in entries) {
     final file = File(BackupEntries.resolve(homeDirPath, entry));
@@ -140,14 +143,14 @@ Future<void> writeBackupArchive({
       files.add((entry, file));
     }
   }
-  var bytes = utf8.encode(configJson).length;
+  var bytes = configJson.length;
   for (final (_, file) in files) {
     bytes += await file.length();
   }
   _checkBackupLimits(entries: files.length + 1, bytes: bytes);
   final encoder = ZipFileEncoder()..create(archivePath);
   try {
-    encoder.addArchiveFile(ArchiveFile.string(configJsonName, configJson));
+    encoder.addArchiveFile(ArchiveFile.bytes(configJsonName, configJson));
     for (final (entry, file) in files) {
       await encoder.addFile(file, entry);
     }
@@ -160,8 +163,14 @@ void _checkBackupLimits({required int entries, required int bytes}) {
   if (entries > maxBackupEntries) {
     throw const BackupException(BackupFailure.tooManyEntries);
   }
-  if (bytes > maxBackupExtractedBytes) {
+  if (bytes < 0 || bytes > maxBackupExtractedBytes) {
     throw const BackupException(BackupFailure.tooLarge);
+  }
+}
+
+void _checkConfigSize(int bytes) {
+  if (bytes > _maxConfigBytes) {
+    throw const BackupException(BackupFailure.invalid);
   }
 }
 
@@ -173,20 +182,8 @@ Future<MigrationData> readBackupArchive({
   required String stagingDirPath,
   bool includeIconSets = true,
 }) async {
-  await _extract(archivePath, stagingDirPath);
-  final configFile = File(join(stagingDirPath, configJsonName));
-  if (!await configFile.exists()) {
-    throw const BackupException(BackupFailure.invalid);
-  }
-  final configMap = _decodeConfig(await configFile.readAsString());
-  final version = configMap.containsKey('version') ? configMap['version'] : 0;
-  if (version is! int || version < 0) {
-    throw const BackupException(BackupFailure.invalid);
-  }
-  if (version > Migration.currentVersion) {
-    throw const BackupException(BackupFailure.newerVersion);
-  }
-  if (version == 0) {
+  final configMap = await _extract(archivePath, stagingDirPath);
+  if ((configMap['version'] ?? 0) == 0) {
     return migrateLegacyConfig(
       configMap: configMap,
       sourcePath: stagingDirPath,
@@ -232,36 +229,55 @@ Future<MigrationData> readBackupArchive({
   }
 }
 
-Future<void> _extract(String archivePath, String stagingDirPath) async {
+Future<Map<String, Object?>> _extract(
+  String archivePath,
+  String stagingDirPath,
+) async {
   await Directory(stagingDirPath).create(recursive: true);
   final input = InputFileStream(archivePath);
   try {
-    final Archive archive;
-    try {
-      archive = ZipDecoder().decodeStream(input);
-    } on Exception {
-      throw const BackupException(BackupFailure.invalid);
-    }
-    final files = archive.files.where((file) => file.isFile);
-    _checkBackupLimits(
-      entries: archive.files.length,
-      bytes: files.fold(0, (sum, file) => sum + file.size),
+    final files = LinkedHashMap<String, ArchiveFile>(
+      equals: context.equals,
+      hashCode: context.hash,
     );
-    for (final file in files) {
-      final outPath = _stagedEntryPath(stagingDirPath, file.name);
-      if (outPath == null) {
-        continue;
-      }
+    var entries = 0;
+    var bytes = 0;
+    // Archive.files keeps only the last entry for each name.
+    ZipDecoder().decodeStream(
+      input,
+      throwOnError: true,
+      callback: (file) {
+        if (file.size < 0) throw const BackupException(BackupFailure.invalid);
+        entries++;
+        if (file.isFile) bytes += file.size;
+        _checkBackupLimits(entries: entries, bytes: bytes);
+        if (!file.isFile) return;
+        final path = _stagedEntryPath(stagingDirPath, file.name);
+        if (path == null) return;
+        if (files.containsKey(path)) {
+          throw const BackupException(BackupFailure.invalid);
+        }
+        files[path] = file;
+      },
+    );
+    final config = files.remove(join(stagingDirPath, configJsonName));
+    if (config == null) throw const BackupException(BackupFailure.invalid);
+    _checkConfigSize(config.size);
+    final buffer = OutputMemoryStream(size: config.size);
+    config.writeContent(_DeclaredSizeOutput(buffer, config.size));
+    final configMap = _decodeConfig(buffer.getBytes());
+    for (final MapEntry(key: outPath, value: file) in files.entries) {
       await Directory(dirname(outPath)).create(recursive: true);
       final output = _DeclaredSizeOutput(OutputFileStream(outPath), file.size);
       try {
         file.writeContent(output);
-      } on FormatException {
-        throw const BackupException(BackupFailure.invalid);
       } finally {
         await output.close();
       }
     }
+    return configMap;
+  } on FormatException {
+    throw const BackupException(BackupFailure.invalid);
   } finally {
     await input.close();
   }
@@ -347,15 +363,17 @@ String? _stagedEntryPath(String stagingDirPath, String name) {
   return outPath;
 }
 
-Map<String, Object?> _decodeConfig(String source) {
-  final Object? decoded;
-  try {
-    decoded = json.decode(source);
-  } on FormatException {
-    throw const BackupException(BackupFailure.invalid);
-  }
+Map<String, Object?> _decodeConfig(List<int> source) {
+  final decoded = json.decode(utf8.decode(source));
   if (decoded is! Map<String, Object?>) {
     throw const BackupException(BackupFailure.invalid);
+  }
+  final version = decoded.containsKey('version') ? decoded['version'] : 0;
+  if (version is! int || version < 0) {
+    throw const BackupException(BackupFailure.invalid);
+  }
+  if (version > Migration.currentVersion) {
+    throw const BackupException(BackupFailure.newerVersion);
   }
   return decoded;
 }

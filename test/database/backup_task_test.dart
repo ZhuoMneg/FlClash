@@ -573,11 +573,14 @@ void main() {
       return archivePath;
     }
 
-    Future<String> zipOf(Map<String, List<int>> files) async {
+    Future<String> zipOf(Map<String, List<int>> files, {String? repeat}) async {
       final archivePath = join(root.path, 'archive', '$uniqueId.zip');
       final encoder = ZipFileEncoder()..create(archivePath);
       for (final MapEntry(:key, :value) in files.entries) {
         encoder.addArchiveFile(ArchiveFile.bytes(key, value));
+        if (key == repeat) {
+          encoder.addArchiveFile(ArchiveFile.bytes(key, value));
+        }
       }
       await encoder.close();
       return archivePath;
@@ -754,7 +757,83 @@ void main() {
       final archivePath = await zipOf({'unrelated.txt': utf8.encode('x')});
 
       await expectLater(restore(archivePath), failsWith(BackupFailure.invalid));
+      expect(staging.listSync(), isEmpty);
     });
+
+    test('malformed UTF-8 is reported as an invalid backup', () async {
+      final archivePath = await zipOf({
+        configJsonName: [0xff, 0xfe],
+      });
+      await expectLater(restore(archivePath), failsWith(BackupFailure.invalid));
+    });
+
+    test('a repeated zip name is rejected before any writes', () async {
+      final archivePath = await zipOf({
+        configJsonName: utf8.encode('{"version":1}'),
+        'profiles/1.yaml': [1],
+      }, repeat: 'profiles/1.yaml');
+      await expectLater(restore(archivePath), failsWith(BackupFailure.invalid));
+      expect(staging.listSync(), isEmpty);
+    });
+
+    test('two names with the same staged path are rejected', () async {
+      final archivePath = await zipOf({
+        configJsonName: utf8.encode('{"version":1}'),
+        'profiles/1.yaml': [1],
+        'profiles/./1.yaml': [2],
+      });
+      await expectLater(restore(archivePath), failsWith(BackupFailure.invalid));
+      expect(staging.listSync(), isEmpty);
+    });
+
+    test('config aliases follow filesystem case rules', () async {
+      final archivePath = await zipOf({
+        configJsonName: utf8.encode('{"version":1}'),
+        configJsonName.toUpperCase(): utf8.encode('{}'),
+      });
+      if (Platform.isWindows) {
+        await expectLater(
+          restore(archivePath),
+          failsWith(BackupFailure.invalid),
+        );
+      } else {
+        expect((await restore(archivePath)).configMap?['version'], 1);
+      }
+    });
+
+    test(
+      'the 16 MiB config limit counts UTF-8 bytes in both directions',
+      () async {
+        await seedDatabase();
+        final config = {'version': 1, 'value': '中' * (6 * 1024 * 1024)};
+        await expectLater(
+          backup(configMap: config),
+          failsWith(BackupFailure.invalid),
+        );
+        final archivePath = await zipOf({
+          configJsonName: utf8.encode(json.encode(config)),
+        });
+        await expectLater(
+          restore(archivePath),
+          failsWith(BackupFailure.invalid),
+        );
+        expect(staging.listSync(), isEmpty);
+      },
+    );
+
+    for (final version in [null, -1, '1']) {
+      test('an invalid version ($version) leaves files unexpanded', () async {
+        final archivePath = await zipOf({
+          'profiles/1.yaml': [1],
+          configJsonName: utf8.encode(json.encode({'version': version})),
+        });
+        await expectLater(
+          restore(archivePath),
+          failsWith(BackupFailure.invalid),
+        );
+        expect(staging.listSync(), isEmpty);
+      });
+    }
 
     test('a file that is not a zip archive is rejected', () async {
       final archivePath = writeFile(
@@ -767,6 +846,7 @@ void main() {
 
     test('a config from a newer data version is rejected', () async {
       final archivePath = await zipOf({
+        'profiles/1.yaml': [1],
         configJsonName: utf8.encode(
           json.encode({'version': Migration.currentVersion + 1}),
         ),
@@ -776,6 +856,7 @@ void main() {
         restore(archivePath),
         failsWith(BackupFailure.newerVersion),
       );
+      expect(staging.listSync(), isEmpty);
     });
 
     test('a database from a newer schema is rejected', () async {

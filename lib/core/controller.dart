@@ -78,17 +78,27 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
 
   /// An age-encrypted config is rewritten in place into its plaintext, and a
   /// share-link list into a config of its proxies.
-  Future<String?> validateProfile(
-    String path, [
-    String ageSecretKey = '',
-  ]) async {
+  Future<String?> validateProfile(String path, [String ageSecretKey = '']) =>
+      _validateProfile(path, ageSecretKey, remote: false);
+
+  Future<String?> validateRemoteProfile(String path, String ageSecretKey) =>
+      _validateProfile(path, ageSecretKey, remote: true);
+
+  Future<String?> _validateProfile(
+    String path,
+    String ageSecretKey, {
+    required bool remote,
+  }) async {
     final file = File(path);
     if (await file.isAgeEncrypted) {
       if (ageSecretKey.isEmpty) {
         throw const AgeSecretKeyRequiredException();
       }
-      final plain = await api.decryptConfig(path, ageSecretKey);
-      await file.safeWriteAsString(plain.text ?? '');
+      final text = (await api.decryptConfig(path, ageSecretKey)).text ?? '';
+      if (remote && text.trim().isEmpty) {
+        return emptySubscriptionMessage;
+      }
+      await file.safeWriteAsString(text);
     }
     final issue = await _firstIssue(path);
     if (issue == null) {
