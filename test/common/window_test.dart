@@ -97,8 +97,10 @@ void main() {
     expect(first, isNull);
     expect(second, 0.5);
     expect(
-      fake.calls.where((call) => call.method == 'isEffectSupported'),
-      hasLength(Platform.isWindows ? 4 : 3),
+      fake.calls
+          .where((call) => call.method == 'isEffectSupported')
+          .map((call) => call.arguments['effect']),
+      Platform.isWindows ? ['mica', 'blur', 'mica'] : ['glass', 'blur', 'glass'],
     );
     expect(fake.calls.last.arguments['effect'], isNot('none'));
   });
