@@ -1,7 +1,8 @@
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'sources.dart';
 
 const _uiRoots = [
   'lib/ui',
@@ -41,7 +42,7 @@ void main() {
         if (entity is! File || !entity.path.endsWith('.dart')) {
           continue;
         }
-        final relative = p.relative(entity.path);
+        final relative = repositoryPath(entity.path);
         if (_isGenerated(relative)) {
           continue;
         }

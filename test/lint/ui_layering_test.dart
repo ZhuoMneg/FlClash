@@ -1,7 +1,8 @@
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'sources.dart';
 
 const _stateManagement = [
   'flutter_riverpod',
@@ -14,14 +15,6 @@ final _directive = RegExp(
   r'''^\s*(?:import|export|part)\s+['"]([^'"]+)['"]''',
   multiLine: true,
 );
-
-String _resolve(String uri, String from) {
-  if (uri.startsWith('package:fl_clash/')) {
-    return 'lib/${uri.substring('package:fl_clash/'.length)}';
-  }
-  if (uri.startsWith('dart:') || uri.startsWith('package:')) return uri;
-  return p.normalize(p.join(p.dirname(from), uri));
-}
 
 bool _isStateManagement(String uri) =>
     _stateManagement.any((package) => uri.startsWith('package:$package/'));
@@ -42,7 +35,7 @@ List<String>? _escape(String root) {
     final file = File(current);
     if (!file.existsSync()) continue;
     for (final match in _directive.allMatches(file.readAsStringSync())) {
-      final next = _resolve(match.group(1)!, current);
+      final next = resolveRepositoryImport(match.group(1)!, current);
       if (!seen.add(next)) continue;
       parents[next] = current;
       if (!_staysInUi(next) || _isStateManagement(next)) {
@@ -67,7 +60,7 @@ void main() {
     final offenders = <String>[];
     for (final entity in directory.listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final chain = _escape(p.relative(entity.path));
+      final chain = _escape(repositoryPath(entity.path));
       if (chain != null) offenders.add(chain.join(' -> '));
     }
     expect(
