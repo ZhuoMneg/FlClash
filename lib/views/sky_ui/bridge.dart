@@ -60,7 +60,7 @@ class SkyUiBridge {
   (int?, DateTime, int)? _ipv6File;
   bool? _runningIpv6;
 
-  static final _logUrl = RegExp(r'https?://[^\s",)\]]+');
+  static final _logUrl = RegExp(r'https?://[^\s"<>]+', caseSensitive: false);
   static final _ruleSeparators = RegExp(r'[,\r\n]');
   static const _tunnelOutbound = '__HOME_ROUTER_WG__';
   static const _builtInTargets = {'DIRECT', 'REJECT'};
@@ -306,10 +306,7 @@ class SkyUiBridge {
               'lv': item.logLevel.name == 'warning'
                   ? 'warn'
                   : item.logLevel.name,
-              'msg': item.payload.replaceAllMapped(
-                _logUrl,
-                (match) => _publicAddress(match[0]!),
-              ),
+              'msg': publicLogMessage(item.payload),
             },
       ],
       'tunnel': _tunnelSnapshot(network.networkTunnel, profileId, coreStatus),
@@ -462,9 +459,15 @@ class SkyUiBridge {
     };
   }
 
-  String _publicAddress(String value) {
+  @visibleForTesting
+  static String publicLogMessage(String message) =>
+      message.replaceAllMapped(_logUrl, (match) => _publicAddress(match[0]!));
+
+  static String _publicAddress(String value) {
     final url = Uri.tryParse(value);
-    if (url == null || !url.hasAuthority) return value;
+    if (url == null || !url.hasAuthority || url.host.isEmpty) {
+      return value.contains('://') ? '…' : value;
+    }
     return Uri(
       scheme: url.scheme,
       host: url.host,

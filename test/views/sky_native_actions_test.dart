@@ -7,6 +7,33 @@ import 'package:fl_clash/views/sky_ui/flutter/sky_native_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Sky logs retain URL origins without subscription details', () {
+    const redact = SkyUiBridge.publicLogMessage;
+    expect(
+      redact('read https://name:pass@example.org:8443/sub?key=private failed'),
+      'read https://example.org:8443 failed',
+    );
+    expect(
+      redact('GET HTTPS://[2001:db8::2]:8443/sub?key=private'),
+      'GET https://[2001:db8::2]:8443',
+    );
+    expect(redact('resolver 192.0.2.1:53'), 'resolver 192.0.2.1:53');
+  });
+
+  test('Sky logs omit malformed URLs and tokens after punctuation', () {
+    for (final url in [
+      'https://[2001:db8::1]/private',
+      'https://example.org:bad/private',
+      'https://example.org/a,b)/private',
+      'https:///private',
+    ]) {
+      expect(
+        SkyUiBridge.publicLogMessage('GET $url failed'),
+        isNot(contains('private')),
+      );
+    }
+  });
+
   test('script changes apply only to the active supported profile', () {
     var profile = const Profile(id: 1, autoUpdateDuration: Duration.zero, scriptId: 3);
     var active = 1;
