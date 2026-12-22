@@ -45,6 +45,23 @@ void main() {
     expect(_products(rewritten), _products(source));
   });
 
+  test('the app generator preserves the custom desktop and tray artwork', () {
+    final paths = iconProducts(source).map((product) => product.path);
+    expect(
+      paths,
+      contains('android/service/src/main/res/drawable/ic_service.xml'),
+    );
+    expect(
+      paths.where(
+        (path) =>
+            path.startsWith('assets/') ||
+            path.startsWith('assets_source/') ||
+            path.startsWith('windows/'),
+      ),
+      isEmpty,
+    );
+  });
+
   test('the running gradient lands in tray files of any layout', () {
     const glyphs = [
       'assets_source/images/icon/glyph.svg',
@@ -58,7 +75,9 @@ void main() {
     };
     for (final MapEntry(key: layout, value: lay) in layouts.entries) {
       String read(String path) {
-        final text = File(path).readAsStringSync();
+        final text = glyphs.contains(path)
+            ? '<svg><defs>\n<linearGradient id="fill" x1="55.78"/>\n</defs></svg>'
+            : File(path).readAsStringSync();
         if (![...glyphs, service].contains(path)) return text;
         final stale = lay(
           text
@@ -70,7 +89,11 @@ void main() {
       }
 
       final products = {
-        for (final product in iconProducts(source, read: read))
+        for (final product in iconProducts(
+          source,
+          read: read,
+          includeDesktop: true,
+        ))
           if (product is TextProduct) product.path: product.text,
       };
       for (final path in glyphs) {

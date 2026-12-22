@@ -1,4 +1,5 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/network_tunnel.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/custom_proxy_names.dart';
 import 'package:fl_clash/models/models.dart';
@@ -37,6 +38,7 @@ void selectGroupProxy(
 /// are the local proxies already.
 bool _isAddableToLocal(Proxy proxy, {required bool isCustomProfile}) {
   return (proxy.providerName != null || !isCustomProfile) &&
+      proxy.name != networkTunnelOutbound &&
       !reservedCustomProxyNames.contains(proxy.name) &&
       GroupTypeExtension.getGroupType(proxy.type) == null;
 }

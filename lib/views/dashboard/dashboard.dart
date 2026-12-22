@@ -41,17 +41,131 @@ enum _Layout {
   }
 }
 
-class DashboardView extends ConsumerStatefulWidget {
+class DashboardView extends StatelessWidget {
   const DashboardView({super.key, this.platform});
+
+  static Widget windowsWidgets() =>
+      const _DashboardWidgets(platform: SupportPlatform.Windows);
 
   /// The host's platform when null.
   final SupportPlatform? platform;
 
   @override
-  ConsumerState<DashboardView> createState() => _DashboardViewState();
+  Widget build(BuildContext context) {
+    final platform = this.platform ?? SupportPlatform.currentPlatform;
+    return platform == SupportPlatform.Windows
+        ? const _WindowsOverview()
+        : _DashboardWidgets(platform: platform);
+  }
 }
 
-class _DashboardViewState extends ConsumerState<DashboardView> {
+class _WindowsOverview extends ConsumerWidget {
+  const _WindowsOverview();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scale = math.max(1.0, MediaQuery.textScalerOf(context).scale(1));
+    final gap = cardSpacingOf(context, ref.watch(viewModeProvider));
+    final l = context.appLocalizations;
+    return Scaffold(
+      backgroundColor: DashboardColors.of(context).page,
+      title: l.dashboard,
+      statusActions: const [LiveStatusButton()],
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final room = constraints.biggest / scale;
+          final density = DashboardDensity.of(room);
+          return DashboardDensityScope(
+            density: density.isDesktop ? density : DashboardDensity.compact,
+            scale: scale,
+            child: _OverviewCards(
+              columns: dashboardColumnsOf(room.width),
+              gap: gap,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _OverviewCards extends StatelessWidget {
+  const _OverviewCards({required this.columns, required this.gap});
+
+  final int columns;
+  final double gap;
+
+  @override
+  Widget build(BuildContext context) {
+    final heights = DashboardRowHeights.of(context);
+    final base = _desktopPaddingOf(context);
+    final width = _maxColumnWidth * DashboardDensityScope.scaleOf(context);
+    const status = StatusCard(style: StatusCardStyle.classic);
+    final switches = Column(
+      spacing: gap,
+      children: const [
+        Expanded(child: NetworkTakeoverTile(TakeoverSwitch.systemProxy)),
+        Expanded(child: NetworkTakeoverTile(TakeoverSwitch.tun)),
+      ],
+    );
+    Widget row(double height, List<Widget> children) => SizedBox(
+      height: height,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: gap,
+        children: [
+          for (final child in children)
+            Expanded(child: RepaintBoundary(child: child)),
+        ],
+      ),
+    );
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: base.copyWith(bottom: 24 + context.bottomInset),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: width * columns + gap * (columns - 1),
+          ),
+          child: Column(
+            spacing: gap,
+            children: [
+              if (columns == 2) ...[
+                row(heights.top, const [status]),
+                row(heights.control * 2 + gap, [
+                  const TrafficOverviewCard(),
+                  switches,
+                ]),
+                row(heights.control, const [OutboundModeBar()]),
+                row(heights.control, const [NetworkTunnelTile()]),
+              ] else ...[
+                row(heights.top, [
+                  status,
+                  row(heights.top, [const TrafficOverviewCard(), switches]),
+                ]),
+                row(heights.control, const [
+                  OutboundModeBar(),
+                  NetworkTunnelTile(),
+                ]),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashboardWidgets extends ConsumerStatefulWidget {
+  const _DashboardWidgets({required this.platform});
+
+  final SupportPlatform platform;
+
+  @override
+  ConsumerState<_DashboardWidgets> createState() => _DashboardWidgetsState();
+}
+
+class _DashboardWidgetsState extends ConsumerState<_DashboardWidgets> {
   /// The layout being edited: turning to another ends the edit.
   _Layout? _editing;
   final _cardKeys = <DashboardWidget, GlobalKey>{};
@@ -78,7 +192,7 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
 
   @override
   Widget build(BuildContext context) {
-    final platform = widget.platform ?? SupportPlatform.currentPlatform;
+    final platform = widget.platform;
     final viewSize = ref.watch(viewSizeProvider);
     final sideWidth = ref.watch(sideWidthProvider);
     final scale = math.max(1.0, MediaQuery.textScalerOf(context).scale(1));
@@ -92,7 +206,9 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
     final appLocalizations = context.appLocalizations;
     return Scaffold(
       backgroundColor: DashboardColors.of(context).page,
-      title: appLocalizations.dashboard,
+      title: platform == SupportPlatform.Windows
+          ? appLocalizations.dashboardWidgetsTitle
+          : appLocalizations.dashboard,
       statusActions: [if (!editing) const LiveStatusButton()],
       confirmationAction: editing
           ? IconButtonData(

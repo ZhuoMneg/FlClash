@@ -1,13 +1,17 @@
 import 'package:fl_clash/common/app_ports.dart';
+import 'package:fl_clash/common/system.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/ui/icons/app_glyphs.dart';
+import 'package:fl_clash/views/network_tunnel.dart';
 import 'package:fl_clash/views/profiles/edit.dart';
 import 'package:fl_clash/views/views.dart';
 import 'package:flutter/widgets.dart' show BuildContext;
 
 class Navigation implements NavigationPort {
   static Navigation? _instance;
+
+  final bool isWindows;
 
   @override
   List<NavigationItem> getItems({
@@ -30,7 +34,7 @@ class Navigation implements NavigationPort {
         label: PageLabel.dashboard,
         builder: (_) => const DashboardView(),
       ),
-      if (capturing) requests,
+      if (!isWindows && capturing) requests,
       NavigationItem(
         glyph: AppGlyphs.proxies,
         label: PageLabel.proxies,
@@ -39,12 +43,13 @@ class Navigation implements NavigationPort {
             ? [NavigationItemMode.mobile, NavigationItemMode.desktop]
             : [],
       ),
+      if (isWindows) requests,
       NavigationItem(
         glyph: AppGlyphs.profiles,
         label: PageLabel.profiles,
         builder: (_) => const ProfilesView(),
       ),
-      if (!capturing) requests,
+      if (!isWindows && !capturing) requests,
       NavigationItem(
         glyph: AppGlyphs.resources,
         label: PageLabel.resources,
@@ -55,18 +60,27 @@ class Navigation implements NavigationPort {
         glyph: AppGlyphs.logs,
         label: PageLabel.logs,
         builder: (_) => const LogsView(),
-        modes: openLogs
-            ? [NavigationItemMode.desktop, NavigationItemMode.more]
-            : [],
+        modes: [
+          if (openLogs && !isWindows) NavigationItemMode.desktop,
+          if (openLogs) NavigationItemMode.more,
+        ],
       ),
       NavigationItem(
         glyph: AppGlyphs.dataUsage,
         label: PageLabel.usage,
         builder: (_) => const UsageView(),
-        modes: trafficStatistics
-            ? [NavigationItemMode.desktop, NavigationItemMode.more]
-            : [NavigationItemMode.more],
+        modes: [
+          if (trafficStatistics && !isWindows) NavigationItemMode.desktop,
+          NavigationItemMode.more,
+        ],
       ),
+      if (isWindows)
+        NavigationItem(
+          glyph: AppGlyphs.networkTunnel,
+          label: PageLabel.networkTunnel,
+          builder: (_) => const NetworkTunnelView(),
+          modes: [NavigationItemMode.desktop],
+        ),
       NavigationItem(
         glyph: AppGlyphs.tools,
         label: PageLabel.tools,
@@ -80,10 +94,10 @@ class Navigation implements NavigationPort {
   Future<void> editProfile(BuildContext context, Profile profile) =>
       showEditProfile(context, profile);
 
-  Navigation._internal();
+  const Navigation.forPlatform({required this.isWindows});
 
   factory Navigation() {
-    _instance ??= Navigation._internal();
+    _instance ??= Navigation.forPlatform(isWindows: system.isWindows);
     return _instance!;
   }
 }

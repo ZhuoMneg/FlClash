@@ -16,6 +16,7 @@ import 'api/ipc.dart';
 import 'api/launch.dart';
 import 'api/link.dart';
 import 'api/network.dart';
+import 'api/network_tunnel.dart';
 import 'api/proxy.dart';
 import 'api/tray.dart';
 import 'api/wifi.dart';

@@ -195,6 +195,7 @@ abstract class ConfigInputs with _$ConfigInputs {
     required bool bypassPrivateRoute,
     required AuthenticationProps authentication,
     required Tailscale tailscale,
+    NetworkTunnelSettings? networkTunnel,
   }) = _ConfigInputs;
 }
 

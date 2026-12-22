@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/network_tunnel.dart';
 import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/core/tunnel_recipe.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/custom_profile_issues.dart';
 import 'package:fl_clash/models/models.dart';
@@ -29,6 +31,38 @@ class SetupProfileBuilder {
     required ConfigInputs inputs,
   }) async {
     final recipe = await recipeOf(setupState: setupState, inputs: inputs);
+    final extension = networkTunnelExtension(
+      inputs.networkTunnel,
+      setupState.profileId,
+    );
+    if (extension != null) {
+      final original = await _core().previewProfile(recipe, document: true);
+      final anchor = await appPath.getProfileSourcePath(emptySourceName);
+      final listening =
+          _ref.read(runTimeProvider) != null && !_ref.read(suspendProvider);
+      final runtime = await makeTunnelRecipe(
+        original,
+        listening ? extension : extension.copyWith(enabled: false),
+        anchor,
+      );
+      final file = File(anchor);
+      if (!await file.exists()) {
+        await file.writeAsStringAtomically(tunnelAnchor);
+      }
+      final checked = await _core().previewProfile(runtime);
+      if (checked.digest == null) {
+        throw const FormatException('Invalid WireGuard profile');
+      }
+      return (
+        recipe: runtime,
+        digest: checked.digest,
+        counts: (
+          groups: checked.proxyGroups.length,
+          proxies: checked.proxies.length,
+          rules: checked.rules,
+        ),
+      );
+    }
     final ProfilePreview preview;
     try {
       preview = await _core().previewProfile(recipe);

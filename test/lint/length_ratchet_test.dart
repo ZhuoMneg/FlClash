@@ -33,10 +33,12 @@ List<File> _dartSourceFiles() {
     for (final entity in sourceEntities())
       if (entity is File &&
           entity.path.endsWith('.dart') &&
-          !_isGeneratedDart(p.relative(entity.path)))
+          !_isGeneratedDart(repositoryPath(entity.path)))
         entity,
   ];
-  files.sort((a, b) => p.relative(a.path).compareTo(p.relative(b.path)));
+  files.sort(
+    (a, b) => repositoryPath(a.path).compareTo(repositoryPath(b.path)),
+  );
   return files;
 }
 
@@ -63,7 +65,7 @@ List<File> _kotlinSourceFiles() {
     for (final entity in dir.listSync(followLinks: false)) {
       if (entity is Directory) {
         final name = p.basename(entity.path);
-        final relative = p.relative(entity.path);
+        final relative = repositoryPath(entity.path);
         if (_prunedAndroidDirs.contains(name) || relative == 'android/tests') {
           continue;
         }
@@ -73,7 +75,9 @@ List<File> _kotlinSourceFiles() {
       }
     }
   }
-  files.sort((a, b) => p.relative(a.path).compareTo(p.relative(b.path)));
+  files.sort(
+    (a, b) => repositoryPath(a.path).compareTo(repositoryPath(b.path)),
+  );
   return files;
 }
 
@@ -228,7 +232,7 @@ Map<String, int> _measureFiles() {
     ..._kotlinSourceFiles(),
     ..._testFiles(),
   ]) {
-    counts[p.relative(file.path)] = _countLines(file.readAsStringSync());
+    counts[repositoryPath(file.path)] = _countLines(file.readAsStringSync());
   }
   return counts;
 }
@@ -237,7 +241,7 @@ Map<String, int> _measureFunctions() {
   final counts = <String, int>{};
   final features = FeatureSet.latestLanguageVersion();
   for (final file in _dartSourceFiles()) {
-    final relative = p.relative(file.path);
+    final relative = repositoryPath(file.path);
     final result = parseString(
       content: file.readAsStringSync(),
       path: relative,

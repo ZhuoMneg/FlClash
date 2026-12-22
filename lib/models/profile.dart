@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,6 +10,8 @@ import 'clash_config.dart';
 
 part 'generated/profile.freezed.dart';
 part 'generated/profile.g.dart';
+
+const emptySubscriptionMessage = 'Empty subscription response';
 
 /// Why the config at the path cannot be used, or null.
 typedef ValidateConfig =
@@ -174,6 +177,12 @@ extension ProfileExtension on Profile {
     bool Function()? accept,
   ) async {
     final response = await request.getFileResponseForUrl(url);
+    final bytes = decompressUnlabeled(response.data ?? Uint8List(0));
+    // A printable ASCII byte rules out whitespace without decoding a large profile.
+    if (!bytes.any((byte) => byte > 0x20 && byte < 0x7f) &&
+        utf8.decode(bytes, allowMalformed: true).trim().isEmpty) {
+      throw const MessageException(emptySubscriptionMessage);
+    }
     final disposition = response.headers.firstValue('content-disposition');
     final userinfo = response.headers.firstValue('subscription-userinfo');
     return copyWith(
@@ -182,11 +191,7 @@ extension ProfileExtension on Profile {
         defaultLabel,
       ]),
       subscriptionInfo: SubscriptionInfo.formHString(userinfo),
-    )._saveFile(
-      decompressUnlabeled(response.data ?? Uint8List(0)),
-      validate: validate,
-      accept: accept,
-    );
+    )._saveFile(bytes, validate: validate, accept: accept);
   }
 
   /// [onWrite] runs once [bytes] are valid, as the last thing before they

@@ -7,6 +7,9 @@ class ProfilesAction extends _$ProfilesAction {
   Future<String?> _validateProfile(String path, String key) =>
       _core.validateProfile(path, key);
 
+  Future<String?> _validateRemoteProfile(String path, String key) =>
+      _core.validateRemoteProfile(path, key);
+
   @override
   void build() {}
 
@@ -184,7 +187,7 @@ class ProfilesAction extends _$ProfilesAction {
       if (ifMissing && await (await profile.file).exists()) return null;
       if (!isCurrent()) return null;
       final updated = await profile.refresh(
-        validate: _validateProfile,
+        validate: _validateRemoteProfile,
         accept: isCurrent,
       );
       final latest = ref.read(profilesProvider).getProfile(profile.id);
@@ -461,7 +464,7 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<Profile> _download(Profile profile) =>
-      profile.update(validate: _validateProfile);
+      profile.update(validate: _validateRemoteProfile);
 
   Future<Profile> _withAgeSecretKey(
     Profile profile,

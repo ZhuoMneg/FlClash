@@ -111,7 +111,27 @@ class SetupAction extends _$SetupAction
     Future<void> deliver() => _runs.listener.run(() async {
       if (!wanted()) return;
       final listen = run.running && !suspended;
-      await setListening(listen);
+      final tunnel = ref.read(networkTunnelProvider.notifier);
+      final previous = tunnel.running;
+      final desired = listen ? tunnel.selected : null;
+      if (desired != null && desired != previous) {
+        await tunnel.use(desired);
+        if (!wanted()) {
+          await tunnel.restore(desired, previous);
+          return;
+        }
+      }
+      try {
+        await setListening(listen);
+      } catch (_) {
+        if (desired != null && desired != previous) {
+          await globalState.safeRun(() => tunnel.restore(desired, previous));
+        }
+        rethrow;
+      }
+      if (desired == null && wanted()) {
+        await tunnel.use(null);
+      }
       if (listen) {
         run.phase = DispatchPhase.sent;
       } else if (!run.running) {
@@ -271,7 +291,14 @@ class SetupAction extends _$SetupAction
       task.target = request;
       return Future.value(true);
     }
-    if (initialize) return _initialize(_prepare(request));
+    if (initialize ||
+        networkTunnelExtension(
+              ref.read(configInputsProvider).networkTunnel,
+              ref.read(currentProfileIdProvider),
+            ) !=
+            null) {
+      return _initialize(_prepare(request));
+    }
     return _start(request);
   }
 
@@ -461,6 +488,16 @@ class SetupAction extends _$SetupAction
         return;
       }
       try {
+        if (_endsWithCore &&
+            !ref.read(suspendProvider) &&
+            networkTunnelExtension(
+                  ref.read(configInputsProvider).networkTunnel,
+                  ref.read(currentProfileIdProvider),
+                ) !=
+                null) {
+          if (_runs.preparing == null) await _initialize(_prepare(latest));
+          return;
+        }
         await _send(latest, policy: true);
       } catch (error) {
         if (!_isUnanswered(error)) {
@@ -568,7 +605,9 @@ class SetupAction extends _$SetupAction
       (silence) {
         final force = _pendingForceApply;
         _pendingForceApply = false;
-        applyProfile(silence: silence, force: force);
+        return globalState.safeRun(
+          () => applyProfile(silence: silence, force: force),
+        );
       },
       args: [silence],
       duration: Duration(
@@ -704,12 +743,12 @@ class SetupAction extends _$SetupAction
     }
   }
 
-  /// The whole config the profile's recipe makes, as the Core would run it.
+  /// Public previews exclude runtime credentials and the private tunnel patch.
   Future<String> getProfileWithId(int profileId) async {
     try {
       final recipe = await _profileBuilder.recipeOf(
         setupState: await ref.read(setupStateProvider(profileId).future),
-        inputs: ref.read(configInputsProvider),
+        inputs: ref.read(configInputsProvider).copyWith(networkTunnel: null),
       );
       final preview = await _core.previewProfile(recipe, document: true);
       return preview.document ?? '';

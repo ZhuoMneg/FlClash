@@ -8,6 +8,8 @@ mod hotkey;
 mod ipc;
 mod launch;
 mod network;
+#[cfg(windows)]
+mod network_tunnel;
 mod proxy;
 mod tray;
 mod wifi;

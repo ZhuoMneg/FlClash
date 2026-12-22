@@ -2,13 +2,24 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/network_tunnel.dart';
 import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/core/tunnel_recipe.dart';
+import 'package:fl_clash/providers/network_tunnel.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/actions/setup_profile.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+typedef _PushPlan = ({
+  AppliedConfig applied,
+  CoreOptions options,
+  TailscaleInbound inbound,
+  HostSettings host,
+  bool skip,
+});
 
 sealed class SetupResult {
   const SetupResult();
@@ -83,6 +94,7 @@ class SetupConfigApplier {
     required bool Function(DesktopCoreSession? session) admitsTun,
     required BuildProfileFn buildProfile,
     required Profile? Function() recoverMissing,
+    this.validateTunnel = validateTunnelRecipe,
   }) : _readRef = ref,
        _core = core,
        _admit = admit,
@@ -95,6 +107,7 @@ class SetupConfigApplier {
   final Future<SetupAdmission> Function(CoreRestart? restart) _admit;
   final bool Function(DesktopCoreSession? session) _admitsTun;
   final BuildProfileFn _buildProfile;
+  final Future<void> Function(Recipe) validateTunnel;
   final Profile? Function() _recoverMissing;
 
   var lastPushDuration = Duration.zero;
@@ -125,7 +138,7 @@ class SetupConfigApplier {
       AppliedRunning(:final built) => built.inputs,
       _ => null,
     };
-    if (applied == null) {
+    if (applied == null || _pushedTo != _core().session) {
       return false;
     }
     final profileId = _ref.read(currentProfileIdProvider);
@@ -207,11 +220,10 @@ class SetupConfigApplier {
   _pushToCore({
     required Profile? profile,
     required _Build build,
-    required CoreOptions options,
-    required TailscaleInbound tailscaleInbound,
-    required HostSettings host,
+    required _PushPlan plan,
     required DesktopCoreSession? session,
     required void Function() keep,
+    required bool protected,
     required Future<void> Function()? preloadInvoke,
     required FutureOr Function() onUpdated,
   }) async {
@@ -239,12 +251,23 @@ class SetupConfigApplier {
       final pushed = await _core().setupConfig(
         profile: source,
         selection: _ref.read(selectedMapProvider),
-        options: options,
-        host: host,
-        tailscaleInbound: tailscaleInbound,
+        options: plan.options,
+        host: plan.host,
+        tailscaleInbound: plan.inbound,
         generation: session?.connectionGeneration,
-        preloadInvoke: preloadInvoke,
+        preloadInvoke: protected ? null : preloadInvoke,
       );
+      if (protected && build is _Built) {
+        checkTunnelResult(pushed.result, build.profile.digest);
+        if (preloadInvoke != null) {
+          try {
+            await preloadInvoke();
+          } catch (e, s) {
+            outcome = ApplyOutcome.applied;
+            return (result: pushed.result, preloadFailure: (e, s));
+          }
+        }
+      }
       outcome = build is _Unbuilt
           ? ApplyOutcome.rejected
           : ApplyOutcome.applied;
@@ -370,6 +393,80 @@ class SetupConfigApplier {
     _ => applied,
   };
 
+  Future<_PushPlan?> _preparePush({
+    required _Build build,
+    required ConfigInputs inputs,
+    required bool force,
+    required bool protected,
+    required int? profileId,
+    required DesktopCoreSession? session,
+  }) async {
+    final tunnel = _ref.read(networkTunnelProvider.notifier);
+    final previous = tunnel.running;
+    final desired = activeNetworkTunnel(inputs.networkTunnel, profileId);
+    final options = _ref.read(coreOptionsProvider);
+    final tailscaleInbound = switch (build) {
+      _Built() => inputs.tailscale.openInbound(
+        developerBuild: _ref.read(isDeveloperBuildProvider),
+      ),
+      _Unbuilt() => const TailscaleInbound(),
+    };
+    final host = hostSettingsOf(
+      _ref.read(patchClashConfigProvider),
+      credential: _ref.read(hostCredentialProvider),
+      developerBuild: _ref.read(isDeveloperBuildProvider),
+    );
+    final onceApplied = _appliedOf(
+      build,
+      inputs: inputs,
+      options: options,
+      tailscaleInbound: tailscaleInbound,
+      host: host,
+    );
+    final skip =
+        onceApplied is AppliedRunning &&
+        !force &&
+        session == _pushedTo &&
+        canSkipApply(globalState.appliedConfig, onceApplied.key);
+    if (protected && !skip && build is _Built) {
+      await validateTunnel(build.profile.recipe);
+    }
+    bool current() =>
+        _ref.read(currentProfileIdProvider) == profileId &&
+        _ref.read(configInputsProvider).networkTunnel == inputs.networkTunnel &&
+        session == _core().session;
+    if ((protected || desired != null || previous != null) && !current()) {
+      return null;
+    }
+    if (desired != null &&
+        _ref.read(runTimeProvider) != null &&
+        !_ref.read(suspendProvider)) {
+      await tunnel.use(desired);
+      if (!current() ||
+          _ref.read(runTimeProvider) == null ||
+          _ref.read(suspendProvider)) {
+        await tunnel.restore(
+          desired,
+          _ref.read(runTimeProvider) == null || _ref.read(suspendProvider)
+              ? null
+              : previous,
+        );
+        return null;
+      }
+    }
+
+    if (skip && desired == null && previous != null) {
+      await tunnel.restore(previous, null);
+    }
+    return (
+      applied: onceApplied,
+      options: options,
+      inbound: tailscaleInbound,
+      host: host,
+      skip: skip,
+    );
+  }
+
   Future<SetupResult> apply({
     bool force = false,
     bool silence = false,
@@ -389,6 +486,10 @@ class SetupConfigApplier {
     }
     final pushWatch = Stopwatch()..start();
     final inputs = _effectiveInputs(session);
+    final tunnel = _ref.read(networkTunnelProvider.notifier);
+    final desired = activeNetworkTunnel(inputs.networkTunnel, profile?.id);
+    final protected =
+        networkTunnelExtension(inputs.networkTunnel, profile?.id) != null;
     // Recaptured so _start's catch can roll back after safeRun swallows it.
     (Object, StackTrace)? handoffFailure;
     // Rethrown once the progress ends, so it reaches the caller and not safeRun's banner.
@@ -400,38 +501,26 @@ class SetupConfigApplier {
       () async {
         final build = await _build(profile, inputs);
         profileFailed = build is _Unbuilt;
-        final CoreOptions options;
-        final TailscaleInbound tailscaleInbound;
-        final HostSettings host;
-        final AppliedConfig onceApplied;
-        final void Function() keep;
+        if (profileFailed && protected) return;
+        final previous = tunnel.running;
+        final _PushPlan? plan;
         try {
-          options = _ref.read(coreOptionsProvider);
-          tailscaleInbound = switch (build) {
-            _Built() => inputs.tailscale.openInbound(
-              developerBuild: _ref.read(isDeveloperBuildProvider),
-            ),
-            _Unbuilt() => const TailscaleInbound(),
-          };
-          host = hostSettingsOf(
-            _ref.read(patchClashConfigProvider),
-            credential: _ref.read(hostCredentialProvider),
-            developerBuild: _ref.read(isDeveloperBuildProvider),
-          );
-          onceApplied = _appliedOf(
-            build,
+          plan = await _preparePush(
+            build: build,
             inputs: inputs,
-            options: options,
-            tailscaleInbound: tailscaleInbound,
-            host: host,
+            force: force,
+            protected: protected,
+            profileId: profile?.id,
+            session: session,
           );
-          if (onceApplied case AppliedRunning(
-            :final key,
-          ) when !force && canSkipApply(globalState.appliedConfig, key)) {
-            unchanged = onceApplied;
+          if (plan == null) {
+            profileFailed = true;
             return;
           }
-          keep = _markUnknown(session);
+          if (plan.skip) {
+            unchanged = plan.applied;
+            return;
+          }
         } catch (e, s) {
           prepareFailure = (e, s);
           return;
@@ -442,15 +531,19 @@ class SetupConfigApplier {
           pushed = await _pushToCore(
             profile: profile,
             build: build,
-            options: options,
-            tailscaleInbound: tailscaleInbound,
-            host: host,
+            plan: plan,
             session: session,
-            keep: keep,
+            keep: _markUnknown(session),
+            protected: protected,
             preloadInvoke: preloadInvoke,
             onUpdated: onUpdated,
           );
         } catch (e, s) {
+          if (globalState.appliedConfig is AppliedFallback) {
+            await globalState.safeRun(() => tunnel.use(null));
+          } else if (desired != null && previous != desired) {
+            await globalState.safeRun(() => tunnel.restore(desired, previous));
+          }
           setupFailed = true;
           if (preloadInvoke != null) {
             handoffFailure = (e, s);
@@ -459,9 +552,12 @@ class SetupConfigApplier {
         }
         // Kept first: what runs after the apply may fail and end the closure.
         handoffFailure = pushed.preloadFailure;
+        if (desired == null && previous != null) {
+          await tunnel.restore(previous, null);
+        }
         _reportIgnoredInbounds(profile?.id, pushed.result.compose?.inbounds);
         await _recordApplied(
-          _pushedOf(onceApplied, build, inputs, pushed.result),
+          _pushedOf(plan.applied, build, inputs, pushed.result),
           onUpdated: onUpdated,
         );
       },

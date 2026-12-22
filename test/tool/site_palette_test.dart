@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/color.dart';
 import 'package:prism_ui/color_scheme.dart';
 
+// The upstream site offers vermilion before the custom desktop palette.
+const _siteSeeds = [0xFFF04D13, ...defaultPrimaryColors];
+
 const _accents = [
   'vermilion',
   'blue',
@@ -52,7 +55,7 @@ Map<String, Color> _fixedRoles(ColorScheme scheme) => {
 };
 
 ColorScheme _scheme(int index, Brightness brightness) => seededColorScheme(
-  seedColor: Color(defaultPrimaryColors[index]),
+  seedColor: Color(_siteSeeds[index]),
   brightness: brightness,
   style: ColorStyle.vivid,
 );

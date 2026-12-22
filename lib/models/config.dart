@@ -9,6 +9,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 part 'generated/config.freezed.dart';
 part 'generated/config.g.dart';
+part 'network_tunnel.dart';
 
 const defaultBypassDomain = [
   '*zhihu.com',
@@ -515,6 +516,7 @@ abstract class NetworkProps with _$NetworkProps {
     @Default(true) bool bypassPrivateRoute,
     @Default(false) bool appendSystemDns,
     @Default(defaultAuthenticationProps) AuthenticationProps authentication,
+    @Default(NetworkTunnelSettings()) NetworkTunnelSettings networkTunnel,
   }) = _NetworkProps;
 
   factory NetworkProps.fromJson(Map<String, Object?>? json) =>

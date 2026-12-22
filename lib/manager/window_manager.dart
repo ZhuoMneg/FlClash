@@ -488,19 +488,15 @@ class _WindowHeaderState extends ConsumerState<WindowHeader> {
 
   @override
   Widget build(BuildContext context) {
-    final backdropOpacity = ref.watch(isMobileViewProvider)
-        ? null
-        : ref.watch(windowBlurProvider);
+    final title = appTitle(developerBuild: ref.watch(isDeveloperBuildProvider));
     return WindowHeaderBar(
       height: kHeaderHeight,
-      backdropOpacity: backdropOpacity,
       onDragStart: desktopWindow.startDragging,
       onActionsWidthChanged: desktopWindow.setCaptionButtonsWidth,
       // `native` answers title-bar double clicks on macOS by the system setting.
       onDoubleTap: system.isMacOS ? null : caption.toggleMaximized,
-      title: system.isMacOS
-          ? Text(appTitle(developerBuild: ref.watch(isDeveloperBuildProvider)))
-          : null,
+      title: system.isMacOS ? Text(title) : null,
+      leading: system.isMacOS ? null : WindowHeaderBrand(title: title),
       actions: system.isMacOS
           ? null
           : WindowHeaderActions(
@@ -516,6 +512,27 @@ class _WindowHeaderState extends ConsumerState<WindowHeader> {
   }
 }
 
+class WindowHeaderBrand extends StatelessWidget {
+  const WindowHeaderBrand({super.key, this.title = appName});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 8,
+    children: [
+      Image.asset('assets/images/icon.png', width: 17, height: 17),
+      Text(
+        title,
+        style: AppTextStyle.caption1
+            .of(context)
+            .copyWith(color: context.colorScheme.onSurfaceVariant),
+      ),
+    ],
+  );
+}
+
 class WindowHeaderBar extends StatelessWidget {
   const WindowHeaderBar({
     super.key,
@@ -525,6 +542,7 @@ class WindowHeaderBar extends StatelessWidget {
     this.onDoubleTap,
     this.backdropOpacity,
     this.title,
+    this.leading,
     this.actions,
   });
 
@@ -534,6 +552,7 @@ class WindowHeaderBar extends StatelessWidget {
   final VoidCallback? onDoubleTap;
   final double? backdropOpacity;
   final Widget? title;
+  final Widget? leading;
   final Widget? actions;
 
   @override
@@ -542,7 +561,9 @@ class WindowHeaderBar extends StatelessWidget {
     final backdropOpacity = this.backdropOpacity;
     return Surface(
       color: backdropOpacity != null ? Colors.transparent : colorScheme.surface,
-      shape: Border(bottom: Divider.createBorderSide(context)),
+      shape: colorScheme.brightness == Brightness.dark
+          ? Border(bottom: Divider.createBorderSide(context))
+          : null,
       child: SizedBox(
         height: height,
         child: Stack(
@@ -556,13 +577,20 @@ class WindowHeaderBar extends StatelessWidget {
                 onDoubleTap: onDoubleTap,
                 child: ColoredBox(
                   color: backdropOpacity != null
-                      ? colorScheme.chromeSurface.withValues(
+                      ? colorScheme.appChromeSurface.withValues(
                           alpha: backdropOpacity,
                         )
-                      : colorScheme.chromeSurface,
+                      : colorScheme.appChromeSurface,
                 ),
               ),
             ),
+            if (leading != null)
+              PositionedDirectional(
+                top: 0,
+                bottom: 0,
+                start: 16,
+                child: IgnorePointer(child: leading),
+              ),
             if (title != null)
               Positioned.fill(
                 child: IgnorePointer(child: Center(child: title)),

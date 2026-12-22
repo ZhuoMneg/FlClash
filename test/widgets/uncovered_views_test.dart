@@ -219,16 +219,35 @@ void main() {
     expect(find.byType(PopupMenu), findsNothing);
   });
 
-  testWidgets('about view renders version and link sections', (tester) async {
-    final container = containerFor(tester);
-
+  Future<ProviderContainer> pumpAbout(
+    WidgetTester tester, {
+    SupportPlatform platform = SupportPlatform.MacOS,
+    Size size = const Size(1400, 2000),
+  }) async {
+    final container = containerFor(tester, size: size);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(child: AboutView()),
+        child: TestApp(child: AboutView(platform: platform)),
       ),
     );
     await tester.pump();
+    return container;
+  }
+
+  testWidgets(
+    'Windows About points at the fork and hides upstream update controls',
+    (tester) async {
+      await pumpAbout(tester, platform: SupportPlatform.Windows);
+      expect(find.textContaining('ZhuoMneg/FlClash'), findsOneWidget);
+      expect(find.text(currentAppLocalizations.autoCheckUpdate), findsNothing);
+      expect(find.text(currentAppLocalizations.updateChannel), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('about view renders version and link sections', (tester) async {
+    final container = await pumpAbout(tester, size: const Size(1400, 1000));
 
     expect(find.byType(AboutView), findsOneWidget);
     expect(find.text('Telegram'), findsOneWidget);
@@ -268,18 +287,6 @@ void main() {
   });
 
   group('about view update check', () {
-    Future<ProviderContainer> pumpAbout(WidgetTester tester) async {
-      final container = containerFor(tester, size: const Size(1400, 2000));
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: const TestApp(child: AboutView()),
-        ),
-      );
-      await tester.pump();
-      return container;
-    }
-
     testWidgets('spins while any check runs and only then', (tester) async {
       final container = await pumpAbout(tester);
 
@@ -350,14 +357,7 @@ void main() {
   testWidgets('about view sets updates between the hero and more', (
     tester,
   ) async {
-    final container = containerFor(tester, size: const Size(1400, 2000));
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const TestApp(child: AboutView()),
-      ),
-    );
-    await tester.pump();
+    final container = await pumpAbout(tester);
     final l10n = currentAppLocalizations;
     final hero = find.byWidgetPredicate(
       (widget) => widget.runtimeType.toString() == '_AboutHero',
@@ -407,19 +407,12 @@ void main() {
   testWidgets('about view shows progress while checking for updates', (
     tester,
   ) async {
-    final container = containerFor(tester);
     final originalAdapter = request.dio.httpClientAdapter;
     addTearDown(() => request.dio.httpClientAdapter = originalAdapter);
     final adapter = _PendingAdapter();
     request.dio.httpClientAdapter = adapter;
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const TestApp(child: AboutView()),
-      ),
-    );
-    await tester.pump();
+    await pumpAbout(tester, size: const Size(1400, 1000));
     expect(tester.widget<LoadingBar>(find.byType(LoadingBar)).active, isFalse);
 
     await tester.tap(find.text('Check for updates'));

@@ -5,7 +5,6 @@ import 'dart:typed_data';
 
 import 'package:xml/xml.dart';
 
-import 'generate_status_icons.dart' as status_icons;
 import 'src/icons/ico.dart';
 
 const _source = 'assets_source/images/icon/app.svg';
@@ -94,7 +93,6 @@ Future<void> main() async {
   } finally {
     await temp.delete(recursive: true);
   }
-  await status_icons.main();
 }
 
 /// A file the generator writes.
@@ -124,25 +122,28 @@ final class IcoProduct extends IconProduct {
 }
 
 /// Every file drawn from the app.svg [source], in the order they are written.
-/// The running gradient goes into the tray files as [read] returns them.
+/// Main maintains its desktop artwork and tray variants separately.
 List<IconProduct> iconProducts(
   String source, {
   String Function(String path) read = _read,
+  bool includeDesktop = false,
 }) {
   final icon = _AppIcon.parse(source);
   return [
-    ImageProduct(
-      'assets/images/icon.png',
-      icon.document(1024, 1024, icon.bare(1024)),
-    ),
-    for (final path in [
-      'assets/images/icon.ico',
-      'windows/runner/resources/app_icon.ico',
-    ])
-      IcoProduct(path, {
-        for (final size in icoSizes)
-          size: icon.document(size, size, icon.bare(size.toDouble())),
-      }),
+    if (includeDesktop) ...[
+      ImageProduct(
+        'assets/images/icon.png',
+        icon.document(1024, 1024, icon.bare(1024)),
+      ),
+      for (final path in [
+        'assets/images/icon.ico',
+        'windows/runner/resources/app_icon.ico',
+      ])
+        IcoProduct(path, {
+          for (final size in icoSizes)
+            size: icon.document(size, size, icon.bare(size.toDouble())),
+        }),
+    ],
     ..._macIconProducts(icon),
     ImageProduct(
       'site/icon.png',
@@ -208,7 +209,7 @@ List<IconProduct> iconProducts(
         '${icon.art(96, 73.5, 89.5)}',
       ),
     ),
-    ..._runningGradientProducts(icon, read),
+    ..._runningGradientProducts(icon, read, includeDesktop: includeDesktop),
   ];
 }
 
@@ -305,11 +306,12 @@ String _read(String path) => File(path).readAsStringSync();
 
 List<IconProduct> _runningGradientProducts(
   _AppIcon icon,
-  String Function(String path) read,
-) {
+  String Function(String path) read, {
+  required bool includeDesktop,
+}) {
   final base = icon.runningGradient;
   return [
-    for (final path in _runningGlyphs)
+    for (final path in includeDesktop ? _runningGlyphs : const <String>[])
       TextProduct(
         path,
         _replaceGradients(

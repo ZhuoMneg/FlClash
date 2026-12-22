@@ -67,9 +67,9 @@ final class UpdateReady extends UpdateDownload {
 @visibleForTesting
 SelfUpdateAsset? Function() resolveSelfUpdateAsset = () => selfUpdateAssetFor(
   Abi.current(),
-  replaceable: system.isWindows
-      ? isInstalledWindowsBuild
-      : macosAppUpdate?.canReplace ?? false,
+  // Windows uses branch-specific artifacts. Installing an upstream asset
+  // would replace the custom UI and the WG directory integration.
+  replaceable: macosAppUpdate?.canReplace ?? false,
 );
 
 final MacosAppUpdate? macosAppUpdate = switch (system.isMacOS
@@ -155,11 +155,6 @@ Future<void> clearUpdateDownloads() async {
       logLevel: LogLevel.warning,
     );
   }
-}
-
-// Inno Setup writes unins000.exe beside the app; the portable zip has none.
-bool get isInstalledWindowsBuild {
-  return File(join(appPath.executableDirPath, 'unins000.exe')).existsSync();
 }
 
 // inno_setup.iss waits for `updatefrom` to exit, then relaunches the app.

@@ -69,7 +69,7 @@ Map<String, String> innoVariables(
       'exe',
       'ChineseSimplified.isl',
     ),
-    'ARCH': context.arch == ReleaseArch.arm64 ? 'arm64' : 'x64',
+    'ARCH': context.arch == ReleaseArch.arm64 ? 'arm64' : 'x64os',
   };
 }
 

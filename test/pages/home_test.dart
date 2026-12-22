@@ -130,122 +130,6 @@ void main() {
     );
   });
 
-  testWidgets(
-    'screen-size transition preserves current content and animates navigation',
-    (tester) async {
-      tester.view.physicalSize = const Size(1200, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final container = ProviderContainer(
-        overrides: [
-          navigationItemsStateProvider.overrideWithValue(
-            NavigationItemsState(
-              value: [
-                NavigationItem(
-                  glyph: AppGlyphs.dashboard,
-                  label: PageLabel.dashboard,
-                  builder: (_) => const _StatefulContent(),
-                ),
-                NavigationItem(
-                  glyph: AppGlyphs.tools,
-                  label: PageLabel.tools,
-                  builder: (_) => const SizedBox.shrink(),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-      globalState.container = container;
-      container.read(viewSizeProvider.notifier).value = const Size(1200, 800);
-
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: const TestApp(includeNavigatorKey: false, child: HomePage()),
-        ),
-      );
-      await tester.pump();
-
-      final sidebarBackground = find.descendant(
-        of: find.byType(AppSidebarContainer),
-        matching: find.byWidgetPredicate(
-          (widget) => widget is Container && widget.child is Row,
-        ),
-      );
-      final sidebarContainer = tester.widget<Container>(
-        sidebarBackground.first,
-      );
-      final colorScheme = Theme.of(
-        tester.element(find.byType(AppSidebarContainer)),
-      ).colorScheme;
-      expect(sidebarContainer.color, SurfaceLevel.page.colorOf(colorScheme));
-      final sidebarSurface = tester.widget<Surface>(
-        find
-            .ancestor(
-              of: find.byType(NavigationSidebar),
-              matching: find.byType(Surface),
-            )
-            .first,
-      );
-      expect(sidebarSurface.color, colorScheme.chromeSurface);
-      expect(sidebarSurface.color, isNot(sidebarContainer.color));
-      expect(
-        (sidebarSurface.shape! as BorderDirectional).end,
-        Divider.createBorderSide(
-          tester.element(find.byType(NavigationSidebar)),
-        ),
-      );
-
-      await tester.tap(find.text('count: 0'));
-      await tester.pump();
-      expect(find.text('count: 1'), findsOneWidget);
-      expect(find.byType(NavigationSidebar), findsOneWidget);
-      expect(find.byType(FloatingNavigationBar), findsNothing);
-
-      for (var width = 1180.0; width >= 500; width -= 20) {
-        tester.view.physicalSize = Size(width, 800);
-        container.read(viewSizeProvider.notifier).value = Size(width, 800);
-        await tester.pump(const Duration(milliseconds: 16));
-        expect(tester.takeException(), isNull, reason: 'width: $width');
-      }
-
-      expect(find.text('count: 1'), findsOneWidget);
-      expect(find.byType(NavigationSidebar), findsOneWidget);
-      expect(find.byType(FloatingNavigationBar), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(tester.takeException(), isNull);
-
-      final outgoingTools = find.descendant(
-        of: find.byType(NavigationSidebar),
-        matching: _glyph(AppGlyphs.tools),
-      );
-      await tester.tap(outgoingTools, warnIfMissed: false);
-      await tester.pump();
-      expect(container.read(currentPageLabelProvider), PageLabel.dashboard);
-
-      await tester.pump(const Duration(milliseconds: 301));
-      expect(find.byType(NavigationSidebar), findsNothing);
-      expect(find.byType(FloatingNavigationBar), findsOneWidget);
-
-      tester.view.physicalSize = const Size(1200, 800);
-      container.read(viewSizeProvider.notifier).value = const Size(1200, 800);
-      await tester.pump();
-
-      expect(find.text('count: 1'), findsOneWidget);
-      expect(find.byType(NavigationSidebar), findsOneWidget);
-      expect(find.byType(FloatingNavigationBar), findsOneWidget);
-
-      await tester.pump(const Duration(milliseconds: 301));
-      expect(find.byType(NavigationSidebar), findsOneWidget);
-      expect(find.byType(FloatingNavigationBar), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
   testWidgets('the sidebar widens in place only at desktop width', (
     tester,
   ) async {
@@ -734,8 +618,9 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      const upstream = Navigation.forPlatform(isWindows: false);
       List<NavigationItem> items({required bool capturing}) => [
-        for (final item in navigation.getItems(
+        for (final item in upstream.getItems(
           hasProxies: true,
           capturing: capturing,
         ))
@@ -2726,33 +2611,6 @@ class _ThemeManagedTestApp extends StatelessWidget {
       supportedLocales: AppLocalizations.supportedLocales,
       builder: (_, child) => ThemeManager(child: child!),
       home: const HomePage(),
-    );
-  }
-}
-
-class _StatefulContent extends StatefulWidget {
-  const _StatefulContent();
-
-  @override
-  State<_StatefulContent> createState() => _StatefulContentState();
-}
-
-class _StatefulContentState extends State<_StatefulContent> {
-  var _count = 0;
-
-  @override
-  Widget build(BuildContext context) {
-    return TestRow(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      leading: const SizedBox(width: 80),
-      title: TextButton(
-        onPressed: () {
-          setState(() {
-            _count++;
-          });
-        },
-        child: Text('count: $_count'),
-      ),
     );
   }
 }

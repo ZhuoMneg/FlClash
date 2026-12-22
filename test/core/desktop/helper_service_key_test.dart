@@ -73,8 +73,12 @@ void main() {
           'set(core_manifest_file \\"\\\${core_set_dir}/$manifest\\")',
         ],
         'windows/packaging/exe/inno_setup.iss': [
-          '-Name FlClash,$coreFileName,$appHelperService -ErrorAction',
-          "ExpandConstant('{app}\\\\$exe')",
+          "ServiceKey = '$helperServiceKey';",
+          "ServiceName = '$appHelperService';",
+          "HelperExeName = '$exe';",
+          r"FileWritable(ExpandConstant('{app}\{{EXECUTABLE_NAME}}'))",
+          "FileWritable(ExpandConstant('{app}\\$coreFileName.exe'))",
+          "FileWritable(ExpandConstant('{app}\\$exe'))",
         ],
       }.entries) {
         final script = File(path).readAsStringSync();

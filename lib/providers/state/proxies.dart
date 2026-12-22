@@ -24,6 +24,10 @@ Group _withoutSelection(Group group) {
   List<Proxy>? stripped;
   for (var i = 0; i < source.length; i++) {
     final proxy = source[i];
+    if (proxy.name == networkTunnelOutbound) {
+      stripped ??= source.sublist(0, i);
+      continue;
+    }
     if (_hasSelection(proxy)) {
       stripped ??= source.sublist(0, i);
       stripped.add(proxy.copyWith(now: ''));

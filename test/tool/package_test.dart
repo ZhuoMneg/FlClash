@@ -16,6 +16,8 @@ import '../../tool/src/package/tools.dart';
 import '../../tool/src/package/version.dart';
 import '../../tool/src/package/windows.dart';
 
+part 'release_manifest_cases.dart';
+
 PackageContext _context(
   ReleaseOs os, {
   ReleaseArch arch = ReleaseArch.amd64,
@@ -309,6 +311,121 @@ hooks:
         isEmpty,
       );
     });
+
+    test('Windows installers target the native OS and launch as the user', () {
+      for (final (arch, identifier) in const [
+        (ReleaseArch.amd64, 'x64os'),
+        (ReleaseArch.arm64, 'arm64'),
+      ]) {
+        final context = _context(ReleaseOs.windows, arch: arch);
+        final variables = innoVariables(
+          context,
+          context.makeConfig('exe'),
+          sourceDir: 'stage',
+          outputBaseName: 'out',
+        );
+        final script = renderInnoScript(
+          File('windows/packaging/exe/inno_setup.iss').readAsStringSync(),
+          variables,
+        );
+        final lines = const LineSplitter().convert(script);
+        expect(lines, contains('ArchitecturesAllowed=$identifier'));
+        expect(lines, contains('ArchitecturesInstallIn64BitMode=$identifier'));
+        expect(script, contains('AppVersion=${context.pubspecVersion}'));
+        expect(script, contains(r'DefaultDirName={autopf64}\FlClash'));
+        expect(script, contains('ExecAsOriginalUser(AppPath,'));
+        expect(script, contains('RepointUserRegistrations;'));
+        final launches = script
+            .split('[Run]')
+            .last
+            .split('\n')
+            .where((line) => line.startsWith('Filename:'));
+        expect(launches, hasLength(2));
+        expect(launches, everyElement(contains('Flags: runasoriginaluser ')));
+      }
+    });
+
+    test('install and uninstall check occupied files without killing apps', () {
+      final script = File(
+        'windows/packaging/exe/inno_setup.iss',
+      ).readAsStringSync();
+      expect(script, contains('CloseApplications=no'));
+      expect(script, contains('RestartApplications=no'));
+      expect(script, isNot(contains('Stop-Process')));
+      expect(script, isNot(contains('KillProcesses')));
+      expect(script, isNot(contains('taskkill')));
+      expect(
+        script,
+        contains('WaitForSingleObject(Handle, 15000) = WAIT_OBJECT_0'),
+      );
+      expect(script, contains('ERROR_SHARING_VIOLATION'));
+      expect(script, contains('ERROR_LOCK_VIOLATION'));
+      expect(script, contains('FILE_ATTRIBUTE_READONLY'));
+      expect(script, contains(r'{app}\FlClashCore.exe'));
+      expect(script, contains(r'{app}\concord_tsnet.dll'));
+      expect(script, contains(r'{app}\FlClashHelperService.exe'));
+      expect(
+        'Failure := PrepareInstalledFiles;'.allMatches(script),
+        hasLength(2),
+      );
+    });
+
+    test('shared helpers need a matching origin before service teardown', () {
+      final script = File(
+        'windows/packaging/exe/inno_setup.iss',
+      ).readAsStringSync();
+      final owner = script
+          .split('function OwnsHelper(')
+          .last
+          .split('procedure RemoveManagedFile')
+          .first;
+      expect(owner, contains('SameInstallationDir(Directory, AppDir)'));
+      expect(owner, contains(r'{commonpf64}\FlClashHelperService'));
+      expect(owner, contains(r'{commoncf64}\FlClashHelper'));
+      expect(owner, contains(r'\ManagedSource'));
+      expect(owner, contains("'InstallOriginDir'"));
+      expect(owner, contains('SameInstallationDir(Origin, AppDir)'));
+      final stop = script
+          .split('function StopAndDeleteHelper(')
+          .last
+          .split('function UnregisterHelperService')
+          .first;
+      expect(stop, contains('CurrentCommand <> RegisteredCommand'));
+      expect(stop, contains('not OwnsHelper(CurrentCommand, Directory, Root)'));
+      expect(stop, contains('SERVICE_STOPPED then Break'));
+      expect(
+        stop.indexOf('not OwnsHelper('),
+        lessThan(stop.indexOf('ControlHelperService(')),
+      );
+      expect(
+        stop.indexOf('SERVICE_STOPPED then Break'),
+        lessThan(stop.indexOf('DeleteHelperService(')),
+      );
+      expect(script, isNot(contains("Exec(HelperPath, 'uninstall'")));
+    });
+
+    test('installer errors and file verification have Chinese messages', () {
+      final script = File(
+        'windows/packaging/exe/inno_setup.iss',
+      ).readAsStringSync();
+      final chinese = File(
+        'windows/packaging/exe/ChineseSimplified.isl',
+      ).readAsStringSync();
+      for (final match in RegExp(
+        r"CustomMessage\('(\w+)'\)",
+      ).allMatches(script)) {
+        final key = match[1]!;
+        expect(script, contains('english.$key='));
+        expect(
+          script.contains('chineseSimplified.$key=') ||
+              chinese.contains('\n$key='),
+          isTrue,
+          reason: key,
+        );
+      }
+      expect(chinese, contains('RetryCancelRetry=重试'));
+      expect(chinese, contains('VerificationFileHashIncorrect=文件哈希值不正确'));
+    });
   });
 
   test('points absolute RUNPATH entries at the library directory', () {
@@ -414,136 +531,5 @@ hooks:
     );
   });
 
-  group('manifest', () {
-    late Directory temp;
-
-    setUp(() => temp = Directory.systemTemp.createTempSync('package_test'));
-    tearDown(() => temp.deleteSync(recursive: true));
-
-    Future<ManifestEntry> artifact(
-      String directory,
-      ReleaseOs os,
-      ReleaseArch arch,
-      String extension, {
-      String version = '0.9.4',
-    }) {
-      Directory(directory).createSync(recursive: true);
-      final context = PackageContext(
-        root: Directory.current.path,
-        os: os,
-        arch: arch,
-        version: version,
-        channel: 'stable',
-        commit: 'c' * 40,
-        pubspecVersion: '0.9.4+1',
-        description: '',
-        outputDirectory: directory,
-      );
-      final name = context.assetName(arch, extension);
-      File(p.join(directory, name)).writeAsStringSync(name);
-      return describeArtifact(context, PlannedArtifact(name: name, arch: arch));
-    }
-
-    test('records each artifact and writes the checksum file', () async {
-      final dir = p.join(temp.path, 'linux');
-      final entry = await artifact(
-        dir,
-        ReleaseOs.linux,
-        ReleaseArch.amd64,
-        'deb',
-      );
-      final checksums = writeManifest(dir, [entry]);
-
-      expect(checksums, 'FlClash-0.9.4-SHA256SUMS');
-      expect(
-        File(p.join(dir, checksums)).readAsStringSync(),
-        '${sha256.convert(utf8.encode(entry.name))}  ${entry.name}\n',
-      );
-      final json = jsonDecode(
-        File(p.join(dir, manifestName)).readAsStringSync(),
-      );
-      expect(json['checksums'], checksums);
-      expect(json['artifacts'], [
-        {
-          'name': 'FlClash-0.9.4-linux-amd64.deb',
-          'sha256': entry.sha256,
-          'size': entry.name.length,
-          'version': '0.9.4',
-          'channel': 'stable',
-          'os': 'linux',
-          'arch': 'amd64',
-          'form': null,
-          'commit': 'c' * 40,
-        },
-      ]);
-    });
-
-    test('merges the manifests of several runs into one', () async {
-      final linux = p.join(temp.path, 'a');
-      final macos = p.join(temp.path, 'b');
-      final out = p.join(temp.path, 'dist');
-      writeManifest(linux, [
-        await artifact(linux, ReleaseOs.linux, ReleaseArch.amd64, 'deb'),
-      ]);
-      writeManifest(macos, [
-        await artifact(macos, ReleaseOs.macos, ReleaseArch.arm64, 'dmg'),
-      ]);
-
-      final checksums = await mergeManifests([linux, macos], out);
-
-      expect(readManifest(out).map((entry) => entry.name), [
-        'FlClash-0.9.4-linux-amd64.deb',
-        'FlClash-0.9.4-macos-arm64.dmg',
-      ]);
-      expect(
-        File(
-          p.join(out, checksums),
-        ).readAsLinesSync().map((l) => l.split('  ').last),
-        ['FlClash-0.9.4-linux-amd64.deb', 'FlClash-0.9.4-macos-arm64.dmg'],
-      );
-      expect(
-        File(p.join(out, 'FlClash-0.9.4-macos-arm64.dmg')).existsSync(),
-        isTrue,
-      );
-    });
-
-    test('refuses a file that changed after its run', () async {
-      final dir = p.join(temp.path, 'a');
-      final entry = await artifact(
-        dir,
-        ReleaseOs.linux,
-        ReleaseArch.amd64,
-        'deb',
-      );
-      writeManifest(dir, [entry]);
-      File(p.join(dir, entry.name)).writeAsStringSync('changed');
-
-      expect(
-        mergeManifests([dir], p.join(temp.path, 'dist')),
-        throwsA(isA<PackageError>()),
-      );
-    });
-
-    test('keeps one version per manifest', () async {
-      final dir = p.join(temp.path, 'a');
-      final deb = await artifact(
-        dir,
-        ReleaseOs.linux,
-        ReleaseArch.amd64,
-        'deb',
-      );
-      final rpm = await artifact(
-        dir,
-        ReleaseOs.linux,
-        ReleaseArch.amd64,
-        'rpm',
-        version: '0.9.5',
-      );
-
-      expect(
-        () => writeManifest(dir, [deb, rpm]),
-        throwsA(isA<PackageError>()),
-      );
-    });
-  });
+  _registerReleaseManifest();
 }

@@ -4,6 +4,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
+import 'package:fl_clash/ui/ui.dart' show ThemeData;
 import 'package:fl_clash/views/dashboard/dashboard.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/widgets/card.dart';
@@ -68,6 +69,7 @@ void main() {
     Size size, {
     SupportPlatform platform = SupportPlatform.MacOS,
     double textScale = 1,
+    Brightness brightness = Brightness.light,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -79,7 +81,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: TestApp(child: DashboardView(platform: platform)),
+        child: TestApp(
+          theme: ThemeData(brightness: brightness),
+          child: DashboardView(platform: platform),
+        ),
       ),
     );
     await tester.pump();
@@ -419,6 +424,130 @@ void main() {
 
     await teardown(tester);
   });
+
+  testWidgets('Windows places the tunnel after the mode in both grids', (
+    tester,
+  ) async {
+    for (final size in const [Size(800, 900), Size(1220, 824)]) {
+      await pumpDashboard(tester, size, platform: SupportPlatform.Windows);
+      final current = rectOf(tester, StatusCard);
+      final traffic = rectOf(tester, TrafficOverviewCard);
+      final mode = rectOf(tester, OutboundModeBar);
+      final tunnel = rectOf(tester, NetworkTunnelTile);
+      final gap = cardSpacingOf(
+        tester.element(find.byType(StatusCard)),
+        container.read(viewModeProvider),
+      );
+      if (size.width < 860) {
+        expect(tunnel.top, mode.bottom + gap);
+        expect(tunnel.width, current.width);
+      } else {
+        expect(tunnel.left, mode.right + gap);
+        expect(tunnel.top, mode.top);
+        expect(tunnel.width, mode.width);
+        expect(traffic.top, current.top);
+      }
+      expect(tunnel.height, 64);
+      expect(tester.takeException(), isNull);
+    }
+    await teardown(tester);
+  });
+
+  testWidgets('Windows grids fit light and dark themes at larger text scales', (
+    tester,
+  ) async {
+    for (final brightness in Brightness.values) {
+      for (final size in const [
+        Size(500, 700),
+        Size(620, 900),
+        Size(800, 900),
+        Size(860, 900),
+        Size(1040, 900),
+        Size(1440, 900),
+      ]) {
+        for (final scale in const [1.0, 1.2, 1.4]) {
+          await pumpDashboard(
+            tester,
+            size,
+            platform: SupportPlatform.Windows,
+            textScale: scale,
+            brightness: brightness,
+          );
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: '$brightness $size x$scale',
+          );
+        }
+      }
+    }
+    await teardown(tester);
+  });
+
+  testWidgets('a narrow Windows window keeps the fixed cards', (tester) async {
+    await pumpDashboard(
+      tester,
+      const Size(620, 500),
+      platform: SupportPlatform.Windows,
+    );
+
+    expect(find.byTooltip('Edit dashboard'), findsNothing);
+    expect(find.byType(OutboundModeBar), findsOneWidget);
+    expect(find.byType(NetworkTakeoverTile), findsNWidgets(2));
+    expect(find.byType(ProfilesCard), findsNothing);
+    expect(find.byType(ServiceStatusCard), findsNothing);
+    expect(find.byType(ConnectionStatsCard), findsNothing);
+    expect(find.byType(ProxyGroupsSummaryCard), findsNothing);
+    await tester.scrollUntilVisible(
+      find.byType(NetworkTunnelTile),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(rectOf(tester, NetworkTunnelTile).bottom, lessThanOrEqualTo(500));
+    expect(tester.takeException(), isNull);
+
+    await teardown(tester);
+  });
+
+  testWidgets(
+    'Windows keeps the fixed overview separate from the widget editor',
+    (tester) async {
+      await pumpDashboard(
+        tester,
+        const Size(1220, 824),
+        platform: SupportPlatform.Windows,
+      );
+      expect(find.byType(TrafficOverviewCard), findsOneWidget);
+      expect(find.byType(SpeedCard), findsNothing);
+      expect(find.byType(NetworkTakeoverTile), findsNWidgets(2));
+      expect(find.byType(NetworkTunnelTile), findsOneWidget);
+      expect(find.byType(LiveStatusButton), findsOneWidget);
+      // Live status keeps scheduling frames after the route settles.
+      Future<void> press(String label) async {
+        await tester.tap(find.byTooltip(label));
+        for (var frame = 0; frame < 12; frame++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      expect(find.byTooltip('Dashboard widgets'), findsNothing);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: TestApp(child: DashboardView.windowsWidgets()),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(SpeedCard), findsNWidgets(2));
+      expect(find.byType(TrafficOverviewCard), findsNothing);
+      await press('Edit');
+      expect(find.byTooltip('Done'), findsOneWidget);
+      await press('Done');
+      expect(find.byTooltip('Edit'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await teardown(tester);
+    },
+  );
 
   testWidgets('a narrow desktop window shows the phone cards in a centred '
       'column, takeover in place of the VPN', (tester) async {

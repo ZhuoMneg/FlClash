@@ -30,16 +30,23 @@ class CoreService extends CoreBackend {
     return _instance ??= CoreService._create();
   }
 
-  factory CoreService._create() {
-    final address = system.isWindows ? windowsPipeName : unixSocketPath;
-    final directLauncher = DirectCoreLauncher();
+  factory CoreService.validation({String? corePath}) =>
+      CoreService._create(validation: true, corePath: corePath);
+
+  factory CoreService._create({bool validation = false, String? corePath}) {
+    final address = validation
+        ? '${windowsPipeName}_${createCoreSessionId()}'
+        : system.isWindows
+        ? windowsPipeName
+        : unixSocketPath;
+    final directLauncher = DirectCoreLauncher(corePath: corePath);
 
     late final CoreClient client;
     late final CoreService service;
     final lifecycle = DesktopCoreLifecycle(
       transport: IpcCoreTransport(address: address),
       launcherResolver: HelperLauncherResolver(
-        hasHelper: system.hasHelperService && !developerBuild,
+        hasHelper: !validation && system.hasHelperService && !developerBuild,
         directLauncher: directLauncher,
         helperLauncher: HelperLauncher(helperClient),
         helperReady: () => helperClient.readiness(),
