@@ -1566,6 +1566,7 @@
   "generate": "Generar",
   "mitmTrustNotGenerated": "No generado",
   "dashboardWidgetsTitle": "Widgets del panel",
+  "profileNotApplied": "No se aplicó el perfil seleccionado. Es posible que la configuración anterior siga activa.",
   "networkTunnel": "Túnel",
   "tunnelStatusFailed": "No se pudo leer el estado del túnel",
   "tunnelRefreshFailed": "No se pudo actualizar el punto de conexión",

@@ -1566,6 +1566,7 @@
   "generate": "Создать",
   "mitmTrustNotGenerated": "Не создан",
   "dashboardWidgetsTitle": "Виджеты панели",
+  "profileNotApplied": "Выбранный профиль не применён. Предыдущие настройки могут по-прежнему действовать.",
   "networkTunnel": "Туннель",
   "tunnelStatusFailed": "Не удалось получить состояние туннеля",
   "tunnelRefreshFailed": "Не удалось обновить конечную точку",

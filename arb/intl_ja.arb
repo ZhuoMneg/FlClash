@@ -1566,6 +1566,7 @@
   "generate": "生成",
   "mitmTrustNotGenerated": "未生成",
   "dashboardWidgetsTitle": "ダッシュボードのウィジェット",
+  "profileNotApplied": "選択したプロファイルを適用できませんでした。以前の設定が引き続き有効な可能性があります。",
   "networkTunnel": "トンネル",
   "tunnelStatusFailed": "トンネルの状態を取得できません",
   "tunnelRefreshFailed": "エンドポイントを更新できません",

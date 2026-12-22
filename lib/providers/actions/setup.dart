@@ -48,6 +48,11 @@ class SetupAction extends _$SetupAction
       return await setupResult;
     } catch (e, s) {
       commonPrint.log('fullSetup ===> ${compactError(e)}, $s');
+      final l = currentAppLocalizations;
+      dialogs.showBanner(
+        '${l.profileNotApplied}\n${userFacingErrorMessage(e, l)}',
+        level: BannerLevel.error,
+      );
       return false;
     }
   }
@@ -108,6 +113,7 @@ class SetupAction extends _$SetupAction
         _runs.isCurrent(run) &&
         (!run.running || ref.read(suspendProvider) == suspended);
     if (run.running && suspended && !policy) return;
+    var retirePeer = false;
     Future<void> deliver() => _runs.listener.run(() async {
       if (!wanted()) return;
       final listen = run.running && !suspended;
@@ -130,6 +136,7 @@ class SetupAction extends _$SetupAction
         rethrow;
       }
       if (desired == null && wanted()) {
+        retirePeer = !listen && previous?.extension == true;
         await tunnel.use(null);
       }
       if (listen) {
@@ -139,8 +146,15 @@ class SetupAction extends _$SetupAction
       }
       _confirm(listen ? clock.now() : null, show: wanted());
     });
-    if (policy || preload) return deliver();
-    return _acrossRestart(deliver);
+    if (preload) return deliver();
+    if (policy) {
+      await deliver();
+    } else {
+      await _acrossRestart(deliver);
+    }
+    if (retirePeer && wanted()) {
+      await globalState.safeRun(() => _setupScheduler.run(_applier.parkTunnel));
+    }
   }
 
   @override

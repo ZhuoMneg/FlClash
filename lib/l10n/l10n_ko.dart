@@ -5265,6 +5265,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get dashboardWidgetsTitle => '대시보드 위젯';
 
   @override
+  String get profileNotApplied =>
+      '선택한 프로필이 적용되지 않았습니다. 이전 설정이 계속 사용 중일 수 있습니다.';
+
+  @override
   String get networkTunnel => '터널';
 
   @override

@@ -5178,6 +5178,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get dashboardWidgetsTitle => 'ダッシュボードのウィジェット';
 
   @override
+  String get profileNotApplied =>
+      '選択したプロファイルを適用できませんでした。以前の設定が引き続き有効な可能性があります。';
+
+  @override
   String get networkTunnel => 'トンネル';
 
   @override

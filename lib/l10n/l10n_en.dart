@@ -5423,6 +5423,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dashboardWidgetsTitle => 'Dashboard widgets';
 
   @override
+  String get profileNotApplied =>
+      'The selected profile was not applied. The previous configuration may still be active.';
+
+  @override
   String get networkTunnel => 'Tunnel';
 
   @override

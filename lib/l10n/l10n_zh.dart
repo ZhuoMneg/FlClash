@@ -5130,6 +5130,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dashboardWidgetsTitle => '仪表盘组件';
 
   @override
+  String get profileNotApplied => '所选配置未生效，之前的配置可能仍在使用。';
+
+  @override
   String get networkTunnel => '隧道';
 
   @override

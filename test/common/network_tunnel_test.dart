@@ -59,6 +59,51 @@ void main() {
     ],
   };
 
+  test('Concord key aliases cannot override the checked dialer', () {
+    for (final field in ['dialer_proxy', 'Dialer-Proxy', 'DIALER_PROXY']) {
+      final raw = <String, dynamic>{
+        'proxies': [
+          {'name': 'A', 'type': 'http', field: 'DIRECT', 'dialer-proxy': 'A'},
+        ],
+      };
+      applyNetworkTunnel(raw, settings);
+      final node = (raw['proxies'] as List).first as Map;
+      expect(node.containsKey(field), isFalse);
+      expect(node['dialer-proxy'], networkTunnelOutbound);
+    }
+  });
+
+  test('Concord boolean aliases cannot expand a dialer to a direct node', () {
+    for (final flag in ['true', '  YES ', 'On', '1', 't', 'Y', 1, -2, true]) {
+      final raw = chained({
+        'proxies': ['Upstream'],
+        'Include-All-Proxies': flag,
+        'filter': r'^D$',
+      });
+      (raw['proxies'] as List).add({'name': 'D', 'type': 'direct'});
+      expect(() => applyNetworkTunnel(raw, settings), throwsFormatException);
+    }
+  });
+
+  test('Unicode regex differences cannot add an unchecked direct node', () {
+    final raw = chained({'include-all': true, 'filter': r'^\w+$'});
+    final nodes = raw['proxies'] as List;
+    nodes.first['name'] = 'Node-A';
+    nodes.add({'name': '直连', 'type': 'direct'});
+    applyNetworkTunnel(raw, settings);
+    expect((raw['proxy-groups'] as List).single['proxies'], ['Upstream']);
+  });
+
+  test('only verified static members are handed to the dialer', () {
+    final raw = chained({'include-all': 'yes', 'filter': r'^Upstream$'});
+    applyNetworkTunnel(raw, settings);
+    final via = (raw['proxy-groups'] as List).single;
+    expect(via['proxies'], ['Upstream']);
+    expect(via['include-all'], isFalse);
+    expect(via['include-all-proxies'], isFalse);
+    expect(via['empty-fallback'], 'REJECT');
+  });
+
   test('empty dialer groups cannot fall back to a direct connection', () {
     for (final selection in [
       {'include-all-proxies': true, 'filter': r'^Upstream$'},

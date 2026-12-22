@@ -15,7 +15,12 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 /// A recipe and what the Core read it to make; [digest] is null when the
 /// preview was refused, which the apply then reports.
-typedef BuiltProfile = ({Recipe recipe, String? digest, ConfigCounts counts});
+typedef BuiltProfile = ({
+  Recipe recipe,
+  String? digest,
+  ConfigCounts counts,
+  int? ignoredInbounds,
+});
 
 class SetupProfileBuilder {
   SetupProfileBuilder(this._readRef, this._core);
@@ -38,13 +43,7 @@ class SetupProfileBuilder {
     if (extension != null) {
       final original = await _core().previewProfile(recipe, document: true);
       final anchor = await appPath.getProfileSourcePath(emptySourceName);
-      final listening =
-          _ref.read(runTimeProvider) != null && !_ref.read(suspendProvider);
-      final runtime = await makeTunnelRecipe(
-        original,
-        listening ? extension : extension.copyWith(enabled: false),
-        anchor,
-      );
+      final runtime = await makeTunnelRecipe(original, extension, anchor);
       final file = File(anchor);
       if (!await file.exists()) {
         await file.writeAsStringAtomically(tunnelAnchor);
@@ -55,6 +54,7 @@ class SetupProfileBuilder {
       }
       return (
         recipe: runtime,
+        ignoredInbounds: original.report.inbounds,
         digest: checked.digest,
         counts: (
           groups: checked.proxyGroups.length,
@@ -68,11 +68,17 @@ class SetupProfileBuilder {
       preview = await _core().previewProfile(recipe);
     } on CoreMethodException catch (error) {
       if (error.kind != 'rejected') rethrow;
-      return (recipe: recipe, digest: null, counts: noConfigCounts);
+      return (
+        recipe: recipe,
+        digest: null,
+        counts: noConfigCounts,
+        ignoredInbounds: null,
+      );
     }
     return (
       recipe: recipe,
       digest: preview.digest,
+      ignoredInbounds: null,
       counts: (
         groups: preview.proxyGroups.length,
         proxies: preview.proxies.length,

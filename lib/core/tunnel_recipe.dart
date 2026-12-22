@@ -38,12 +38,26 @@ Map<String, Object?> _inject((String, NetworkTunnelSettings) input) {
   applyNetworkTunnel(snapshot, input.$2);
   if (!input.$2.enabled) {
     // An unrelated instance can own the usual loopback port.
-    (snapshot['proxies'] as List).last = <String, dynamic>{
-      'name': networkTunnelOutbound,
-      'type': 'reject',
-    };
+    (snapshot['proxies'] as List).last = _blocked;
   }
   return snapshot;
+}
+
+const _blocked = <String, dynamic>{
+  'name': networkTunnelOutbound,
+  'type': 'reject',
+};
+
+Recipe? blockedTunnelRecipe(Recipe active) {
+  final data = active.patch.single.value as Map<String, Object?>;
+  final proxies = data['proxies'] as List;
+  if (proxies.last['type'] != 'wireguard') return null;
+  return active.withPatch([
+    PatchEntry.replace(const [], <String, Object?>{
+      ...data,
+      'proxies': [...proxies.take(proxies.length - 1), _blocked],
+    }),
+  ], hostEffects: active.hostEffects);
 }
 
 void checkTunnelResult(ConfigApplyResult result, String? expected) {

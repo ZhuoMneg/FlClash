@@ -5427,6 +5427,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get dashboardWidgetsTitle => 'Виджеты панели';
 
   @override
+  String get profileNotApplied =>
+      'Выбранный профиль не применён. Предыдущие настройки могут по-прежнему действовать.';
+
+  @override
   String get networkTunnel => 'Туннель';
 
   @override

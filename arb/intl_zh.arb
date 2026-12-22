@@ -1566,6 +1566,7 @@
   "generate": "生成",
   "mitmTrustNotGenerated": "未生成",
   "dashboardWidgetsTitle": "仪表盘组件",
+  "profileNotApplied": "所选配置未生效，之前的配置可能仍在使用。",
   "networkTunnel": "隧道",
   "tunnelStatusFailed": "无法读取隧道状态",
   "tunnelRefreshFailed": "刷新端点失败",

@@ -35,7 +35,7 @@ void applyNetworkTunnel(
     );
   }
   final proxies = (config['proxies'] as List? ?? const [])
-      .map((proxy) => Map<String, dynamic>.from(proxy as Map))
+      .map((proxy) => _routingFields(proxy as Map, node: true))
       .toList();
   if (proxies.isEmpty ||
       proxies.any((p) => p['name'] == networkTunnelOutbound)) {
@@ -58,10 +58,10 @@ void applyNetworkTunnel(
       proxy['dialer-proxy'] = networkTunnelOutbound;
     }
   }
-  final dialerGroups = _validateDialers(
-    proxies,
-    config['proxy-groups'] as List? ?? const [],
-  );
+  final groups = (config['proxy-groups'] as List? ?? const [])
+      .map((group) => _routingFields(group as Map, node: false))
+      .toList();
+  final dialerGroups = _validateDialers(proxies, groups);
   config['proxies'] = [
     ...proxies,
     {
@@ -86,13 +86,10 @@ void applyNetworkTunnel(
     },
   ];
   if (settings.ipv6.isNotEmpty) config['ipv6'] = true;
-  if (config['proxy-groups'] case final List groups) {
+  if (groups.isNotEmpty) {
     config['proxy-groups'] = [
       for (final group in groups)
-        _excludeNetworkTunnel(
-          group as Map,
-          dialerGroups.contains(group['name']),
-        ),
+        _excludeNetworkTunnel(group, dialerGroups[group['name']]),
     ];
   }
   config['rules'] = [
@@ -103,13 +100,58 @@ void applyNetworkTunnel(
   ];
 }
 
+// Concord's Fields::tracked folds ASCII keys, treats underscores as dashes
+// on nodes, and reads the first spelling. Write one unambiguous route.
+Map<String, dynamic> _routingFields(Map raw, {required bool node}) {
+  const nodeKeys = {'name', 'dialer-proxy'};
+  const groupKeys = {
+    'name',
+    'proxies',
+    'include-all',
+    'include-all-proxies',
+    'filter',
+    'exclude-filter',
+    'exclude-type',
+    'empty-fallback',
+  };
+  final fields = <String, dynamic>{};
+  for (final entry in raw.entries) {
+    final key = entry.key as String;
+    var folded = key.toLowerCase();
+    if (node) folded = folded.replaceAll('_', '-');
+    final canonical = (node ? nodeKeys : groupKeys).contains(folded);
+    fields.putIfAbsent(canonical ? folded : key, () => entry.value);
+  }
+  return fields;
+}
+
+bool _includesNodes(Map group) {
+  bool enabled(Object? value) => switch (value) {
+    bool flag => flag,
+    num n => n != 0,
+    String s => const {
+      'true',
+      't',
+      '1',
+      'yes',
+      'y',
+      'on',
+    }.contains(s.trim().toLowerCase()),
+    _ => false,
+  };
+  return enabled(group['include-all']) || enabled(group['include-all-proxies']);
+}
+
 const _passive = {'direct', 'reject', 'pass', 'dns', 'rematch'};
 
 String? _typeOf(Map proxy) => (proxy['type'] as String?)?.toLowerCase();
 
 // Concord checks node-to-node cycles. A node can also dial through a group
 // whose selected member would bypass WG or lead straight back to that node.
-Set<String> _validateDialers(List<Map<String, dynamic>> proxies, List groups) {
+Map<String, Set<String>> _validateDialers(
+  List<Map<String, dynamic>> proxies,
+  List groups,
+) {
   final nodes = {for (final proxy in proxies) proxy['name'] as String: proxy};
   final selectors = {
     for (final group in groups.whereType<Map>())
@@ -117,6 +159,7 @@ Set<String> _validateDialers(List<Map<String, dynamic>> proxies, List groups) {
   };
   final visited = <String>{networkTunnelOutbound, 'REJECT', 'REJECT-DROP'};
   final path = <String>{};
+  final checked = <String, Set<String>>{};
 
   void visit(String name) {
     if (visited.contains(name)) return;
@@ -124,7 +167,7 @@ Set<String> _validateDialers(List<Map<String, dynamic>> proxies, List groups) {
       throw const FormatException('Cycle in WireGuard dialer chain');
     }
     if (selectors[name] case final group?) {
-      final members = _dialerMembers(group, nodes);
+      final members = checked[name] = _dialerMembers(group, nodes);
       if (members.isEmpty) {
         throw const FormatException('Empty WireGuard dialer group');
       }
@@ -146,7 +189,7 @@ Set<String> _validateDialers(List<Map<String, dynamic>> proxies, List groups) {
   for (final entry in nodes.entries) {
     if (!_passive.contains(_typeOf(entry.value))) visit(entry.key);
   }
-  return visited.intersection(selectors.keys.toSet());
+  return checked;
 }
 
 Set<String> _dialerMembers(Map group, Map<String, Map<String, dynamic>> nodes) {
@@ -162,10 +205,10 @@ Set<String> _dialerMembers(Map group, Map<String, Map<String, dynamic>> nodes) {
   }
 
   final members = {...(group['proxies'] as List? ?? const []).cast<String>()};
-  if (group['include-all'] == true || group['include-all-proxies'] == true) {
+  if (_includesNodes(group)) {
     final include = filters('filter');
     members.addAll(
-      nodes.keys.where(
+      (nodes.keys.toList()..sort()).where(
         (name) =>
             include.isEmpty || include.any((pattern) => pattern.hasMatch(name)),
       ),
@@ -183,10 +226,19 @@ Set<String> _dialerMembers(Map group, Map<String, Map<String, dynamic>> nodes) {
   return members;
 }
 
-Map _excludeNetworkTunnel(Map group, bool dialer) {
-  // Quarantine can empty a dialer group. Concord's default COMPATIBLE is direct.
-  if (dialer) group = {...group, 'empty-fallback': 'REJECT'};
-  if (group['include-all'] != true && group['include-all-proxies'] != true) {
+Map _excludeNetworkTunnel(Map group, Set<String>? members) {
+  if (members != null) {
+    // Keep Concord's regex engine from expanding a dialer beyond the
+    // members we checked. Quarantine must not fall back to COMPATIBLE.
+    return {
+      ...group,
+      'proxies': members.toList(),
+      'include-all': false,
+      'include-all-proxies': false,
+      'empty-fallback': 'REJECT',
+    };
+  }
+  if (!_includesNodes(group)) {
     return group;
   }
   final exclude = group['exclude-filter'] as String? ?? '';

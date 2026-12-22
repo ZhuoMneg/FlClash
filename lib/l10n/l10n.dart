@@ -9507,6 +9507,12 @@ abstract class AppLocalizations {
   /// **'Dashboard widgets'**
   String get dashboardWidgetsTitle;
 
+  /// No description provided for @profileNotApplied.
+  ///
+  /// In en, this message translates to:
+  /// **'The selected profile was not applied. The previous configuration may still be active.'**
+  String get profileNotApplied;
+
   /// No description provided for @networkTunnel.
   ///
   /// In en, this message translates to:

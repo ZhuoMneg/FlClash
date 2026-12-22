@@ -5481,6 +5481,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get dashboardWidgetsTitle => 'Widgets du tableau de bord';
 
   @override
+  String get profileNotApplied =>
+      'Le profil sélectionné n’a pas été appliqué. La configuration précédente peut être encore active.';
+
+  @override
   String get networkTunnel => 'Tunnel';
 
   @override
