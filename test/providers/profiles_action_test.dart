@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:drift/native.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/database/database.dart' as db;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -22,10 +24,23 @@ import 'package:yaml/yaml.dart';
 
 import '../helpers/app_paths.dart';
 import '../helpers/downloads.dart';
+import '../helpers/preferences.dart';
 import '../helpers/test_app.dart';
 import '../helpers/test_profiles.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
+
+class _BlockedRestore extends TestProfiles {
+  _BlockedRestore(Profile profile) : super([profile]);
+
+  @override
+  Future<void> putAndWait(Profile profile) async {
+    final file = await profile.file;
+    await file.delete();
+    await Directory(file.path).create();
+    throw StateError('refused');
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -125,6 +140,227 @@ void main() {
     );
   }
 
+  test(
+    'a blocked rollback leaves the previous file at the reported path',
+    () async {
+      final a = Profile.normal(label: 'original');
+      final file = await a.file;
+      await file.writeAsString('original');
+      final blocked = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(() => _BlockedRestore(a)),
+          coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+        ],
+      );
+      addTearDown(blocked.dispose);
+      final operation = blocked
+          .read(profilesActionProvider.notifier)
+          .saveEditedProfile(a, a, Uint8List.fromList('replaced'.codeUnits));
+      await expectLater(
+        operation,
+        throwsA(
+          isA<FileSystemException>().having(
+            (error) => File(error.path!).readAsStringSync(),
+            'previous file',
+            'original',
+          ),
+        ),
+      );
+    },
+  );
+
+  Future<HttpServer> serveSubscriptions() async {
+    useLoopbackDownloads();
+    globalState.packageInfo = PackageInfo(
+      appName: 'FlClash',
+      packageName: 'com.follow.clash',
+      version: '1.0.0',
+      buildNumber: '1',
+    );
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    return server;
+  }
+
+  for (final outcome in [
+    'failure',
+    'newer edit',
+    'revert',
+    'delete',
+    'success',
+  ]) {
+    test(
+      'editing a live subscription keeps files paired on $outcome',
+      () async {
+        final server = await serveSubscriptions();
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        server.listen((incoming) async {
+          if (incoming.uri.path == '/b') {
+            entered.complete();
+            await release.future;
+          }
+          if (outcome != 'failure') {
+            incoming.response.write('proxies: [${incoming.uri.path}]');
+          }
+          await incoming.response.close();
+        });
+        final url = 'http://127.0.0.1:${server.port}';
+        final a = Profile.normal(
+          url: '$url/a',
+          label: 'original',
+        ).copyWith(ageSecretKey: 'key-a', scriptId: 5);
+        final b = a.copyWith(
+          url: '$url/b',
+          ageSecretKey: 'key-b',
+          label: 'edited',
+        );
+        final profiles = container.read(profilesProvider.notifier)..put(a);
+        container.read(currentProfileIdProvider.notifier).value = a.id;
+        final action = container.read(profilesActionProvider.notifier);
+        final file = await a.file;
+        await file.writeAsString('proxies: [/a]');
+        final pending = action.updateProfile(b);
+        await entered.future;
+        expect(container.read(profilesProvider).single, a);
+        expect(await file.readAsString(), 'proxies: [/a]');
+        action.setSelection(a.id, 'group', 'choice');
+        await action.autoUpdateProfiles();
+        if (outcome == 'newer edit') {
+          expect(
+            await action.updateProfile(
+              b.copyWith(url: '$url/c', ageSecretKey: 'key-c'),
+            ),
+            isTrue,
+          );
+          debouncer.cancel(FunctionTag.applyProfile);
+        } else if (outcome == 'revert') {
+          action.putProfile(container.read(profilesProvider).single);
+        } else if (outcome == 'delete') {
+          await profiles.del(a.id);
+          await file.delete();
+        }
+        release.complete();
+        if (outcome == 'failure') {
+          await expectLater(pending, throwsA(isA<MessageException>()));
+        } else {
+          expect(await pending, outcome == 'success');
+          debouncer.cancel(FunctionTag.applyProfile);
+        }
+        if (outcome == 'delete') {
+          expect(container.read(profilesProvider), isEmpty);
+          expect(await file.exists(), isFalse);
+          return;
+        }
+        final source = switch (outcome) {
+          'failure' || 'revert' => 'a',
+          'newer edit' => 'c',
+          _ => 'b',
+        };
+        final stored = container.read(profilesProvider).single;
+        expect(stored.url, '$url/$source');
+        expect(stored.ageSecretKey, 'key-$source');
+        expect(stored.label, source == 'a' ? 'original' : 'edited');
+        expect(stored.selectedMap, {'group': 'choice'});
+        expect(await file.readAsString(), 'proxies: [/$source]');
+      },
+    );
+  }
+
+  for (final fail in [false, true]) {
+    test(
+      'a subscription and queued selection survive a ${fail ? "failed" : "successful"} database write and backup',
+      () async {
+        await mockPreferences({'version': 1});
+        final database = db.Database(NativeDatabase.memory());
+        db.database = database;
+        addTearDown(database.close);
+        final server = await serveSubscriptions();
+        server.listen((incoming) async {
+          incoming.response.write('proxies: [/b]');
+          await incoming.response.close();
+        });
+        final url = 'http://127.0.0.1:${server.port}';
+        final a = Profile.normal(
+          url: '$url/a',
+          label: 'original',
+        ).copyWith(ageSecretKey: 'key-a', scriptId: 5);
+        await database.profilesDao.putAll([a.toCompanion()]);
+        final file = await a.file;
+        await file.writeAsString('proxies: [/a]');
+        if (fail) {
+          await database.customStatement(
+            'CREATE TRIGGER refuse_edit BEFORE INSERT ON profiles '
+            "WHEN NEW.url LIKE '%/b' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+          );
+        }
+        final real = ProviderContainer(
+          overrides: [
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+          ],
+        );
+        addTearDown(real.dispose);
+        globalState.container = real;
+        real.listen(configProvider, (_, _) {});
+        real.read(currentProfileIdProvider.notifier).value = a.id;
+        final action = real.read(profilesActionProvider.notifier);
+        final archive = File('${home.path}/${a.id}.zip');
+        final backup = Completer<bool>();
+        var queued = false;
+        real.listen(profilesProvider, (_, next) {
+          if (queued || next.singleOrNull?.url != '$url/b') return;
+          queued = true;
+          scheduleMicrotask(() {
+            action.setSelection(a.id, 'group', 'choice');
+            backup.complete(
+              real.read(backupActionProvider.notifier).backup((path) async {
+                await File(path).copy(archive.path);
+                return true;
+              }),
+            );
+          });
+        });
+        await real.read(profilesStreamProvider.future);
+        final operation = action.updateProfile(
+          a.copyWith(url: '$url/b', ageSecretKey: 'key-b', label: 'edited'),
+        );
+        if (fail) {
+          await expectLater(
+            operation,
+            throwsA(predicate((e) => e.toString().contains('refused'))),
+          );
+        } else {
+          expect(await operation, isTrue);
+          debouncer.cancel(FunctionTag.applyProfile);
+        }
+        expect(queued, isTrue);
+        expect(await backup.future, isTrue);
+        final source = fail ? 'a' : 'b';
+        final staged = '${home.path}/restore-${a.id}';
+        final data = await restoreTask((
+          archivePath: archive.path,
+          stagingDirPath: staged,
+        ));
+        for (final row in [
+          real.read(profilesProvider).single,
+          (await database.profilesDao.get(a.id))!,
+          data.profiles.single,
+        ]) {
+          expect(row.url, '$url/$source');
+          expect(row.ageSecretKey, 'key-$source');
+        }
+        expect((await database.profilesDao.get(a.id))!.selectedMap, {
+          'group': 'choice',
+        });
+        final restored = File(
+          BackupEntries.resolve(staged, BackupEntries.profile(a.id)),
+        );
+        expect(await restored.readAsString(), 'proxies: [/$source]');
+        expect(await file.readAsString(), 'proxies: [/$source]');
+      },
+    );
+  }
+
   for (final (deleted, placeholder) in [
     (false, false),
     (true, false),
@@ -133,15 +369,7 @@ void main() {
     test(
       'late subscription response after ${deleted ? "delete" : "URL edit"} cannot publish${placeholder ? " over a placeholder" : ""}',
       () async {
-        useLoopbackDownloads();
-        globalState.packageInfo = PackageInfo(
-          appName: 'FlClash',
-          packageName: 'com.follow.clash',
-          version: '1.0.0',
-          buildNumber: '1',
-        );
-        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-        addTearDown(() => server.close(force: true));
+        final server = await serveSubscriptions();
         final entered = Completer<void>();
         final release = Completer<void>();
         server.listen((incoming) async {

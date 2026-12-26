@@ -16,7 +16,7 @@ typedef ValidateConfig =
     Future<String?> Function(String path, String ageSecretKey);
 
 typedef CommitProfile =
-    void Function(Profile updated, File staged, File target);
+    Future<void> Function(Profile updated, File staged, File target);
 
 @freezed
 abstract class SubscriptionInfo with _$SubscriptionInfo {
@@ -203,7 +203,7 @@ extension ProfileExtension on Profile {
       }
       final updated = copyWith(lastUpdateDate: DateTime.now());
       if (commit != null) {
-        commit(updated, staged, target);
+        await commit(updated, staged, target);
       } else {
         await staged.rename(target.path);
       }

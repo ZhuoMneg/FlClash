@@ -4,6 +4,10 @@ part of '../action.dart';
 class ProfilesAction extends _$ProfilesAction {
   CoreController get _core => ref.read(coreHandlerProvider);
   final _downloads = <int, Future<Profile?>>{};
+  final _sourceEdits = <int>{};
+
+  SerialTaskScheduler get _archives =>
+      ref.read(backupActionProvider.notifier)._archives;
 
   @override
   void build() {}
@@ -38,8 +42,13 @@ class ProfilesAction extends _$ProfilesAction {
         .put(profile.copyWith(selectedMap: selectedMap));
   }
 
-  Future<void> deleteProfile(int id) async {
+  void _forgetDownload(int id) {
     unawaited(_downloads.remove(id));
+    _sourceEdits.remove(id);
+  }
+
+  Future<void> deleteProfile(int id) async {
+    _forgetDownload(id);
     await ref.read(profilesProvider.notifier).del(id);
     await clearEffect(id);
     final currentProfileId = ref.read(currentProfileIdProvider);
@@ -80,6 +89,7 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   void putProfile(Profile profile) {
+    if (_sourceEdits.contains(profile.id)) _forgetDownload(profile.id);
     ref.read(profilesProvider.notifier).put(profile);
     if (ref.read(currentProfileIdProvider) != null) return;
     ref.read(currentProfileIdProvider.notifier).value = profile.id;
@@ -186,44 +196,117 @@ class ProfilesAction extends _$ProfilesAction {
     return edited.saveFile(
       bytes,
       validate: (path, key) => _core.validateProfile(path, key),
-      commit: (updated, staged, target) {
-        if (!_sameSource(original)) {
+      commit: (updated, staged, target) async {
+        final saved = await _publish(
+          original,
+          updated,
+          staged,
+          target,
+          editing: true,
+        );
+        if (saved == null) {
           throw MessageException(currentAppLocalizations.updateFailed);
         }
-        final latest = ref.read(profilesProvider).getProfile(original.id)!;
-        staged.renameSync(target.path);
-        unawaited(_downloads.remove(original.id));
-        ref
-            .read(profilesProvider.notifier)
-            .put(
-              latest.copyWith(
-                url: updated.url,
-                ageSecretKey: updated.ageSecretKey,
-                label: updated.label,
-                autoUpdate: updated.autoUpdate,
-                autoUpdateDuration: updated.autoUpdateDuration,
-                lastUpdateDate: updated.lastUpdateDate,
-              ),
-            );
       },
     );
   }
 
-  bool _sameSource(Profile profile) {
+  bool _sameSource(Profile profile, {bool persisted = false}) {
     final latest = ref.read(profilesProvider).getProfile(profile.id);
+    final updated = profile.lastUpdateDate;
     return latest != null &&
         latest.type == profile.type &&
         latest.url == profile.url &&
         latest.ageSecretKey == profile.ageSecretKey &&
         latest.scriptId == profile.scriptId &&
-        latest.lastUpdateDate == profile.lastUpdateDate;
+        (latest.lastUpdateDate == updated ||
+            // Drift reads this column back in whole seconds.
+            persisted &&
+                updated != null &&
+                latest.lastUpdateDate?.microsecondsSinceEpoch ==
+                    updated.microsecondsSinceEpoch ~/
+                        Duration.microsecondsPerSecond *
+                        Duration.microsecondsPerSecond);
   }
 
-  Future<Profile?> _refresh(Profile profile) {
+  Profile _mergeEdit(Profile original, Profile updated) {
+    final latest = ref.read(profilesProvider).getProfile(original.id)!;
+    return latest.copyWith(
+      url: updated.url,
+      ageSecretKey: updated.ageSecretKey,
+      label: latest.label == original.label ? updated.label : latest.label,
+      autoUpdate: latest.autoUpdate == original.autoUpdate
+          ? updated.autoUpdate
+          : latest.autoUpdate,
+      autoUpdateDuration:
+          latest.autoUpdateDuration == original.autoUpdateDuration
+          ? updated.autoUpdateDuration
+          : latest.autoUpdateDuration,
+      subscriptionInfo: updated.subscriptionInfo,
+      lastUpdateDate: updated.lastUpdateDate,
+    );
+  }
+
+  Future<Profile?> _publish(
+    Profile original,
+    Profile updated,
+    File staged,
+    File target, {
+    required bool editing,
+    bool Function()? current,
+  }) {
+    return _archives.run(() async {
+      bool stale() => current?.call() == false || !_sameSource(original);
+      if (stale()) return null;
+      final previous = File('${staged.path}.previous');
+      final replaced = await target.exists();
+      var restoring = false;
+      try {
+        if (replaced) await target.copy(previous.path);
+        if (stale()) return null;
+        final latest = ref.read(profilesProvider).getProfile(original.id)!;
+        final merged = editing
+            ? _mergeEdit(original, updated)
+            : latest.copyWith(
+                label: latest.label.takeFirstValid([updated.label]),
+                subscriptionInfo: updated.subscriptionInfo,
+                lastUpdateDate: updated.lastUpdateDate,
+              );
+        staged.renameSync(target.path);
+        if (current == null) _forgetDownload(original.id);
+        try {
+          await ref.read(profilesProvider.notifier).putAndWait(merged);
+        } catch (writeError) {
+          if (replaced) {
+            restoring = true;
+            try {
+              previous.renameSync(target.path);
+            } on FileSystemException catch (error) {
+              throw FileSystemException(
+                'Profile write failed (${writeError.runtimeType}). Previous file retained: ${error.message}',
+                previous.path,
+                error.osError,
+              );
+            }
+          } else {
+            await target.safeDelete();
+          }
+          rethrow;
+        }
+        return ref.read(profilesProvider).getProfile(original.id);
+      } finally {
+        if (!restoring) await previous.safeDelete();
+      }
+    });
+  }
+
+  Future<Profile?> _refresh(Profile profile, {Profile? editing}) {
     late final Future<Profile?> task;
+    final original = editing ?? profile;
     bool current() => identical(_downloads[profile.id], task);
     Future<Profile?> download() async {
       Profile? committed;
+      var publishing = false;
       try {
         await profile.update(
           validate: (path, key) => _core.validateRemoteProfile(
@@ -231,30 +314,58 @@ class ProfilesAction extends _$ProfilesAction {
             key,
             hasScript: profile.scriptId != null,
           ),
-          commit: (updated, staged, target) {
-            if (!current() || !_sameSource(profile)) return;
-            final latest = ref.read(profilesProvider).getProfile(profile.id)!;
-            final merged = latest.copyWith(
-              label: latest.label.takeFirstValid([updated.label]),
-              subscriptionInfo: updated.subscriptionInfo,
-              lastUpdateDate: updated.lastUpdateDate,
+          commit: (updated, staged, target) async {
+            publishing = true;
+            committed = await _publish(
+              original,
+              updated,
+              staged,
+              target,
+              editing: editing != null,
+              current: current,
             );
-            staged.renameSync(target.path);
-            ref.read(profilesProvider.notifier).put(merged);
-            committed = merged;
           },
         );
-        return committed;
+        return current() ? committed : null;
+      } catch (_) {
+        if (!publishing && editing != null && current()) {
+          await _saveWithoutFile(original, profile, current);
+        }
+        rethrow;
       } finally {
-        if (current()) unawaited(_downloads.remove(profile.id));
+        if (current()) _forgetDownload(profile.id);
       }
     }
 
+    if (editing != null) _sourceEdits.add(profile.id);
     task = download();
     return _downloads[profile.id] = task;
   }
 
-  Future<void> updateProfile(
+  Future<void> _saveWithoutFile(
+    Profile original,
+    Profile edited,
+    bool Function() current,
+  ) {
+    return _archives.run(() async {
+      final file = File(await appPath.getProfilePath(edited.id.toString()));
+      final stat = await file.stat();
+      if (stat.type != FileSystemEntityType.notFound &&
+          !(stat.type == FileSystemEntityType.file && stat.size == 0)) {
+        return;
+      }
+      if (!current() || !_sameSource(original)) return;
+      final pending = edited.copyWith(
+        lastUpdateDate: null,
+        subscriptionInfo: null,
+      );
+      await ref
+          .read(profilesProvider.notifier)
+          .putAndWait(_mergeEdit(original, pending));
+    });
+  }
+
+  Future<bool> updateProfile(
     Profile profile, {
     bool showLoading = false,
   }) async {
@@ -263,10 +374,18 @@ class ProfilesAction extends _$ProfilesAction {
         : null;
     try {
       final previous = ref.read(profilesProvider).getProfile(profile.id);
-      if (previous == null) return;
-      if (previous != profile) ref.read(profilesProvider.notifier).put(profile);
-      final newProfile = await _refresh(profile);
-      if (newProfile == null || !_sameSource(newProfile)) return;
+      if (previous == null) return false;
+      final editing =
+          previous.url != profile.url ||
+          previous.ageSecretKey != profile.ageSecretKey;
+      if (!editing && _sourceEdits.contains(profile.id)) return false;
+      final newProfile = await _refresh(
+        editing ? profile : previous,
+        editing: editing ? previous : null,
+      );
+      if (newProfile == null || !_sameSource(newProfile, persisted: true)) {
+        return false;
+      }
       if (profile.id == ref.read(currentProfileIdProvider)) {
         ref
             .read(setupActionProvider.notifier)
@@ -284,6 +403,7 @@ class ProfilesAction extends _$ProfilesAction {
           ),
         );
       }
+      return true;
     } finally {
       if (operation != null) {
         ref

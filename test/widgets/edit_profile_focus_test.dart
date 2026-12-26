@@ -24,6 +24,16 @@ class _NoopSetupAction extends SetupAction {
   void autoApplyProfile() {}
 }
 
+class _FailedUpdate extends ProfilesAction {
+  @override
+  Future<bool> updateProfile(
+    Profile profile, {
+    bool showLoading = false,
+  }) async {
+    throw const MessageException('Rejected subscription');
+  }
+}
+
 Profile _urlProfile() =>
     Profile.normal(label: 'test', url: 'https://example.com/sub');
 
@@ -168,6 +178,30 @@ void main() {
       expect(find.byType(MetaChip), findsNothing);
     },
   );
+
+  testWidgets('a failed subscription edit stays open and reports why', (
+    tester,
+  ) async {
+    final profile = _urlProfile();
+    await pumpEditProfile(
+      tester,
+      profile: profile,
+      overrides: [
+        profilesProvider.overrideWith(() => TestProfiles([profile])),
+        profilesActionProvider.overrideWith(_FailedUpdate.new),
+      ],
+    );
+    final url = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.controller?.text == profile.url,
+    );
+    await tester.enterText(url, 'https://example.com/edited');
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(EditProfileView), findsOneWidget);
+    expect(find.text('Rejected subscription'), findsOneWidget);
+    expect(globalState.container.read(profilesProvider).single, profile);
+  });
 
   testWidgets('saving with auto update off ignores an emptied interval', (
     tester,

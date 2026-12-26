@@ -213,8 +213,15 @@ class Profiles extends _$Profiles {
 
   Profile labeled(Profile profile) => state.optimizeLabel(profile);
 
-  /// A new provider label follows into custom profiles whatever path set it.
   void put(Profile profile) {
+    unawaited(_put(profile).catchError(_reportOptimisticFailure));
+  }
+
+  Future<void> putAndWait(Profile profile) => _put(profile, file: true);
+
+  /// A new provider label follows into custom profiles whatever path set it.
+  Future<void> _put(Profile profile, {bool file = false}) {
+    final before = state;
     final newProfile = labeled(profile);
     final previous = state.getProfile(profile.id);
     final previousLabel = previous?.realLabel;
@@ -226,11 +233,29 @@ class Profiles extends _$Profiles {
             newProfile,
           ))
         : state.copyAndPut(newProfile, (item) => item.id == newProfile.id);
+    Future<void> persist(Future<void> Function() write) {
+      return _optimisticAsync(
+        next,
+        () => _serial(() async {
+          try {
+            await write();
+          } catch (_) {
+            if (file && previous != null) {
+              // The next queued selection reads its source from state.
+              state = identical(state, next)
+                  ? before
+                  : _undoFileEdit(before, next, previous, newProfile);
+            }
+            rethrow;
+          }
+        }),
+      );
+    }
+
     if (newProfile.type == ProfileType.custom ||
         previousLabel == null ||
         previousLabel == newProfile.realLabel) {
-      _optimistic(next, () => _serial(() => _putLatest([newProfile.id])));
-      return;
+      return persist(() => _putLatest([newProfile.id]));
     }
     final names = {previousLabel: newProfile.realLabel};
     final users = [
@@ -245,19 +270,51 @@ class Profiles extends _$Profiles {
     for (final user in users) {
       next = next.copyAndPut(user, (item) => item.id == user.id);
     }
-    _optimistic(
-      next,
-      () => _serial(
-        () => database.transaction(() async {
-          await database.proxyGroupsDao.renameUse(
-            await database.profilesDao.customIds().get(),
-            oldName: previousLabel,
-            newName: newProfile.realLabel,
-          );
-          await _putLatest([for (final user in users) user.id, newProfile.id]);
-        }),
-      ),
+    return persist(
+      () => database.transaction(() async {
+        await database.proxyGroupsDao.renameUse(
+          await database.profilesDao.customIds().get(),
+          oldName: previousLabel,
+          newName: newProfile.realLabel,
+        );
+        await _putLatest([for (final user in users) user.id, newProfile.id]);
+      }),
     );
+  }
+
+  List<Profile> _undoFileEdit(
+    List<Profile> before,
+    List<Profile> next,
+    Profile original,
+    Profile edited,
+  ) {
+    return state.map((item) {
+      if (item.id == edited.id &&
+          item.url == edited.url &&
+          item.ageSecretKey == edited.ageSecretKey &&
+          item.lastUpdateDate == edited.lastUpdateDate) {
+        return item.copyWith(
+          url: original.url,
+          ageSecretKey: original.ageSecretKey,
+          lastUpdateDate: original.lastUpdateDate,
+          subscriptionInfo: original.subscriptionInfo,
+          label: item.label == edited.label ? original.label : item.label,
+          autoUpdate: item.autoUpdate == edited.autoUpdate
+              ? original.autoUpdate
+              : item.autoUpdate,
+          autoUpdateDuration:
+              item.autoUpdateDuration == edited.autoUpdateDuration
+              ? original.autoUpdateDuration
+              : item.autoUpdateDuration,
+        );
+      }
+      if (item.type == ProfileType.custom &&
+          item.overrides == next.getProfile(item.id)?.overrides) {
+        final overrides = before.getProfile(item.id)?.overrides;
+        if (overrides != null) return item.copyWith(overrides: overrides);
+      }
+      return item;
+    }).toList();
   }
 
   /// Applies the changes [body] returns to the state too, so a put landing

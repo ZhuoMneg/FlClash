@@ -164,9 +164,10 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
     } else if (!hasUpdate) {
       profilesAction.putProfile(profile);
     } else {
-      unawaited(
-        globalState.safeRun(() => profilesAction.updateProfile(profile)),
+      final saved = await globalState.safeRun(
+        () => profilesAction.updateProfile(profile),
       );
+      if (saved != true) return;
     }
     if (mounted) {
       Navigator.of(context).pop();
@@ -388,7 +389,6 @@ Future<void> renameProfile(
   bool selectAll = false,
 }) async {
   final appLocalizations = context.appLocalizations;
-  final profilesAction = ref.read(profilesActionProvider.notifier);
   final label = await dialogs.showCommonDialog<String>(
     child: InputDialog(
       title: appLocalizations.rename,
@@ -399,10 +399,14 @@ Future<void> renameProfile(
       validator: (value) => validateProfileName(appLocalizations, value),
     ),
   );
-  if (label == null || label == profile.label) {
+  if (label == null || label == profile.label || !context.mounted) {
     return;
   }
-  profilesAction.putProfile(profile.copyWith(label: label));
+  final current = ref.read(profilesProvider).getProfile(profile.id);
+  if (current == null) return;
+  ref
+      .read(profilesActionProvider.notifier)
+      .putProfile(current.copyWith(label: label));
 }
 
 class _ProfileNameField extends StatelessWidget {

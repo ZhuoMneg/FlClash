@@ -257,17 +257,24 @@ void main() {
 
   testWidgets('a custom profile renames from its menu', (tester) async {
     final l = currentAppLocalizations;
-    await pumpProfiles(tester, profiles: [Profile.custom(label: 'mine')]);
+    final original = Profile.custom(label: 'mine');
+    final container = await pumpProfiles(tester, profiles: [original]);
 
     await openProfileMenu(tester, 'mine');
     await tester.tap(find.text(l.rename));
     await tester.pumpAndSettle();
+    container
+        .read(profilesActionProvider.notifier)
+        .setSelection(original.id, 'group', 'choice');
     await tester.enterText(find.byType(TextField), 'ours');
     await tester.tap(find.text(l.submit));
     await tester.pumpAndSettle();
 
     expect(find.text('ours'), findsOneWidget);
     expect(find.text('mine'), findsNothing);
+    expect(container.read(profilesProvider).single.selectedMap, {
+      'group': 'choice',
+    });
   });
 
   testWidgets('a profile another one uses as a provider is deleted once '

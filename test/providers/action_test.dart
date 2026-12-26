@@ -29,6 +29,9 @@ class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 void main() {
   group('ProfilesAction', () {
     test('keeps edited profile data when remote update fails', () async {
+      final home = Directory.systemTemp.createTempSync('profile-no-file-');
+      addTearDown(() => home.deleteSync(recursive: true));
+      await useAppPaths(home);
       final original = Profile.normal(label: 'old label', url: 'bad-url');
       final edited = original.copyWith(
         label: 'new label',
