@@ -853,9 +853,13 @@ extension ScriptExt on Script {
     return copyWith(lastUpdateTime: DateTime.now());
   }
 
-  Future<Script> update() async {
+  Future<String> download() async {
     final response = await request.getTextResponseForUrl(url!);
-    return save(response.data ?? '');
+    final content = response.data;
+    if (content == null || content.trim().isEmpty) {
+      throw MessageException(currentAppLocalizations.updateFailed);
+    }
+    return content;
   }
 }
 

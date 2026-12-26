@@ -10,6 +10,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../helpers/app_paths.dart';
+import '../helpers/downloads.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -37,9 +38,7 @@ void main() {
       buildNumber: '1',
     );
     addTearDown(container.dispose);
-    final overrides = HttpOverrides.current;
-    HttpOverrides.global = null;
-    addTearDown(() => HttpOverrides.global = overrides);
+    useLoopbackDownloads();
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     var body = <int>[];

@@ -290,10 +290,11 @@ class SetupAction extends _$SetupAction {
     }
 
     try {
-      if (_tunnelChanged(_currentTunnel) &&
-          !await applyProfile(silence: true)) {
-        _rollbackRunning(request);
-        return false;
+      while (_isCurrent(request) && _tunnelChanged(_currentTunnel)) {
+        if (!await applyProfile(silence: true)) {
+          _rollbackRunning(request);
+          return false;
+        }
       }
       await _startCoreRunning(request);
     } catch (_) {
@@ -930,7 +931,8 @@ class SetupAction extends _$SetupAction {
     }
     // Go answers a config it rejects by running its built-in default, which
     // has no proxies, so until this push succeeds no applied config is known.
-    _tunnelChangePending = tunnelChanged;
+    final waitForTunnel = tunnelChanged || params.networkTunnel != null;
+    _tunnelChangePending = waitForTunnel;
     _appliedInputs = null;
     globalState.lastConfigMd5 = null;
     globalState.lastConfigCounts = null;
@@ -971,9 +973,15 @@ class SetupAction extends _$SetupAction {
               }
               await _core.setupConfig(
                 params: setupParams,
-                preloadInvoke: tunnelChanged ? null : preloadInvoke,
+                preloadInvoke: waitForTunnel ? null : preloadInvoke,
               );
-              if (tunnelChanged && !profileFailed) await preloadInvoke?.call();
+              if (waitForTunnel && !profileFailed) {
+                if (_currentTunnel != params.networkTunnel) {
+                  rebuild = true;
+                  return;
+                }
+                await preloadInvoke?.call();
+              }
             });
             if (rebuild) return;
           } on CoreMethodException catch (error) {

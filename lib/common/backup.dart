@@ -64,7 +64,9 @@ abstract final class BackupEntries {
 
   static List<String> ofData(MigrationData data) {
     return of(
-      profileIds: data.profiles.map((item) => item.id),
+      profileIds: data.profiles
+          .where((p) => p.type != ProfileType.custom)
+          .map((item) => item.id),
       scriptIds: data.scripts.map((item) => item.id),
       providers: data.clashProviders,
       mitmModules: data.mitmModules,
@@ -81,6 +83,12 @@ abstract final class BackupEntries {
     providers: data.clashProviders,
     mitmModules: data.mitmModules,
   ).toSet();
+
+  static Future<bool> present(File file, String entry) async {
+    final stat = await file.stat();
+    return stat.type == FileSystemEntityType.file &&
+        (!entry.startsWith('$profilesDirectoryName/') || stat.size > 0);
+  }
 
   /// One that climbed out of the resources directory could carry the CA key.
   static bool _isResourceName(String name) =>
@@ -159,7 +167,7 @@ Future<void> writeBackupArchive({
     await encoder.addFile(File(databaseSnapshotPath), backupDatabaseName);
     for (final entry in entries) {
       final file = File(BackupEntries.resolve(homeDirPath, entry));
-      if (!await file.exists()) {
+      if (!await BackupEntries.present(file, entry)) {
         if (requiredFiles.contains(entry)) {
           throw FileSystemException(
             'Incomplete backup: missing local file',

@@ -110,6 +110,101 @@ void main() {
       expect(workDirs(), isEmpty);
     });
 
+    test(
+      'zero-byte placeholders are not valid local backup payloads',
+      () async {
+        final profile = _profile(53, 'Empty');
+        await testDatabase.profilesDao.putAll([profile.toCompanion()]);
+        final file = await profile.file;
+        expect(await file.length(), 0);
+        await expectLater(
+          backupToKept(actionOf(buildContainer())),
+          throwsA(isA<FileSystemException>()),
+        );
+        File(
+          BackupEntries.resolve(kept.path, BackupEntries.profile(53)),
+        ).createSync(recursive: true);
+        await file.writeAsString('keep');
+        await expectLater(
+          actionOf(buildContainer()).applyRestore(
+            MigrationData(profiles: [profile]),
+            RestoreOption.onlyProfiles,
+            stagingDirPath: kept.path,
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(await file.readAsString(), 'keep');
+      },
+    );
+
+    for (final fail in [false, true]) {
+      test(
+        'missing remote payloads ${fail ? "roll back" : "detach only different sources"}',
+        () async {
+          final original = Profile.normal(url: 'https://old.test/sub');
+          final keptProfile = Profile.normal(url: 'https://keep.test/sub');
+          final script = Script.create(label: 'A', url: 'https://old.test/s');
+          await testDatabase.profilesDao.putAll([
+            original.toCompanion(),
+            keptProfile.toCompanion(),
+          ]);
+          await testDatabase.scriptsDao.putAll([script.toCompanion()]);
+          final profileFile = await original.file;
+          await profileFile.writeAsString('old');
+          final sameFile = await keptProfile.file;
+          await sameFile.writeAsString('keep');
+          final scriptFile = File(await script.path);
+          await scriptFile.safeWriteAsString('old');
+          if (fail) {
+            await testDatabase.customStatement(
+              'CREATE TRIGGER refuse_profiles BEFORE INSERT ON profiles '
+              "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            );
+          }
+          final restore = actionOf(buildContainer()).applyRestore(
+            MigrationData(
+              profiles: [
+                original.copyWith(url: 'https://new.test/sub'),
+                keptProfile,
+              ],
+              scripts: [script.copyWith(url: 'https://new.test/s')],
+            ),
+            RestoreOption.onlyProfiles,
+            stagingDirPath: kept.path,
+          );
+          if (fail) {
+            await expectLater(restore, throwsA(anything));
+            expect(await profileFile.readAsString(), 'old');
+            expect(await scriptFile.readAsString(), 'old');
+          } else {
+            await restore;
+            expect(await profileFile.exists(), isFalse);
+            expect(await scriptFile.exists(), isFalse);
+          }
+          expect(await sameFile.readAsString(), 'keep');
+        },
+      );
+    }
+
+    test(
+      'a missing remote payload cannot discard an unowned local file',
+      () async {
+        final incoming = Profile.normal(url: 'https://new.test/sub');
+        final file = await incoming.file;
+        await file.writeAsString('not a cache');
+        await expectLater(
+          actionOf(buildContainer()).applyRestore(
+            MigrationData(profiles: [incoming]),
+            RestoreOption.onlyProfiles,
+            stagingDirPath: kept.path,
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(await file.readAsString(), 'not a cache');
+        expect(await testDatabase.profilesDao.query().get(), isEmpty);
+      },
+    );
+
     test('a snapshot cannot lose a deleted local profile silently', () async {
       final profile = _profile(51, 'Local');
       await testDatabase.profilesDao.putAll([profile.toCompanion()]);

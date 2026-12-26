@@ -1384,6 +1384,61 @@ void main() {
       skip: !Platform.isWindows,
     );
 
+    test(
+      'startup waits for a tunnel disabled while the first setup is in flight',
+      () async {
+        final profile = Profile.normal(label: 'p');
+        final core = _MockCoreHandlerInterface();
+        final entered = Completer<void>();
+        final resume = Completer<void>();
+        final action = _MessageFailureSetupAction();
+        final pushed = <SetupParams>[];
+        when(() => core.getProfileBase(any())).thenAnswer(
+          (_) async => const ProfileBase(config: {}, digest: 'unchanged'),
+        );
+        when(() => core.setupConfig(any())).thenAnswer((call) async {
+          pushed.add(call.positionalArguments.single as SetupParams);
+          if (pushed.length == 1) {
+            entered.complete();
+            await resume.future;
+          }
+          expect(action.coreRunningCalls, isEmpty);
+        });
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([profile])),
+            currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+            setupStateProvider.overrideWith(
+              (_, id) => nullProfileSetupState.copyWith(profileId: id),
+            ),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(() => action),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        final settings = scoped.read(networkSettingProvider.notifier);
+        final tunnel = NetworkTunnelSettings(
+          host: '192.0.2.1',
+          token: 'test',
+          privateKey: 'test',
+          profileId: profile.id,
+        );
+        settings.update((s) => s.copyWith(networkTunnel: tunnel));
+        scoped.read(setupActionProvider.notifier);
+        final starting = action.setRunning(true, initialize: true);
+        await entered.future;
+        settings.update(
+          (s) => s.copyWith(networkTunnel: const NetworkTunnelSettings()),
+        );
+        resume.complete();
+        expect(await starting, isTrue);
+        expect(pushed.map((p) => p.networkTunnel), [tunnel, null]);
+        expect(action.coreRunningCalls, [true]);
+        await action.setRunning(false);
+      },
+      skip: !Platform.isWindows,
+    );
+
     for (final switchProfile in [false, true]) {
       test(
         'a blocked build adopts the latest ${switchProfile ? "profile" : "mode and port"} before submission',

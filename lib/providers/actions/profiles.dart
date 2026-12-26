@@ -158,8 +158,55 @@ class ProfilesAction extends _$ProfilesAction {
   Future<void> ensureProfileFile(Profile profile) async {
     if (profile.type != ProfileType.url) return;
     final file = File(await appPath.getProfilePath(profile.id.toString()));
-    if (await file.exists() || !_sameSource(profile)) return;
-    await (_downloads[profile.id] ?? _refresh(profile));
+    final stat = await file.stat();
+    if (stat.type == FileSystemEntityType.file && stat.size > 0 ||
+        !_sameSource(profile)) {
+      return;
+    }
+    var active = _downloads[profile.id] ?? _refresh(profile);
+    while (true) {
+      await active;
+      final next = _downloads[profile.id];
+      if (next == null) return;
+      active = next;
+    }
+  }
+
+  Future<void> refreshProfile(int id) async {
+    final profile = ref.read(profilesProvider).getProfile(id);
+    if (profile == null || profile.type != ProfileType.url) return;
+    await updateProfile(profile, showLoading: true);
+  }
+
+  Future<Profile> saveEditedProfile(
+    Profile original,
+    Profile edited,
+    Uint8List bytes,
+  ) {
+    return edited.saveFile(
+      bytes,
+      validate: (path, key) => _core.validateProfile(path, key),
+      commit: (updated, staged, target) {
+        if (!_sameSource(original)) {
+          throw MessageException(currentAppLocalizations.updateFailed);
+        }
+        final latest = ref.read(profilesProvider).getProfile(original.id)!;
+        staged.renameSync(target.path);
+        unawaited(_downloads.remove(original.id));
+        ref
+            .read(profilesProvider.notifier)
+            .put(
+              latest.copyWith(
+                url: updated.url,
+                ageSecretKey: updated.ageSecretKey,
+                label: updated.label,
+                autoUpdate: updated.autoUpdate,
+                autoUpdateDuration: updated.autoUpdateDuration,
+                lastUpdateDate: updated.lastUpdateDate,
+              ),
+            );
+      },
+    );
   }
 
   bool _sameSource(Profile profile) {
@@ -349,12 +396,9 @@ class ProfilesAction extends _$ProfilesAction {
         label: label,
         load: url.isNotEmpty
             ? () => updateProfile(profile, showLoading: true)
-            : () async => profiles.put(
-                await profile.saveFile(
-                  utf8.encode(content),
-                  validate: (path, key) => _core.validateProfile(path, key),
-                ),
-              ),
+            : () async {
+                await saveEditedProfile(profile, profile, utf8.encode(content));
+              },
       ));
     }
     for (final (:label, :url, ageSecretKey: _, :content)

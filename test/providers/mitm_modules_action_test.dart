@@ -17,6 +17,7 @@ import 'package:path/path.dart';
 import 'package:riverpod/riverpod.dart';
 
 import '../helpers/app_paths.dart';
+import '../helpers/downloads.dart';
 
 /// Real downloads over loopback: the test binding answers every request with a
 /// 400, so its override is lifted while a test runs.
@@ -51,9 +52,7 @@ void main() {
   tearDownAll(() => server.close(force: true));
 
   setUp(() async {
-    final bindingOverrides = HttpOverrides.current;
-    HttpOverrides.global = null;
-    addTearDown(() => HttpOverrides.global = bindingOverrides);
+    useLoopbackDownloads();
     home = await Directory.systemTemp.createTemp('mitm_modules_action');
     addTearDown(() => home.delete(recursive: true));
     await useAppPaths(home);

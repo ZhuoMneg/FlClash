@@ -14,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod/riverpod.dart';
 
+import '../helpers/downloads.dart';
+
 String _iconSetJson(String name, List<String> icons) => json.encode({
   'name': name,
   'icons': [
@@ -55,9 +57,7 @@ void main() {
   tearDownAll(() => server.close(force: true));
 
   setUp(() {
-    final bindingOverrides = HttpOverrides.current;
-    HttpOverrides.global = null;
-    addTearDown(() => HttpOverrides.global = bindingOverrides);
+    useLoopbackDownloads();
     held = null;
     testDatabase = db.Database(NativeDatabase.memory());
     db.database = testDatabase;

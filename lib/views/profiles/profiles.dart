@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:fl_clash/common/common.dart';
@@ -50,7 +51,7 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
     final updateProfiles = profiles.map<Future>((profile) async {
       if (profile.type != ProfileType.url) return;
       try {
-        await profilesAction.updateProfile(profile, showLoading: true);
+        await profilesAction.refreshProfile(profile.id);
       } catch (e) {
         messages.add(
           UpdatingMessage(
@@ -344,7 +345,7 @@ class ProfileItem extends ConsumerWidget {
     await globalState.loadingRun(() async {
       await ref
           .read(profilesActionProvider.notifier)
-          .updateProfile(profile, showLoading: true);
+          .refreshProfile(profile.id);
     }, tag: LoadingTag.profiles);
   }
 
@@ -403,7 +404,7 @@ class ProfileItem extends ConsumerWidget {
   Future<void> _handleExportFile(BuildContext context) async {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.safeRun<bool>(() async {
-      final mFile = await profile.file;
+      final mFile = File(await appPath.getProfilePath(profile.id.toString()));
       final value = await picker.saveFile(
         profile.exportFileName,
         mFile.readAsBytesSync(),

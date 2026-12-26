@@ -7,7 +7,6 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/action.dart';
-import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
@@ -123,9 +122,14 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
       });
       return;
     }
-    final current =
-        ref.read(profilesProvider).getProfile(widget.profile.id) ??
-        widget.profile;
+    final current = ref.read(profilesProvider).getProfile(widget.profile.id);
+    if (current == null) {
+      dialogs.showBanner(
+        context.appLocalizations.updateFailed,
+        level: BannerLevel.error,
+      );
+      return;
+    }
     final interval = int.tryParse(_autoUpdateDurationController.text);
     var profile = current.copyWith(
       url: _urlController.text,
@@ -152,16 +156,11 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
         }
       }
       final savedProfile = await globalState.safeRun(
-        () => profile.saveFile(
-          _fileData!,
-          validate: (path, key) =>
-              ref.read(coreHandlerProvider).validateProfile(path, key),
-        ),
+        () => profilesAction.saveEditedProfile(current, profile, _fileData!),
       );
       if (savedProfile == null) {
         return;
       }
-      profilesAction.putProfile(savedProfile);
     } else if (!hasUpdate) {
       profilesAction.putProfile(profile);
     } else {

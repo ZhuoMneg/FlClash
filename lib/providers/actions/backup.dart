@@ -8,12 +8,15 @@ typedef BackupFetch = Future<String?> Function(String downloadPath);
 
 @Riverpod(keepAlive: true)
 class BackupAction extends _$BackupAction {
+  final _archives = SerialTaskScheduler();
+
   @override
   void build() {}
 
   Future<bool> backup(BackupDelivery deliver) {
     return _withWorkDir((workDir) async {
-      return deliver(await _createArchive(workDir));
+      final archive = await _archives.run(() => _createArchive(workDir));
+      return deliver(archive);
     });
   }
 
@@ -37,7 +40,9 @@ class BackupAction extends _$BackupAction {
             currentAppLocalizations.backupFromNewerVersion,
         });
       }
-      await applyRestore(data, option, stagingDirPath: stagingDirPath);
+      await _archives.run(
+        () => applyRestore(data, option, stagingDirPath: stagingDirPath),
+      );
       return true;
     });
   }
@@ -166,6 +171,28 @@ class BackupAction extends _$BackupAction {
     final replacedDirPath = join(stagingDirPath, 'replaced');
     final copied = <String, bool>{};
     final requiredFiles = BackupEntries.requiredFiles(data);
+    final previousProfiles = {
+      for (final p in await database.profilesDao.query().get()) p.id: p,
+    };
+    final previousScripts = {
+      for (final s in await database.scriptsDao.query().get()) s.id: s,
+    };
+    final incompatible = {
+      for (final p in data.profiles)
+        if (p.type == ProfileType.url &&
+            (previousProfiles[p.id]?.url != p.url ||
+                previousProfiles[p.id]?.ageSecretKey != p.ageSecretKey))
+          BackupEntries.profile(p.id),
+      for (final s in data.scripts)
+        if (s.url?.isNotEmpty == true && previousScripts[s.id]?.url != s.url)
+          BackupEntries.script(s.id),
+    };
+    final oldCaches = {
+      for (final p in previousProfiles.values)
+        if (p.type == ProfileType.url) BackupEntries.profile(p.id),
+      for (final s in previousScripts.values)
+        if (s.url?.isNotEmpty == true) BackupEntries.script(s.id),
+    };
     Future<void> putBack() async {
       for (final MapEntry(key: entry, value: replaced) in copied.entries) {
         final target = BackupEntries.resolve(homeDirPath, entry);
@@ -182,22 +209,34 @@ class BackupAction extends _$BackupAction {
     try {
       for (final entry in BackupEntries.ofData(data)) {
         final staged = File(BackupEntries.resolve(stagingDirPath, entry));
-        if (!await staged.exists()) {
+        final present = await BackupEntries.present(staged, entry);
+        if (!present) {
           if (requiredFiles.contains(entry)) {
             throw FileSystemException(
               'Incomplete backup: missing local file',
               entry,
             );
           }
-          continue;
+          if (!incompatible.contains(entry)) continue;
         }
         final target = File(BackupEntries.resolve(homeDirPath, entry));
         final replaced = await target.exists();
+        if (!present && !replaced) continue;
+        if (!present && !oldCaches.contains(entry)) {
+          throw FileSystemException(
+            'Cannot replace an unrelated local file',
+            entry,
+          );
+        }
         if (replaced) {
           await target.safeCopy(BackupEntries.resolve(replacedDirPath, entry));
         }
         copied[entry] = replaced;
-        await staged.safeCopy(target.path);
+        if (present) {
+          await staged.safeCopy(target.path);
+        } else if (replaced) {
+          await target.delete();
+        }
       }
     } catch (_) {
       await putBack();

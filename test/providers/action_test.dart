@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/core/controller.dart';
@@ -12,11 +13,15 @@ import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/state.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod/riverpod.dart';
 
+import '../helpers/app_paths.dart';
+import '../helpers/downloads.dart';
 import '../helpers/test_profiles.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
@@ -188,6 +193,71 @@ void main() {
       action.deleteScript(2);
       expect(setupAction.applyCount, appliesBefore + 1);
     });
+
+    for (final deleted in [false, true]) {
+      test(
+        'a late script response cannot undo a ${deleted ? "deletion" : "newer refresh"}',
+        () async {
+          final home = Directory.systemTemp.createTempSync('script-download-');
+          addTearDown(() => home.deleteSync(recursive: true));
+          await useAppPaths(home);
+          loadAppLocalizations(const Locale('en'));
+          useLoopbackDownloads();
+          globalState.packageInfo = PackageInfo(
+            appName: 'FlClash',
+            packageName: 'com.follow.clash',
+            version: '1.0.0',
+            buildNumber: '1',
+          );
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(() => server.close(force: true));
+          final entered = Completer<void>();
+          final release = Completer<void>();
+          server.listen((incoming) async {
+            if (incoming.uri.path == '/old') {
+              entered.complete();
+              await release.future;
+            }
+            incoming.response.write(incoming.uri.path);
+            await incoming.response.close();
+          });
+          final url = 'http://127.0.0.1:${server.port}';
+          final remote = script(1, url: '$url/old');
+          final container = scriptsContainer(
+            Profile.normal(),
+            _ApplyRecordingSetupAction(),
+          );
+          globalState.container = container;
+          final action = container.read(scriptsActionProvider.notifier);
+          await container.read(scriptsProvider.future);
+          action.putScript(remote);
+          final pending = action.updateScript(remote);
+          await entered.future;
+          if (deleted) {
+            action.deleteScript(1);
+          } else {
+            await action.updateScript(remote.copyWith(url: '$url/new'));
+          }
+          release.complete();
+          await pending;
+          final file = File(await remote.path);
+          if (deleted) {
+            expect(container.read(scriptsProvider).value, isEmpty);
+            expect(await file.exists(), isFalse);
+          } else {
+            expect(
+              container.read(scriptsProvider).value!.single.url,
+              '$url/new',
+            );
+            expect(await file.readAsString(), '/new');
+          }
+          expect(
+            container.read(isUpdatingProvider(remote.updatingKey)),
+            isFalse,
+          );
+        },
+      );
+    }
 
     test(
       'updateScript releases the updating key when the download fails',

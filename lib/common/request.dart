@@ -36,16 +36,7 @@ class Request {
   Request() {
     dio = Dio(BaseOptions(headers: {'User-Agent': browserUa}));
     _clashDio = Dio();
-    _clashDio.httpClientAdapter = IOHttpClientAdapter(
-      createHttpClient: () {
-        final client = HttpClient();
-        client.findProxy = (Uri uri) {
-          client.userAgent = globalState.ua;
-          return _findProxy(uri);
-        };
-        return client;
-      },
-    );
+    _clashDio.httpClientAdapter = _downloadAdapter();
     releaseDio = Dio(BaseOptions(headers: {'User-Agent': browserUa}));
     releaseDio.httpClientAdapter = IOHttpClientAdapter(
       createHttpClient: () {
@@ -54,6 +45,28 @@ class Request {
           ..findProxy = _findProxy;
       },
     );
+  }
+
+  IOHttpClientAdapter _downloadAdapter() => IOHttpClientAdapter(
+    createHttpClient: () {
+      final client = HttpClient();
+      client.findProxy = (Uri uri) {
+        client.userAgent = globalState.ua;
+        return _findProxy(uri);
+      };
+      return client;
+    },
+  );
+
+  @visibleForTesting
+  void Function() isolateDownloads() {
+    final previous = _clashDio.httpClientAdapter;
+    final isolated = _downloadAdapter();
+    _clashDio.httpClientAdapter = isolated;
+    return () {
+      _clashDio.httpClientAdapter = previous;
+      isolated.close(force: true);
+    };
   }
 
   String _findProxy(Uri uri) {

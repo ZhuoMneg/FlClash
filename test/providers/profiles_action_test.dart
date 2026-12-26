@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
@@ -20,6 +21,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:yaml/yaml.dart';
 
 import '../helpers/app_paths.dart';
+import '../helpers/downloads.dart';
 import '../helpers/test_app.dart';
 import '../helpers/test_profiles.dart';
 
@@ -82,11 +84,56 @@ void main() {
 
   for (final deleted in [false, true]) {
     test(
-      'late subscription response after ${deleted ? "delete" : "URL edit"} cannot publish',
+      'a file edit finishing after ${deleted ? "deletion" : "selection"} preserves the newer state',
       () async {
-        final previous = HttpOverrides.current;
-        HttpOverrides.global = null;
-        addTearDown(() => HttpOverrides.global = previous);
+        final original = Profile.normal(label: 'original');
+        final profiles = container.read(profilesProvider.notifier)
+          ..put(original);
+        final entered = Completer<void>();
+        final resume = Completer<void>();
+        when(() => core.validateConfig(any())).thenAnswer((_) async {
+          entered.complete();
+          await resume.future;
+          return null;
+        });
+        final action = container.read(profilesActionProvider.notifier);
+        final save = action.saveEditedProfile(
+          original,
+          original.copyWith(label: 'edited'),
+          Uint8List.fromList('proxies: []'.codeUnits),
+        );
+        await entered.future;
+        if (deleted) {
+          await profiles.del(original.id);
+        } else {
+          action.setSelection(original.id, 'group', 'choice');
+        }
+        final file = File(await appPath.getProfilePath(original.id.toString()));
+        resume.complete();
+        if (deleted) {
+          await expectLater(save, throwsA(isA<MessageException>()));
+          expect(container.read(profilesProvider), isEmpty);
+          expect(await file.exists(), isFalse);
+        } else {
+          await save;
+          final stored = container.read(profilesProvider).single;
+          expect(stored.label, 'edited');
+          expect(stored.selectedMap, {'group': 'choice'});
+          expect(await file.readAsString(), 'proxies: []');
+        }
+      },
+    );
+  }
+
+  for (final (deleted, placeholder) in [
+    (false, false),
+    (true, false),
+    (true, true),
+  ]) {
+    test(
+      'late subscription response after ${deleted ? "delete" : "URL edit"} cannot publish${placeholder ? " over a placeholder" : ""}',
+      () async {
+        useLoopbackDownloads();
         globalState.packageInfo = PackageInfo(
           appName: 'FlClash',
           packageName: 'com.follow.clash',
@@ -110,12 +157,16 @@ void main() {
         final profiles = container.read(profilesProvider.notifier)..put(a);
         container.read(currentProfileIdProvider.notifier).value = a.id;
         final action = container.read(profilesActionProvider.notifier);
+        if (placeholder) {
+          expect(await (await a.file).length(), 0);
+        }
         final pending = deleted
             ? action.ensureProfileFile(a)
             : action.updateProfile(a);
         await entered.future;
         if (deleted) {
           await profiles.del(a.id);
+          if (placeholder) await (await a.file).delete();
         } else {
           final b = a.copyWith(url: '$url/b');
           await action.updateProfile(b);
