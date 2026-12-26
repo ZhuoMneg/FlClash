@@ -110,6 +110,32 @@ void main() {
       expect(workDirs(), isEmpty);
     });
 
+    test('a snapshot cannot lose a deleted local profile silently', () async {
+      final profile = _profile(51, 'Local');
+      await testDatabase.profilesDao.putAll([profile.toCompanion()]);
+      final snapshot = join(kept.path, backupDatabaseName);
+      await testDatabase.customStatement('VACUUM INTO ?', [snapshot]);
+      await testDatabase.delete(testDatabase.profiles).go();
+      await expectLater(
+        backupTask((
+          archivePath: join(kept.path, 'missing.zip'),
+          configMap: const {'version': 1},
+          databaseSnapshotPath: snapshot,
+          homeDirPath: home.path,
+        )),
+        throwsA(isA<FileSystemException>()),
+      );
+      await expectLater(
+        actionOf(buildContainer()).applyRestore(
+          MigrationData(profiles: [profile]),
+          RestoreOption.onlyProfiles,
+          stagingDirPath: kept.path,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await testDatabase.profilesDao.query().get(), isEmpty);
+    });
+
     test('brings back the attachments of local modules and cleans the '
         'rest', () async {
       final module = MitmModule(

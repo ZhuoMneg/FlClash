@@ -64,12 +64,6 @@ class BackupAction extends _$BackupAction {
   Future<String> _createArchive(String workDir) async {
     final databaseSnapshotPath = join(workDir, backupDatabaseName);
     await database.customStatement('VACUUM INTO ?', [databaseSnapshotPath]);
-    final (profileIds, scriptIds, providers, mitmModules) = await (
-      database.profilesDao.query().map((item) => item.id).get(),
-      database.scriptsDao.query().map((item) => item.id).get(),
-      database.clashProvidersDao.query().get(),
-      database.mitmModulesDao.query().get(),
-    ).wait;
     final config = ref.read(configProvider);
     final configMap = config
         .copyWith(
@@ -85,12 +79,6 @@ class BackupAction extends _$BackupAction {
       configMap: configMap,
       databaseSnapshotPath: databaseSnapshotPath,
       homeDirPath: await appPath.homeDirPath,
-      entries: BackupEntries.of(
-        profileIds: profileIds,
-        scriptIds: scriptIds,
-        providers: providers,
-        mitmModules: mitmModules,
-      ),
     ));
     return archivePath;
   }
@@ -177,6 +165,7 @@ class BackupAction extends _$BackupAction {
     final homeDirPath = await appPath.homeDirPath;
     final replacedDirPath = join(stagingDirPath, 'replaced');
     final copied = <String, bool>{};
+    final requiredFiles = BackupEntries.requiredFiles(data);
     Future<void> putBack() async {
       for (final MapEntry(key: entry, value: replaced) in copied.entries) {
         final target = BackupEntries.resolve(homeDirPath, entry);
@@ -194,6 +183,12 @@ class BackupAction extends _$BackupAction {
       for (final entry in BackupEntries.ofData(data)) {
         final staged = File(BackupEntries.resolve(stagingDirPath, entry));
         if (!await staged.exists()) {
+          if (requiredFiles.contains(entry)) {
+            throw FileSystemException(
+              'Incomplete backup: missing local file',
+              entry,
+            );
+          }
           continue;
         }
         final target = File(BackupEntries.resolve(homeDirPath, entry));

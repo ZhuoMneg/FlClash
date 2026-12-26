@@ -3,6 +3,7 @@ part of '../action.dart';
 @Riverpod(keepAlive: true)
 class ProfilesAction extends _$ProfilesAction {
   CoreController get _core => ref.read(coreHandlerProvider);
+  final _downloads = <int, Future<Profile?>>{};
 
   @override
   void build() {}
@@ -38,6 +39,7 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> deleteProfile(int id) async {
+    unawaited(_downloads.remove(id));
     await ref.read(profilesProvider.notifier).del(id);
     await clearEffect(id);
     final currentProfileId = ref.read(currentProfileIdProvider);
@@ -153,6 +155,58 @@ class ProfilesAction extends _$ProfilesAction {
     }
   }
 
+  Future<void> ensureProfileFile(Profile profile) async {
+    if (profile.type != ProfileType.url) return;
+    final file = File(await appPath.getProfilePath(profile.id.toString()));
+    if (await file.exists() || !_sameSource(profile)) return;
+    await (_downloads[profile.id] ?? _refresh(profile));
+  }
+
+  bool _sameSource(Profile profile) {
+    final latest = ref.read(profilesProvider).getProfile(profile.id);
+    return latest != null &&
+        latest.type == profile.type &&
+        latest.url == profile.url &&
+        latest.ageSecretKey == profile.ageSecretKey &&
+        latest.scriptId == profile.scriptId &&
+        latest.lastUpdateDate == profile.lastUpdateDate;
+  }
+
+  Future<Profile?> _refresh(Profile profile) {
+    late final Future<Profile?> task;
+    bool current() => identical(_downloads[profile.id], task);
+    Future<Profile?> download() async {
+      Profile? committed;
+      try {
+        await profile.update(
+          validate: (path, key) => _core.validateRemoteProfile(
+            path,
+            key,
+            hasScript: profile.scriptId != null,
+          ),
+          commit: (updated, staged, target) {
+            if (!current() || !_sameSource(profile)) return;
+            final latest = ref.read(profilesProvider).getProfile(profile.id)!;
+            final merged = latest.copyWith(
+              label: latest.label.takeFirstValid([updated.label]),
+              subscriptionInfo: updated.subscriptionInfo,
+              lastUpdateDate: updated.lastUpdateDate,
+            );
+            staged.renameSync(target.path);
+            ref.read(profilesProvider.notifier).put(merged);
+            committed = merged;
+          },
+        );
+        return committed;
+      } finally {
+        if (current()) unawaited(_downloads.remove(profile.id));
+      }
+    }
+
+    task = download();
+    return _downloads[profile.id] = task;
+  }
+
   Future<void> updateProfile(
     Profile profile, {
     bool showLoading = false,
@@ -161,26 +215,11 @@ class ProfilesAction extends _$ProfilesAction {
         ? ref.read(updatingKeysProvider.notifier).start(profile.updatingKey)
         : null;
     try {
-      ref.read(profilesProvider.notifier).put(profile);
-      final updated = await profile.update(
-        validate: (path, key) => _core.validateRemoteProfile(
-          path,
-          key,
-          hasScript: profile.scriptId != null,
-        ),
-      );
-      // The download can take minutes; edits and deletes made meanwhile win.
-      final latest = ref.read(profilesProvider).getProfile(profile.id);
-      if (latest == null) {
-        await clearEffect(profile.id);
-        return;
-      }
-      final newProfile = latest.copyWith(
-        label: latest.label.takeFirstValid([updated.label]),
-        subscriptionInfo: updated.subscriptionInfo,
-        lastUpdateDate: updated.lastUpdateDate,
-      );
-      ref.read(profilesProvider.notifier).put(newProfile);
+      final previous = ref.read(profilesProvider).getProfile(profile.id);
+      if (previous == null) return;
+      if (previous != profile) ref.read(profilesProvider.notifier).put(profile);
+      final newProfile = await _refresh(profile);
+      if (newProfile == null || !_sameSource(newProfile)) return;
       if (profile.id == ref.read(currentProfileIdProvider)) {
         ref
             .read(setupActionProvider.notifier)

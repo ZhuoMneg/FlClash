@@ -4,11 +4,13 @@ import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/migration.dart';
 import 'package:fl_clash/common/mitm_module.dart';
 import 'package:fl_clash/database/database.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
@@ -69,6 +71,17 @@ abstract final class BackupEntries {
     );
   }
 
+  static Set<String> requiredFiles(MigrationData data) => of(
+    profileIds: data.profiles
+        .where((p) => p.type == ProfileType.file)
+        .map((p) => p.id),
+    scriptIds: data.scripts
+        .where((s) => s.url?.isNotEmpty != true)
+        .map((s) => s.id),
+    providers: data.clashProviders,
+    mitmModules: data.mitmModules,
+  ).toSet();
+
   /// One that climbed out of the resources directory could carry the CA key.
   static bool _isResourceName(String name) =>
       name.isNotEmpty &&
@@ -87,7 +100,6 @@ typedef BackupArchiveRequest = ({
   Map<String, Object?> configMap,
   String databaseSnapshotPath,
   String homeDirPath,
-  List<String> entries,
 });
 
 typedef RestoreArchiveRequest = ({String archivePath, String stagingDirPath});
@@ -96,13 +108,26 @@ Future<void> backupTask(BackupArchiveRequest request) {
   return compute(_backupTask, request);
 }
 
-Future<void> _backupTask(BackupArchiveRequest request) {
+Future<void> _backupTask(BackupArchiveRequest request) async {
+  final snapshot = Database(NativeDatabase(File(request.databaseSnapshotPath)));
+  final MigrationData data;
+  try {
+    data = MigrationData(
+      profiles: await snapshot.profilesDao.query().get(),
+      scripts: await snapshot.scriptsDao.query().get(),
+      clashProviders: await snapshot.clashProvidersDao.query().get(),
+      mitmModules: await snapshot.mitmModulesDao.query().get(),
+    );
+  } finally {
+    await snapshot.close();
+  }
   return writeBackupArchive(
     archivePath: request.archivePath,
     configMap: request.configMap,
     databaseSnapshotPath: request.databaseSnapshotPath,
     homeDirPath: request.homeDirPath,
-    entries: request.entries,
+    entries: BackupEntries.ofData(data),
+    requiredFiles: BackupEntries.requiredFiles(data),
   );
 }
 
@@ -124,6 +149,7 @@ Future<void> writeBackupArchive({
   required String databaseSnapshotPath,
   required String homeDirPath,
   required Iterable<String> entries,
+  Set<String> requiredFiles = const {},
 }) async {
   final encoder = ZipFileEncoder()..create(archivePath);
   try {
@@ -133,9 +159,16 @@ Future<void> writeBackupArchive({
     await encoder.addFile(File(databaseSnapshotPath), backupDatabaseName);
     for (final entry in entries) {
       final file = File(BackupEntries.resolve(homeDirPath, entry));
-      if (await file.exists()) {
-        await encoder.addFile(file, entry);
+      if (!await file.exists()) {
+        if (requiredFiles.contains(entry)) {
+          throw FileSystemException(
+            'Incomplete backup: missing local file',
+            entry,
+          );
+        }
+        continue;
       }
+      await encoder.addFile(file, entry);
     }
   } finally {
     await encoder.close();

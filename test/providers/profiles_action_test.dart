@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
@@ -7,6 +8,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
+import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
@@ -14,6 +16,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:yaml/yaml.dart';
 
 import '../helpers/app_paths.dart';
@@ -75,6 +78,62 @@ void main() {
   Future<List<Map>> savedProxies(Profile profile) async {
     final config = loadYaml(await (await profile.file).readAsString()) as Map;
     return [for (final proxy in config['proxies'] as List) proxy as Map];
+  }
+
+  for (final deleted in [false, true]) {
+    test(
+      'late subscription response after ${deleted ? "delete" : "URL edit"} cannot publish',
+      () async {
+        final previous = HttpOverrides.current;
+        HttpOverrides.global = null;
+        addTearDown(() => HttpOverrides.global = previous);
+        globalState.packageInfo = PackageInfo(
+          appName: 'FlClash',
+          packageName: 'com.follow.clash',
+          version: '1.0.0',
+          buildNumber: '1',
+        );
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        server.listen((incoming) async {
+          if (incoming.uri.path == '/a') {
+            entered.complete();
+            await release.future;
+          }
+          incoming.response.write('proxies: [${incoming.uri.path}]');
+          await incoming.response.close();
+        });
+        final url = 'http://127.0.0.1:${server.port}';
+        final a = Profile.normal(url: '$url/a').copyWith(scriptId: 5);
+        final profiles = container.read(profilesProvider.notifier)..put(a);
+        container.read(currentProfileIdProvider.notifier).value = a.id;
+        final action = container.read(profilesActionProvider.notifier);
+        final pending = deleted
+            ? action.ensureProfileFile(a)
+            : action.updateProfile(a);
+        await entered.future;
+        if (deleted) {
+          await profiles.del(a.id);
+        } else {
+          final b = a.copyWith(url: '$url/b');
+          await action.updateProfile(b);
+          debouncer.cancel(FunctionTag.applyProfile);
+        }
+        release.complete();
+        await pending;
+        final file = File(await appPath.getProfilePath(a.id.toString()));
+        final stored = container.read(profilesProvider).getProfile(a.id);
+        if (deleted) {
+          expect(stored, isNull);
+          expect(await file.exists(), isFalse);
+        } else {
+          expect(stored?.url, '$url/b');
+          expect(await file.readAsString(), 'proxies: [/b]');
+        }
+      },
+    );
   }
 
   group('addProfileFromLink with a share link', () {

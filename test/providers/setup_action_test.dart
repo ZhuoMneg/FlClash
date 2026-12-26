@@ -31,7 +31,7 @@ import '../helpers/test_profiles.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
-// checkAndUpdateAndCopy checks the file system before it refreshes, so its
+// ensureProfileFile checks the file system before it refreshes, so its
 // failure tests need appPath to resolve to a real, writable directory.
 class _ListenerHandoffFailureSetupAction extends SetupAction {
   final List<bool> coreRunningCalls = [];
@@ -47,6 +47,9 @@ class _ListenerHandoffFailureSetupAction extends SetupAction {
 
 class _MessageFailureSetupAction extends SetupAction {
   final List<bool> coreRunningCalls = [];
+
+  @override
+  void resetCoreTraffic() {}
 
   @override
   Future<void> setCoreRunning(bool running) async {
@@ -1307,6 +1310,142 @@ void main() {
       script: null,
       overrides: ProfileOverrides(),
     );
+
+    test(
+      'a tunnel-only change survives a cancelled debounce and an ordinary apply',
+      () async {
+        final profile = Profile.normal(label: 'p');
+        final core = _MockCoreHandlerInterface();
+        final pushed = <SetupParams>[];
+        when(() => core.getProfileBase(any())).thenAnswer(
+          (_) async => const ProfileBase(config: {}, digest: 'unchanged'),
+        );
+        when(() => core.setupConfig(any())).thenAnswer((call) async {
+          pushed.add(call.positionalArguments.single as SetupParams);
+        });
+        final action = _MessageFailureSetupAction();
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([profile])),
+            currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+            setupStateProvider.overrideWith(
+              (_, id) => nullProfileSetupState.copyWith(profileId: id),
+            ),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(() => action),
+            initProvider.overrideWithBuild((_, _) => true),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        scoped.read(setupActionProvider.notifier);
+        await action.applyProfile(force: true);
+        final tunnel = NetworkTunnelSettings(
+          host: '192.0.2.10',
+          token: 'test',
+          privateKey: 'test',
+          profileId: profile.id,
+        );
+        scoped
+            .read(networkSettingProvider.notifier)
+            .update((s) => s.copyWith(networkTunnel: tunnel));
+        action.applyProfileDebounce(force: true);
+        await action.setRunning(false);
+        expect(await action.applyProfile(), isTrue);
+        expect(pushed.map((p) => p.networkTunnel), [null, tunnel]);
+        expect(await action.inputsApplied(), isTrue);
+        await action.setRunning(true);
+        await action.setRunning(false);
+        expect(pushed, hasLength(2));
+        scoped
+            .read(networkSettingProvider.notifier)
+            .update(
+              (s) => s.copyWith(networkTunnel: const NetworkTunnelSettings()),
+            );
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        when(() => core.setupConfig(any())).thenAnswer((call) async {
+          entered.complete();
+          await release.future;
+          pushed.add(call.positionalArguments.single as SetupParams);
+        });
+        final removing = action.applyProfile();
+        await entered.future;
+        final before = action.coreRunningCalls.length;
+        final starting = action.setRunning(true);
+        await pumpEventQueue();
+        expect(action.coreRunningCalls, hasLength(before));
+        release.complete();
+        expect(await removing, isTrue);
+        expect(await starting, isTrue);
+        expect(action.coreRunningCalls.last, isTrue);
+        expect(pushed.last.networkTunnel, isNull);
+        await action.setRunning(false);
+      },
+      skip: !Platform.isWindows,
+    );
+
+    for (final switchProfile in [false, true]) {
+      test(
+        'a blocked build adopts the latest ${switchProfile ? "profile" : "mode and port"} before submission',
+        () async {
+          final a = Profile.normal(label: 'a');
+          final b = Profile.normal(label: 'b');
+          final core = _MockCoreHandlerInterface();
+          final entered = Completer<void>();
+          final resume = Completer<void>();
+          final pushed = <SetupParams>[];
+          when(() => core.getProfileBase(any())).thenAnswer((call) async {
+            if (!entered.isCompleted) {
+              entered.complete();
+              await resume.future;
+            }
+            return ProfileBase(
+              config: const {},
+              digest: call.positionalArguments.first as String,
+            );
+          });
+          when(() => core.setupConfig(any())).thenAnswer((call) async {
+            pushed.add(call.positionalArguments.single as SetupParams);
+          });
+          when(() => core.updateConfig(any())).thenAnswer((_) async {});
+          final scoped = ProviderContainer(
+            overrides: [
+              profilesProvider.overrideWith(() => TestProfiles([a, b])),
+              currentProfileIdProvider.overrideWithBuild((_, _) => a.id),
+              setupStateProvider.overrideWith(
+                (_, id) => nullProfileSetupState.copyWith(profileId: id),
+              ),
+              coreHandlerProvider.overrideWithValue(
+                CoreController.scoped(core),
+              ),
+              setupActionProvider.overrideWith(SetupAction.new),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          final action = scoped.read(setupActionProvider.notifier);
+          final pending = action.applyProfile(force: true);
+          await entered.future;
+          if (switchProfile) {
+            scoped.read(currentProfileIdProvider.notifier).value = b.id;
+          } else {
+            scoped
+                .read(patchClashConfigProvider.notifier)
+                .update((s) => s.copyWith(mode: Mode.global, mixedPort: 8899));
+            await action.updateConfig();
+            verify(() => core.updateConfig(any())).called(1);
+          }
+          resume.complete();
+          expect(await pending, isTrue);
+          final base = pushed.single.base!;
+          expect(base.path, endsWith((switchProfile ? b : a).fileName));
+          if (!switchProfile) {
+            final overlay = loadYaml(base.overlay) as YamlMap;
+            expect(overlay['mixed-port'], 8899);
+            expect(overlay['mode'], 'global');
+          }
+        },
+      );
+    }
 
     test(
       'a refresh failure still runs core.setupConfig and preloadInvoke',

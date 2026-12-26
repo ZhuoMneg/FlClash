@@ -589,6 +589,25 @@ func TestTunnelNetworkChangedForcesRebind(t *testing.T) {
 		interfaceName: "Ethernet",
 		refresh:       make(chan struct{}, 1),
 	}
+	s.binding, s.cancelBinding = context.WithCancel(ctx)
+	binding := s.binding
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	config := testTunnelConfig()
+	config.Fallbacks = []NetworkTunnelDirectory{config.primaryDirectory()}
+	go func() {
+		_, err := queryTunnelDirectory(binding, config, func(ctx context.Context, _, _ string) (net.Conn, error) {
+			close(started)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("directory lookup did not start")
+	}
 	networkTunnelState.Lock()
 	previous := networkTunnelState.session
 	networkTunnelState.session = s
@@ -600,6 +619,18 @@ func TestTunnelNetworkChangedForcesRebind(t *testing.T) {
 	})
 
 	handleNetworkChanged()
+
+	if binding.Err() != context.Canceled || s.binding != nil || ctx.Err() != nil {
+		t.Fatal("network change did not cancel only the old binding")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("lookup after network change: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("network change waited for directory timeout")
+	}
 
 	if s.outer != nil || !outer.closed || s.physical != "" || s.interfaceName != "" {
 		t.Fatal("network change did not reset tunnel outer socket")

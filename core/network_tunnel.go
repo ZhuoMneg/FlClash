@@ -152,6 +152,8 @@ type networkTunnelSession struct {
 	local         *net.UDPConn
 	mu            sync.Mutex
 	outer         net.PacketConn
+	binding       context.Context
+	cancelBinding context.CancelFunc
 	physical      string
 	interfaceName string
 	home          netip.AddrPort
@@ -366,6 +368,10 @@ func (s *networkTunnelSession) rebind() error {
 		_ = conn.SetWriteBuffer(1 << 20)
 	}
 	old := s.outer
+	if s.cancelBinding != nil {
+		s.cancelBinding()
+	}
+	s.binding, s.cancelBinding = context.WithCancel(s.ctx)
 	s.outer = outer
 	s.physical = ip
 	s.interfaceName = name
@@ -376,14 +382,8 @@ func (s *networkTunnelSession) rebind() error {
 	return nil
 }
 
-func (s *networkTunnelSession) query() (netip.AddrPort, error) {
-	s.mu.Lock()
-	name := s.interfaceName
-	s.mu.Unlock()
-	if name == "" {
-		return netip.AddrPort{}, errors.New("physical interface is not ready")
-	}
-	return queryTunnelDirectory(s.ctx, s.cfg, func(ctx context.Context, network, address string) (net.Conn, error) {
+func (s *networkTunnelSession) query(ctx context.Context, name string) (netip.AddrPort, error) {
+	return queryTunnelDirectory(ctx, s.cfg, func(ctx context.Context, network, address string) (net.Conn, error) {
 		return dialer.DialContext(ctx, "tcp4", address, dialer.WithInterface(name))
 	})
 }
@@ -458,19 +458,23 @@ func (s *networkTunnelSession) run() {
 	failures := 0
 	for s.ctx.Err() == nil {
 		err := s.rebind()
+		s.mu.Lock()
+		binding, name := s.binding, s.interfaceName
+		s.mu.Unlock()
 		var endpoint netip.AddrPort
-		if err == nil {
-			endpoint, err = s.query()
+		if err == nil && binding != nil {
+			endpoint, err = s.query(binding, name)
 		}
 		s.mu.Lock()
+		current := s.ctx.Err() == nil && binding == s.binding
 		changed := false
-		if err == nil && s.ctx.Err() == nil {
+		if current && binding != nil && err == nil {
 			changed = s.home != endpoint
 			s.home = endpoint
 			s.lastQuery = time.Now()
 			s.lastError = ""
 			failures = 0
-		} else if err != nil {
+		} else if current && err != nil {
 			s.lastError = err.Error()
 			failures++
 		}
@@ -547,6 +551,14 @@ func (s *networkTunnelSession) receiveOuter(outer net.PacketConn) {
 	}
 }
 
+func (s *networkTunnelSession) clearBindingLocked() {
+	if s.cancelBinding != nil {
+		s.cancelBinding()
+	}
+	s.binding, s.cancelBinding = nil, nil
+	s.outer = nil
+}
+
 func (s *networkTunnelSession) forceRebind() {
 	s.mu.Lock()
 	if s.ctx.Err() != nil {
@@ -554,7 +566,7 @@ func (s *networkTunnelSession) forceRebind() {
 		return
 	}
 	old := s.outer
-	s.outer = nil
+	s.clearBindingLocked()
 	s.physical = ""
 	s.interfaceName = ""
 	select {
@@ -573,7 +585,7 @@ func (s *networkTunnelSession) resetOuter(outer net.PacketConn, err error) {
 		s.mu.Unlock()
 		return
 	}
-	s.outer = nil
+	s.clearBindingLocked()
 	s.lastError = fmt.Sprintf("network tunnel UDP: %v", err)
 	select {
 	case s.refresh <- struct{}{}:

@@ -15,6 +15,9 @@ part 'generated/profile.g.dart';
 typedef ValidateConfig =
     Future<String?> Function(String path, String ageSecretKey);
 
+typedef CommitProfile =
+    void Function(Profile updated, File staged, File target);
+
 @freezed
 abstract class SubscriptionInfo with _$SubscriptionInfo {
   const factory SubscriptionInfo({
@@ -156,34 +159,20 @@ extension ProfileExtension on Profile {
 
   String get updatingKey => 'profile_$id';
 
-  Future<Profile?> checkAndUpdateAndCopy({
-    required ValidateConfig validate,
-  }) async {
-    if (type != ProfileType.url) {
-      return null;
-    }
-    final mFile = await _getFile(false);
-    if (await mFile.exists()) {
-      return null;
-    }
-    return update(validate: validate);
-  }
-
-  Future<File> _getFile([bool autoCreate = true]) async {
+  Future<File> get file async {
     final path = await appPath.getProfilePath(id.toString());
     final file = File(path);
     final isExists = await file.exists();
-    if (!isExists && autoCreate) {
+    if (!isExists) {
       return file.create(recursive: true);
     }
     return file;
   }
 
-  Future<File> get file async {
-    return _getFile();
-  }
-
-  Future<Profile> update({required ValidateConfig validate}) async {
+  Future<Profile> update({
+    required ValidateConfig validate,
+    CommitProfile? commit,
+  }) async {
     final response = await request.getFileResponseForUrl(url);
     final bytes = decompressUnlabeled(response.data ?? Uint8List(0));
     if (utf8.decode(bytes, allowMalformed: true).trim().isEmpty) {
@@ -197,22 +186,30 @@ extension ProfileExtension on Profile {
         defaultLabel,
       ]),
       subscriptionInfo: SubscriptionInfo.formHString(userinfo),
-    ).saveFile(bytes, validate: validate);
+    ).saveFile(bytes, validate: validate, commit: commit);
   }
 
   Future<Profile> saveFile(
     Uint8List bytes, {
     required ValidateConfig validate,
+    CommitProfile? commit,
   }) async {
-    final path = await appPath.tempFilePath;
-    final tempFile = File(path);
-    await tempFile.safeWriteAsBytes(bytes);
-    if (await validate(path, ageSecretKey) case final issue?) {
-      throw MessageException(issue);
+    final target = File(await appPath.getProfilePath(id.toString()));
+    final staged = File('${target.path}.$uniqueId.tmp');
+    try {
+      await staged.safeWriteAsBytes(bytes);
+      if (await validate(staged.path, ageSecretKey) case final issue?) {
+        throw MessageException(issue);
+      }
+      final updated = copyWith(lastUpdateDate: DateTime.now());
+      if (commit != null) {
+        commit(updated, staged, target);
+      } else {
+        await staged.rename(target.path);
+      }
+      return updated;
+    } finally {
+      await staged.safeDelete();
     }
-    final mFile = await file;
-    await tempFile.copy(mFile.path);
-    await tempFile.safeDelete();
-    return copyWith(lastUpdateDate: DateTime.now());
   }
 }
