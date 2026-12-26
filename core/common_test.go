@@ -5,15 +5,40 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"strconv"
 	"testing"
 
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/listener/inner"
 	"github.com/metacubex/mihomo/tunnel"
 )
+
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "flclash-core-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if err := os.RemoveAll(home); err != nil {
+			panic(err)
+		}
+	}()
+
+	// The process-wide cache outlives each test's temporary home.
+	constant.SetHomeDir(home)
+	cache := cachefile.Cache()
+	if cache.DB == nil || cache.DB.Path() != constant.Path.Cache() {
+		panic("failed to open the isolated test cache")
+	}
+	m.Run()
+	if err := cache.Close(); err != nil {
+		panic(err)
+	}
+}
 
 // keepTunnel restores the tunnel, the inner one later rule set downloads dial through included.
 func keepTunnel(t *testing.T) {
