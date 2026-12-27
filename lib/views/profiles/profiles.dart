@@ -331,7 +331,7 @@ class ProfileItem extends ConsumerWidget {
     if (res != true) {
       return;
     }
-    await profilesAction.deleteProfile(profile.id);
+    await globalState.safeRun(() => profilesAction.deleteProfile(profile.id));
   }
 
   Future<void> _handlePreview(BuildContext context) async {

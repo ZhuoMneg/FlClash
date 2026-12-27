@@ -30,6 +30,16 @@ import '../helpers/test_profiles.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
+class _LockedProfileFile extends Fake implements File {
+  @override
+  Future<bool> exists() async => true;
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async {
+    throw const FileSystemException('in use');
+  }
+}
+
 class _BlockedRestore extends TestProfiles {
   _BlockedRestore(Profile profile) : super([profile]);
 
@@ -182,6 +192,28 @@ void main() {
     return server;
   }
 
+  test('a locked YAML cannot leave a deleted profile active', () async {
+    final first = Profile.normal(label: 'removed');
+    final second = Profile.normal(label: 'remaining');
+    final action = container.read(profilesActionProvider.notifier);
+    action.putProfile(first);
+    action.putProfile(second);
+    when(() => core.clearEffect(first.id)).thenAnswer((_) async {});
+    final path = await appPath.getProfilePath(first.id.toString());
+    final parent = Zone.current;
+    await expectLater(
+      IOOverrides.runZoned(
+        () => action.deleteProfile(first.id),
+        createFile: (name) =>
+            name == path ? _LockedProfileFile() : parent.run(() => File(name)),
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(container.read(profilesProvider), [second]);
+    expect(container.read(currentProfileIdProvider), second.id);
+    verify(() => core.clearEffect(first.id)).called(1);
+  });
+
   test('a profile save can start after a whole-second read-back', () async {
     final stored = Profile.normal().copyWith(lastUpdateDate: DateTime(2026));
     final original = stored.copyWith(
@@ -317,6 +349,70 @@ void main() {
       expect(await file.readAsString(), '/c');
     },
   );
+
+  for (final replace in [true, false]) {
+    test(
+      'an override ${replace ? "removing a profile" : "with only settings"} settles a delayed edit against the committed rows',
+      () async {
+        final database = db.Database(NativeDatabase.memory());
+        db.database = database;
+        addTearDown(database.close);
+        await mockPreferences({'version': 1});
+        final profile = Profile.normal(label: 'Before');
+        await database.profilesDao.putAll([profile.toCompanion()]);
+        final file = await profile.file;
+        await file.writeAsString('original');
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesStreamProvider.overrideWith((_) => Stream.value([profile])),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        scoped.listen(configProvider, (_, _) {});
+        scoped.listen(profilesProvider, (_, _) {});
+        await scoped.read(profilesStreamProvider.future);
+        scoped
+            .read(appSettingProvider.notifier)
+            .update(
+              (state) =>
+                  state.copyWith(restoreStrategy: RestoreStrategy.override),
+            );
+        final entered = Completer<void>();
+        final ready = Completer<String?>();
+        when(() => core.validateConfig(any())).thenAnswer((_) {
+          entered.complete();
+          return ready.future;
+        });
+        final edit = scoped
+            .read(profilesActionProvider.notifier)
+            .saveEditedProfile(
+              profile,
+              profile,
+              Uint8List.fromList('delayed'.codeUnits),
+            );
+        await entered.future;
+        await scoped
+            .read(backupActionProvider.notifier)
+            .applyRestore(
+              MigrationData(
+                profiles: [if (replace) Profile.normal(label: 'After')],
+              ),
+              RestoreOption.onlyProfiles,
+            );
+        if (replace) expect(await database.profilesDao.get(profile.id), isNull);
+        ready.complete(null);
+        if (replace) {
+          await expectLater(edit, throwsA(isA<MessageException>()));
+          expect(await database.profilesDao.get(profile.id), isNull);
+          expect(await file.readAsString(), 'original');
+        } else {
+          await edit;
+          expect(await file.readAsString(), 'delayed');
+        }
+      },
+    );
+  }
 
   test('a same-source restore owns the file over an earlier refresh', () async {
     final database = db.Database(NativeDatabase.memory());

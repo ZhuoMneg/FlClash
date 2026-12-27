@@ -21,9 +21,12 @@ class ScriptsAction extends _$ScriptsAction {
         final rows = await ref.read(scriptsProvider.future);
         final script = rows.get(scriptId);
         if (script == null) return;
-        final inUse = ref.read(currentProfileProvider)?.scriptId == scriptId;
+        final linked = {
+          for (final profile in ref.read(profilesProvider))
+            if (profile.scriptId == scriptId) profile.id,
+        };
         await ref.read(scriptsProvider.notifier).delAndWait(scriptId);
-        if (inUse) {
+        if (linked.contains(ref.read(currentProfileIdProvider))) {
           ref
               .read(setupActionProvider.notifier)
               .applyProfileDebounce(silence: true);

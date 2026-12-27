@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,13 +21,28 @@ import '../helpers/preferences.dart';
 Profile _profile(int id, String label) =>
     Profile(id: id, label: label, autoUpdateDuration: Duration.zero);
 
+class _LockedOriginals extends Fake implements Directory {
+  _LockedOriginals(this.path);
+
+  @override
+  final String path;
+
+  @override
+  Future<bool> exists() async => true;
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async {
+    throw FileSystemException('in use', path);
+  }
+}
+
 class _BlockedRollback extends Database {
   _BlockedRollback(this.file) : super(NativeDatabase.memory());
 
   final File file;
 
   @override
-  Future<void> restore(
+  Future<bool> restore(
     List<Profile> profiles,
     List<Script> scripts,
     List<Rule> rules,
@@ -107,6 +123,46 @@ void main() {
       expect(delivered, isTrue);
       return keptPath;
     }
+
+    test(
+      'locked rollback copies do not interrupt committed restore settings',
+      () async {
+        final incoming = _profile(63, 'Incoming');
+        final original = await incoming.file;
+        await original.writeAsString('old');
+        File(BackupEntries.resolve(kept.path, BackupEntries.profile(63)))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('new');
+        final source = buildContainer();
+        source.read(excludeSSIDsProvider.notifier).value = ['home-wifi'];
+        final target = buildContainer();
+        final parent = Zone.current;
+        String? retained;
+        await IOOverrides.runZoned(
+          () => actionOf(target).applyRestore(
+            MigrationData(profiles: [incoming], configMap: configMapOf(source)),
+            RestoreOption.all,
+            stagingDirPath: kept.path,
+          ),
+          createDirectory: (path) {
+            if (retained == null && basename(path).startsWith('restore-')) {
+              retained = path;
+              return _LockedOriginals(path);
+            }
+            return parent.run(() => Directory(path));
+          },
+        );
+        expect((await testDatabase.profilesDao.get(63))?.label, 'Incoming');
+        expect(await original.readAsString(), 'new');
+        expect(target.read(excludeSSIDsProvider), ['home-wifi']);
+        expect(
+          await File(
+            BackupEntries.resolve(retained!, BackupEntries.profile(63)),
+          ).readAsString(),
+          'old',
+        );
+      },
+    );
 
     test('restores the rows, files and settings a backup carries', () async {
       await testDatabase.profilesDao.putAll([

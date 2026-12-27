@@ -605,6 +605,35 @@ void main() {
       );
     });
 
+    test(
+      'a fast stop and start cannot drop a pending SSID suspension',
+      () async {
+        final scopedAction = TestSetupAction();
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(TestProfiles.new),
+            commonActionProvider.overrideWith(TestCommonAction.new),
+            setupActionProvider.overrideWith(() => scopedAction),
+            initProvider.overrideWithBuild((_, _) => true),
+            excludeSSIDsProvider.overrideWithValue(const ['Office']),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        final setup = scoped.read(setupActionProvider.notifier);
+        await setup.setRunning(true);
+        scoped.read(currentSSIDProvider.notifier).value = 'Office';
+        setup.syncSuspend();
+        final stop = setup.setRunning(false);
+        final start = setup.setRunning(true);
+        await Future.wait([stop, start]);
+        debouncer.flush(FunctionTag.suspend);
+        await pumpEventQueue();
+        expect(scopedAction.coreRunningCalls, [true, false]);
+        expect(scoped.read(runningVpnOptionsProvider), isNull);
+        expect(scoped.read(isStartProvider), isTrue);
+      },
+    );
+
     test('an SSID change leaves a stopped run alone', () async {
       markInitialized();
       container.read(setupActionProvider.notifier).syncSuspend();

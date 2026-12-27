@@ -211,7 +211,11 @@ class _CustomProfileViewState extends ConsumerState<CustomProfileView> {
       return;
     }
     _discarded = true;
-    unawaited(_profilesAction.deleteProfile(widget.profileId));
+    unawaited(
+      globalState.safeRun(
+        () => _profilesAction.deleteProfile(widget.profileId),
+      ),
+    );
   }
 
   Future<bool> _nameBeforeLeaving(BuildContext context) async {
@@ -352,7 +356,13 @@ class _CustomProfileViewState extends ConsumerState<CustomProfileView> {
     if (_discardOnDispose) {
       final profileId = widget.profileId;
       // Providers cannot change while the tree is unmounting.
-      unawaited(Future(() => _profilesAction.deleteProfile(profileId)));
+      unawaited(
+        Future(
+          () => globalState.safeRun(
+            () => _profilesAction.deleteProfile(profileId),
+          ),
+        ),
+      );
     } else if (!_discarded && _edited) {
       final profileId = widget.profileId;
       scheduleMicrotask(() {

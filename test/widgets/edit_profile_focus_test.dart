@@ -1,7 +1,13 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:code_forge/code_forge.dart';
+import 'package:file_picker/file_picker.dart' as fp;
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/profiles/edit.dart';
@@ -16,6 +22,49 @@ import '../helpers/app_paths.dart';
 import '../helpers/test_app.dart';
 import '../helpers/test_profiles.dart';
 import '../helpers/host_scaffold.dart';
+import '../plugins/code_forge/support.dart';
+
+final class _PickedYaml extends fp.PlatformFile {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Future<Uint8List> readAsBytes() async =>
+      Uint8List.fromList('mode: rule'.codeUnits);
+}
+
+class _TestPicker extends fp.FilePickerPlatform {
+  @override
+  Future<fp.PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    fp.FileType type = fp.FileType.any,
+    List<String>? allowedExtensions,
+    Function(fp.FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    fp.AndroidOptions androidOptions = const fp.AndroidOptions(),
+    fp.DarwinOptions darwinOptions = const fp.DarwinOptions(),
+    fp.WindowsOptions windowsOptions = const fp.WindowsOptions(),
+    fp.LinuxOptions linuxOptions = const fp.LinuxOptions(),
+    fp.WebOptions webOptions = const fp.WebOptions(),
+  }) async => _PickedYaml();
+}
+
+class _DelayedValidation extends ProfilesAction {
+  final validation = Completer<String?>();
+  int calls = 0;
+
+  @override
+  Future<String?> validateConfigWithData(List<int> data) {
+    calls++;
+    return validation.future;
+  }
+}
+
+class _AcceptingCore extends Fake implements CoreHandlerInterface {
+  @override
+  Future<String?> validateConfig(String path) async => null;
+}
 
 /// The edit page disposes the profile by scheduling an auto-apply; keep that a
 /// no-op so the setup machinery never runs in a widget test.
@@ -178,6 +227,168 @@ void main() {
       expect(find.byType(MetaChip), findsNothing);
     },
   );
+
+  Future<void> openDraft(
+    WidgetTester tester,
+    _DelayedValidation action, {
+    bool edit = true,
+  }) async {
+    await tester.runAsync(initEditorNative);
+    final previous = fp.FilePickerPlatform.instance;
+    fp.FilePickerPlatform.instance = _TestPicker();
+    addTearDown(() => fp.FilePickerPlatform.instance = previous);
+    final profile = Profile.normal(label: 'Draft');
+    await pumpEditProfile(
+      tester,
+      profile: profile,
+      overrides: [
+        profilesProvider.overrideWith(() => TestProfiles([profile])),
+        profilesActionProvider.overrideWith(() => action),
+        coreHandlerProvider.overrideWithValue(
+          CoreController.scoped(_AcceptingCore()),
+        ),
+      ],
+    );
+    await settle(tester, 12);
+    final row = find.widgetWithText(
+      DecorationListItem,
+      currentAppLocalizations.profile,
+    );
+    final menu = tester.widget<ContextMenuRegion>(
+      find.ancestor(of: row, matching: find.byType(ContextMenuRegion)).first,
+    );
+    menu.menuItems!
+        .singleWhere((entry) => entry.label == currentAppLocalizations.upload)
+        .onPressed!();
+    await settle(tester, 8);
+    if (!edit) return;
+    await tester.tap(row);
+    await settle(tester, 22);
+  }
+
+  testWidgets('an uploaded draft cannot overwrite a later profile revision', (
+    tester,
+  ) async {
+    await openDraft(tester, _DelayedValidation(), edit: false);
+    final container = globalState.container;
+    final profile = container.read(profilesProvider).single;
+    final file = (await tester.runAsync(() => profile.file))!;
+    file.writeAsStringSync('newer');
+    final updated = profile.copyWith(lastUpdateDate: DateTime(2027));
+    container.read(profilesProvider.notifier).put(updated);
+    await tester.tap(find.byTooltip('Save'));
+    await settle(tester, 18);
+    expect(file.readAsStringSync(), 'newer');
+    expect(container.read(profilesProvider).single, updated);
+    expect(find.byType(EditProfileView), findsOneWidget);
+    expect(find.text(currentAppLocalizations.updateFailed), findsOneWidget);
+  });
+
+  testWidgets('dismissing the upload discard dialog keeps the pending draft', (
+    tester,
+  ) async {
+    await openDraft(tester, _DelayedValidation(), edit: false);
+    final route = Navigator.of(tester.element(find.byType(EditProfileView)));
+    unawaited(route.maybePop());
+    await settle(tester, 10);
+    expect(find.text(currentAppLocalizations.confirm), findsOneWidget);
+    globalState.navigatorKey.currentState!.pop();
+    await settle(tester, 16);
+    expect(find.byType(EditProfileView), findsOneWidget);
+    unawaited(route.maybePop());
+    await settle(tester, 10);
+    expect(find.text(currentAppLocalizations.confirm), findsOneWidget);
+  });
+
+  testWidgets('editing an upload starts with the selected YAML', (
+    tester,
+  ) async {
+    await openDraft(tester, _DelayedValidation());
+    expect(
+      tester.widget<CodeForge>(find.byType(CodeForge)).controller.text,
+      'mode: rule',
+    );
+  });
+
+  testWidgets('back waits for validation and keeps a failed draft', (
+    tester,
+  ) async {
+    final action = _DelayedValidation();
+    await openDraft(tester, action);
+    final editor = find.byType(CodeForge);
+    final code = tester.widget<CodeForge>(editor).controller;
+    code.replaceRange(0, 0, '# edit\n');
+    await settle(tester);
+    final route = Navigator.of(tester.element(find.byType(EditorPage)));
+    unawaited(route.maybePop());
+    await settle(tester, 10);
+    await tester.tap(find.text(currentAppLocalizations.confirm));
+    await settle(tester, 12);
+    expect(action.calls, 1);
+    expect(tester.widget<CodeForge>(editor).readOnly, isTrue);
+    action.validation.completeError(
+      const MessageException('Cannot validate YAML'),
+    );
+    await settle(tester, 12);
+    await tester.tap(find.text(currentAppLocalizations.confirm));
+    await settle(tester, 12);
+    expect(tester.widget<CodeForge>(editor).readOnly, isFalse);
+    expect(code.text, startsWith('# edit'));
+    unawaited(route.maybePop());
+    await settle(tester, 12);
+    globalState.navigatorKey.currentState!.pop();
+    await settle(tester, 12);
+    expect(editor, findsOneWidget);
+    expect(action.calls, 1);
+  });
+
+  for (final editUrl in [false, true]) {
+    testWidgets(
+      'an old form cannot revert a replacement subscription (edit URL: $editUrl)',
+      (tester) async {
+        final profile = _urlProfile();
+        await pumpEditProfile(
+          tester,
+          profile: profile,
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([profile])),
+            profilesActionProvider.overrideWith(_FailedUpdate.new),
+          ],
+        );
+        final container = globalState.container;
+        final current = profile.copyWith(
+          url: 'https://changed.test/sub',
+          ageSecretKey: 'new-key',
+        );
+        container.read(profilesProvider.notifier).put(current);
+        final field = find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              widget.controller?.text ==
+                  (editUrl ? profile.url : profile.label),
+        );
+        await tester.enterText(
+          field,
+          editUrl ? 'https://edited.test/sub' : 'Renamed',
+        );
+        await tester.tap(find.byTooltip('Save'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        final saved = container.read(profilesProvider).single;
+        expect(saved.url, current.url);
+        expect(saved.ageSecretKey, current.ageSecretKey);
+        expect(saved.label, editUrl ? current.label : 'Renamed');
+        expect(find.text('Rejected subscription'), findsNothing);
+        if (editUrl) {
+          expect(find.byType(EditProfileView), findsOneWidget);
+          expect(
+            find.text(currentAppLocalizations.updateFailed),
+            findsOneWidget,
+          );
+        }
+      },
+    );
+  }
 
   testWidgets('a failed subscription edit stays open and reports why', (
     tester,

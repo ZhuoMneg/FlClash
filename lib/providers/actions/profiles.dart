@@ -51,8 +51,15 @@ class ProfilesAction extends _$ProfilesAction {
     _forgetDownload(id);
     await _archives.run(() async {
       await ref.read(profilesProvider.notifier).del(id);
-      await File(await appPath.getProfilePath(id.toString())).safeDelete();
+      try {
+        await File(await appPath.getProfilePath(id.toString())).safeDelete();
+      } finally {
+        await _detachDeletedProfile(id);
+      }
     });
+  }
+
+  Future<void> _detachDeletedProfile(int id) async {
     try {
       await _core.clearEffect(id);
     } catch (error) {

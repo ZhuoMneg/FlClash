@@ -599,7 +599,8 @@ class Database extends _$Database {
     }
   }
 
-  Future<void> restore(
+  /// A settings-only archive leaves all tables untouched, even in override mode.
+  Future<bool> restore(
     List<Profile> profiles,
     List<Script> scripts,
     List<Rule> rules,
@@ -620,7 +621,7 @@ class Database extends _$Database {
         customProxies.isEmpty &&
         proxyDialers.isEmpty &&
         mitmModules.isEmpty) {
-      return;
+      return false;
     }
     await transaction(() async {
       // Backups taken while foreign keys were off may carry orphaned rows.
@@ -652,6 +653,7 @@ class Database extends _$Database {
       });
       await _purgeOrphans();
     });
+    return true;
   }
 
   Future<void> deleteProfile(int profileId) {

@@ -393,9 +393,12 @@ class SetupAction extends _$SetupAction {
   void syncSuspend() {
     final request = _latestRunRequest;
     bool current() =>
-        identical(request, _latestRunRequest) &&
         ref.read(isStartProvider) &&
-        !ref.read(safeModeProvider);
+        !ref.read(safeModeProvider) &&
+        (identical(request, _latestRunRequest) ||
+            // A superseded stop may have left its listener running.
+            ref.read(suspendProvider) &&
+                ref.read(runningVpnOptionsProvider) != null);
     debouncer.call(FunctionTag.suspend, () {
       return _listenerScheduler.run(() async {
         if (!current()) return;

@@ -22,6 +22,17 @@ class BackupAction extends _$BackupAction {
   @override
   void build() {}
 
+  Future<void> _discardTemporary(FileSystemEntity entry) async {
+    try {
+      await entry.safeDelete(recursive: entry is Directory);
+    } on FileSystemException catch (error) {
+      commonPrint.log(
+        'Backup cleanup failed for ${entry.path}: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+    }
+  }
+
   Future<T?> _publishFile<T>(
     File staged,
     File target, {
@@ -57,7 +68,7 @@ class BackupAction extends _$BackupAction {
           rethrow;
         }
       } finally {
-        if (!restoring) await previous.safeDelete();
+        if (!restoring) await _discardTemporary(previous);
       }
     });
   }
@@ -102,7 +113,7 @@ class BackupAction extends _$BackupAction {
     try {
       return await run(workDir.path);
     } finally {
-      await workDir.safeDelete(recursive: true);
+      await _discardTemporary(workDir);
       await _discardLegacyStaging();
     }
   }
@@ -111,8 +122,8 @@ class BackupAction extends _$BackupAction {
   /// the downloaded archive.
   Future<void> _discardLegacyStaging() async {
     final homeDirPath = await appPath.homeDirPath;
-    await File(join(homeDirPath, 'backup.zip')).safeDelete();
-    await Directory(join(homeDirPath, 'restore')).safeDelete(recursive: true);
+    await _discardTemporary(File(join(homeDirPath, 'backup.zip')));
+    await _discardTemporary(Directory(join(homeDirPath, 'restore')));
   }
 
   Future<String> _createArchive(String workDir) async {
@@ -154,7 +165,7 @@ class BackupAction extends _$BackupAction {
     final profiles = ref.read(profilesActionProvider.notifier);
     final scripts = ref.read(scriptsActionProvider.notifier);
     Future<void> persist() async {
-      await database.restore(
+      final restored = await database.restore(
         data.profiles,
         data.scripts,
         data.rules,
@@ -166,6 +177,12 @@ class BackupAction extends _$BackupAction {
         mitmModules: data.mitmModules,
         isOverride: isOverride,
       );
+      if (isOverride && restored) {
+        profiles._downloads.clear();
+        profiles._sourceEdits.clear();
+        scripts._downloads.clear();
+        return;
+      }
       for (final profile in data.profiles) {
         profiles._forgetDownload(profile.id);
       }
@@ -316,7 +333,7 @@ class BackupAction extends _$BackupAction {
       }
       rethrow;
     } finally {
-      if (failures.isEmpty) await originals.safeDelete(recursive: true);
+      if (failures.isEmpty) await _discardTemporary(originals);
     }
   }
 

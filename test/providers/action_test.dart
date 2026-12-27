@@ -29,6 +29,20 @@ import '../helpers/test_profiles.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
+class _DelayedDetach extends TestProfiles {
+  _DelayedDetach(super.initial);
+
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<void> deleteScript(int id) async {
+    entered.complete();
+    await release.future;
+    await super.deleteScript(id);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -208,6 +222,47 @@ void main() {
         expect(setupAction.applyCount, appliesBefore + 1);
       },
     );
+
+    for (final linked in [false, true]) {
+      test(
+        'script removal checks the profile selected during the transaction (linked: $linked)',
+        () async {
+          final home = Directory.systemTemp.createTempSync('script-detach-');
+          addTearDown(() => home.deleteSync(recursive: true));
+          await useAppPaths(home);
+          final first = Profile.normal(
+            label: 'first',
+          ).copyWith(scriptId: linked ? null : 1);
+          final second = Profile.normal(
+            label: 'second',
+          ).copyWith(scriptId: linked ? 1 : null);
+          final profiles = _DelayedDetach([first, second]);
+          final setup = _ApplyRecordingSetupAction();
+          final container = ProviderContainer(
+            overrides: [
+              currentProfileIdProvider.overrideWithBuild((_, _) => first.id),
+              profilesProvider.overrideWith(() => profiles),
+              scriptsProvider.overrideWith(_MemoryScripts.new),
+              setupActionProvider.overrideWith(() => setup),
+            ],
+          );
+          addTearDown(container.dispose);
+          container.listen(scriptsProvider, (_, _) {});
+          await container.read(scriptsProvider.future);
+          container.read(scriptsProvider.notifier).put(script(1));
+          final remove = container
+              .read(scriptsActionProvider.notifier)
+              .deleteScript(1);
+          await profiles.entered.future;
+          container.read(currentProfileIdProvider.notifier).value = second.id;
+          expect(setup.applyCount, 0);
+          profiles.release.complete();
+          await remove;
+          expect(container.read(currentProfileProvider)?.scriptId, isNull);
+          expect(setup.applyCount, linked ? 1 : 0);
+        },
+      );
+    }
 
     for (final rejectDelete in [false, true]) {
       test(
