@@ -6,6 +6,15 @@ typedef BackupDelivery = Future<bool> Function(String archivePath);
 /// that downloads writes to [downloadPath], which is removed afterwards.
 typedef BackupFetch = Future<String?> Function(String downloadPath);
 
+// Drift reads script and profile timestamps back in whole seconds.
+bool _samePersistedTime(DateTime? current, DateTime? expected) =>
+    current == expected ||
+    expected != null &&
+        current?.microsecondsSinceEpoch ==
+            expected.microsecondsSinceEpoch ~/
+                Duration.microsecondsPerSecond *
+                Duration.microsecondsPerSecond;
+
 @Riverpod(keepAlive: true)
 class BackupAction extends _$BackupAction {
   final _archives = SerialTaskScheduler();

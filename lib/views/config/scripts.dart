@@ -168,7 +168,10 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     if (url == null || url == script.url) {
       return;
     }
-    await _handleUpdate(script.copyWith(url: url));
+    await globalState.safeRun(
+      () => _scriptsAction.changeScriptUrl(script, url),
+      title: script.label,
+    );
   }
 
   Future<void> _handleUpdate(Script script) async {
@@ -207,7 +210,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
   }
 
   Future<void> _handleEditorSave(
-    BuildContext _,
+    BuildContext editorContext,
     String title,
     EditorContent content, {
     Script? script,
@@ -216,7 +219,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     var label = title.trim();
     if (label.isEmpty) {
       final res = await _showNameDialog(script: script);
-      if (res == null) {
+      if (res == null || !mounted || !editorContext.mounted) {
         return;
       }
       label = res;
@@ -231,17 +234,22 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
       );
       return;
     }
-    final newScript =
-        await (script?.copyWith(label: label) ?? Script.create(label: label))
-            .save(await content.readText());
-    _scriptsAction.putScript(newScript);
-    if (mounted) {
-      Navigator.of(context).pop();
+    final saved = await globalState.safeRun(
+      () => _scriptsAction.saveScript(
+        script?.copyWith(label: label) ?? Script.create(label: label),
+        content.readText,
+        creating: script == null,
+      ),
+    );
+    if (saved != null &&
+        editorContext.mounted &&
+        ModalRoute.of(editorContext)?.isCurrent == true) {
+      Navigator.of(editorContext).pop();
     }
   }
 
   Future<bool> _handleEditorPop(
-    BuildContext _,
+    BuildContext editorContext,
     String title,
     EditorContent content, {
     Script? script,
@@ -250,8 +258,8 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     if (res == null) {
       return false;
     }
-    if (res && mounted) {
-      unawaited(_handleEditorSave(context, title, content, script: script));
+    if (res && mounted && editorContext.mounted) {
+      await _handleEditorSave(editorContext, title, content, script: script);
     } else {
       return true;
     }
@@ -288,8 +296,13 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
       fileName.fileStem,
       fallback: context.appLocalizations.script,
     );
-    final script = await Script.create(label: label, url: url).save(content);
-    _scriptsAction.putScript(script);
+    await globalState.safeRun(
+      () => _scriptsAction.saveScript(
+        Script.create(label: label, url: url),
+        () async => content,
+        creating: true,
+      ),
+    );
   }
 
   Future<void> _handleImportFromUrl() async {

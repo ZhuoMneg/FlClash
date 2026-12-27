@@ -70,6 +70,18 @@ class _TestScripts extends Scripts {
 
 class _RecordingScriptsAction extends ScriptsAction {
   final updated = <Script>[];
+  final attempts = <Script>[];
+  var save = Completer<Script>();
+
+  @override
+  Future<Script> saveScript(
+    Script draft,
+    Future<String> Function() read, {
+    required bool creating,
+  }) {
+    attempts.add(draft);
+    return save.future;
+  }
 
   @override
   Future<void> updateScript(Script script) async {
@@ -470,6 +482,59 @@ void main() {
     await settle(tester, 12);
 
     expect(find.text('Save the changes?'), findsOneWidget);
+  });
+
+  testWidgets('a rejected script remains editable until its retry commits', (
+    tester,
+  ) async {
+    await tester.runAsync(initEditorNative);
+    final action = _RecordingScriptsAction();
+    final container = _containerFor(
+      tester,
+      size: const Size(900, 800),
+      overrides: [
+        scriptsProvider.overrideWith(() => _TestScripts(const [])),
+        scriptsActionProvider.overrideWith(() => action),
+      ],
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(child: ScriptsView()),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Add'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start from scratch'));
+    await settle(tester, 22);
+    final editor = find.byType(EditorPage);
+    await tester.enterText(
+      find.descendant(of: editor, matching: find.byType(TextField)),
+      'Keep my draft',
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pump();
+    expect(action.attempts.single.label, 'Keep my draft');
+    expect(editor, findsOneWidget);
+    action.save.completeError(const MessageException('Rejected script'));
+    await settle(tester, 12);
+    expect(find.text('Rejected script'), findsOneWidget);
+    expect(find.text('Keep my draft'), findsOneWidget);
+    expect(editor, findsOneWidget);
+    action.save = Completer<Script>();
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester, 8);
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pump();
+    expect(action.attempts, hasLength(2));
+    expect(editor, findsOneWidget);
+    action.save.complete(action.attempts.last);
+    await settle(tester, 22);
+    expect(editor, findsNothing);
+    expect(find.byType(ScriptsView), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('scripts view offers sync only for scripts with a source URL', (

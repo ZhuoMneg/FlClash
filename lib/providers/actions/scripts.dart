@@ -30,26 +30,67 @@ class ScriptsAction extends _$ScriptsAction {
     }
   }
 
-  Future<void> updateScript(Script script) =>
-      _refreshScript(script, edit: true);
+  Future<void> updateScript(Script script) async {
+    await _write(script, (current) async {
+      if (current == null || current.url == null) {
+        throw MessageException(currentAppLocalizations.updateFailed);
+      }
+      return (current, await current.download());
+    }, refreshing: true);
+  }
 
-  Future<void> _refreshScript(Script script, {bool edit = false}) async {
-    if (!edit && _downloads.containsKey(script.id)) return;
+  Future<void> changeScriptUrl(Script original, String url) async {
+    await _write(original, (current) async {
+      final draft = current!.copyWith(url: url);
+      return (draft, await draft.download());
+    });
+  }
+
+  Future<Script> saveScript(
+    Script draft,
+    Future<String> Function() read, {
+    required bool creating,
+  }) async {
+    final saved = await _write(draft, (current) async {
+      final content = await read();
+      if (creating && draft.url != null && content.trim().isEmpty) {
+        throw MessageException(currentAppLocalizations.updateFailed);
+      }
+      return (draft, content);
+    }, creating: creating);
+    if (saved == null) {
+      throw MessageException(currentAppLocalizations.updateFailed);
+    }
+    return saved;
+  }
+
+  bool _sameSource(Script? current, Script? original) =>
+      current?.id == original?.id &&
+      current?.url == original?.url &&
+      _samePersistedTime(current?.lastUpdateTime, original?.lastUpdateTime);
+
+  Future<Script?> _write(
+    Script script,
+    Future<(Script, String)> Function(Script? current) prepare, {
+    bool creating = false,
+    bool refreshing = false,
+  }) async {
     final updatingKeys = ref.read(updatingKeysProvider.notifier);
-    final operation = updatingKeys.start(script.updatingKey);
-    _downloads[script.id] = operation;
     final scripts = ref.listen(scriptsProvider, (_, _) {});
+    int? operation;
     try {
-      final original = (await ref.read(scriptsProvider.future)).get(script.id);
-      if (original == null || original.url == null) {
-        if (!edit) return;
+      final List<Script> rows =
+          ref.read(scriptsProvider).value ??
+          await ref.read(scriptsProvider.future);
+      final original = rows.get(script.id);
+      if (refreshing) {
+        if (_downloads.containsKey(script.id)) return null;
+      } else if (!_sameSource(original, creating ? null : script)) {
         throw MessageException(currentAppLocalizations.updateFailed);
       }
-      if (edit && original.lastUpdateTime != script.lastUpdateTime) {
-        throw MessageException(currentAppLocalizations.updateFailed);
-      }
-      final source = edit ? script : original;
-      final content = await source.download();
+      operation = updatingKeys.start(script.updatingKey);
+      _downloads[script.id] = operation;
+      final (draft, content) = await prepare(original);
       final path = await script.path;
       final staged = File('$path.$uniqueId.tmp');
       try {
@@ -60,32 +101,30 @@ class ScriptsAction extends _$ScriptsAction {
             ._publishFile<Script>(
               staged,
               File(path),
-              current: () {
-                final row = latest();
-                return _downloads[script.id] == operation &&
-                    row != null &&
-                    row.url == original.url &&
-                    row.lastUpdateTime == original.lastUpdateTime;
-              },
+              current: () =>
+                  _downloads[script.id] == operation &&
+                  _sameSource(latest(), original),
               persist: () async {
-                final updated = latest()!.copyWith(
-                  url: source.url,
+                final updated = draft.copyWith(
+                  order: latest()?.order,
                   lastUpdateTime: DateTime.now(),
                 );
                 await ref.read(scriptsProvider.notifier).putAndWait(updated);
                 return updated;
               },
             );
-        if (saved != null && latest() != null) {
-          _applyIfInUse(script.id);
-        }
+        if (saved == null || latest() == null) return null;
+        _applyIfInUse(script.id);
+        return saved;
       } finally {
         await staged.safeDelete();
       }
     } finally {
       scripts.close();
-      if (_downloads[script.id] == operation) _downloads.remove(script.id);
-      updatingKeys.stop(script.updatingKey, operation);
+      if (operation != null) {
+        if (_downloads[script.id] == operation) _downloads.remove(script.id);
+        updatingKeys.stop(script.updatingKey, operation);
+      }
     }
   }
 

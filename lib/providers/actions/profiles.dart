@@ -210,14 +210,9 @@ class ProfilesAction extends _$ProfilesAction {
         latest.url == profile.url &&
         latest.ageSecretKey == profile.ageSecretKey &&
         latest.scriptId == profile.scriptId &&
-        (latest.lastUpdateDate == updated ||
-            // Drift reads this column back in whole seconds.
-            persisted &&
-                updated != null &&
-                latest.lastUpdateDate?.microsecondsSinceEpoch ==
-                    updated.microsecondsSinceEpoch ~/
-                        Duration.microsecondsPerSecond *
-                        Duration.microsecondsPerSecond);
+        (persisted
+            ? _samePersistedTime(latest.lastUpdateDate, updated)
+            : latest.lastUpdateDate == updated);
   }
 
   Profile _mergeEdit(Profile original, Profile updated) {

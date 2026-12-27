@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/common/exception.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
@@ -201,44 +202,233 @@ void main() {
       expect(setupAction.applyCount, appliesBefore + 1);
     });
 
+    for (final fromResources in [false, true]) {
+      test(
+        'a stale ${fromResources ? "resource" : "menu"} refresh cannot revert a script URL saved in the same second',
+        () async {
+          final home = Directory.systemTemp.createTempSync('script-resource-');
+          addTearDown(() => home.deleteSync(recursive: true));
+          await useAppPaths(home);
+          loadAppLocalizations(const Locale('en'));
+          useLoopbackDownloads();
+          globalState.packageInfo = PackageInfo(
+            appName: 'FlClash',
+            packageName: 'com.follow.clash',
+            version: '1.0.0',
+            buildNumber: '1',
+          );
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(() => server.close(force: true));
+          final hits = <String>[];
+          server.listen((request) async {
+            hits.add(request.uri.path);
+            request.response.write(request.uri.path);
+            await request.response.close();
+          });
+          final url = 'http://127.0.0.1:${server.port}';
+          final original = script(1, url: '$url/old');
+          final current = original.copyWith(url: '$url/new');
+          final container = scriptsContainer(
+            Profile.normal(),
+            _ApplyRecordingSetupAction(),
+          );
+          globalState.container = container;
+          await container.read(scriptsProvider.future);
+          container.read(scriptsActionProvider.notifier).putScript(current);
+          if (fromResources) {
+            await container
+                .read(resourcesActionProvider.notifier)
+                .updateScript(original);
+          } else {
+            await container
+                .read(scriptsActionProvider.notifier)
+                .updateScript(original);
+          }
+          expect(hits, ['/new']);
+          expect(
+            container.read(scriptsProvider).value!.single.url,
+            current.url,
+          );
+          expect(await File(await current.path).readAsString(), '/new');
+        },
+      );
+    }
+
+    for (final creating in [false, true]) {
+      test(
+        'a refused script ${creating ? "import" : "edit"} leaves no uncommitted content',
+        () async {
+          final home = Directory.systemTemp.createTempSync('script-editor-');
+          addTearDown(() => home.deleteSync(recursive: true));
+          await useAppPaths(home);
+          loadAppLocalizations(const Locale('en'));
+          final database = db.Database(NativeDatabase.memory());
+          db.database = database;
+          addTearDown(database.close);
+          final local = script(1);
+          final file = File(await local.path);
+          if (!creating) {
+            await database.scriptsDao.putAll([local.toCompanion()]);
+            await file.create(recursive: true);
+            await file.writeAsString('old');
+          }
+          await database.customStatement(
+            'CREATE TRIGGER refuse_save BEFORE INSERT ON scripts '
+            "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+          );
+          final setup = _ApplyRecordingSetupAction();
+          final profile = Profile.normal().copyWith(scriptId: local.id);
+          final container = ProviderContainer(
+            overrides: [
+              currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+              profilesProvider.overrideWith(() => TestProfiles([profile])),
+              setupActionProvider.overrideWith(() => setup),
+            ],
+          );
+          addTearDown(container.dispose);
+          globalState.container = container;
+          container.listen(scriptsProvider, (_, _) {});
+          await container.read(scriptsProvider.future);
+          final action = container.read(scriptsActionProvider.notifier);
+          final draft = local.copyWith(label: 'changed');
+          Future<void> save() async {
+            await action.saveScript(
+              draft,
+              () async => 'new',
+              creating: creating,
+            );
+          }
+
+          await expectLater(
+            save(),
+            throwsA(predicate((error) => error.toString().contains('refused'))),
+          );
+          for (final rows in [
+            container.read(scriptsProvider).value!,
+            await database.scriptsDao.query().get(),
+          ]) {
+            expect(rows.get(1)?.label, creating ? null : local.label);
+          }
+          expect(await file.exists(), !creating);
+          if (!creating) expect(await file.readAsString(), 'old');
+          expect(setup.applyCount, 0);
+          await database.customStatement('DROP TRIGGER refuse_save');
+          await save();
+          expect(await file.readAsString(), 'new');
+          expect(
+            (await database.scriptsDao.query().get()).single.label,
+            'changed',
+          );
+          expect(setup.applyCount, 1);
+        },
+      );
+    }
+
     test(
-      'a stale resource refresh cannot revert a script URL saved in the same second',
+      'a script editor survives a whole-second database read-back',
       () async {
-        final home = Directory.systemTemp.createTempSync('script-resource-');
+        final home = Directory.systemTemp.createTempSync('script-readback-');
         addTearDown(() => home.deleteSync(recursive: true));
         await useAppPaths(home);
         loadAppLocalizations(const Locale('en'));
-        useLoopbackDownloads();
-        globalState.packageInfo = PackageInfo(
-          appName: 'FlClash',
-          packageName: 'com.follow.clash',
-          version: '1.0.0',
-          buildNumber: '1',
-        );
-        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-        addTearDown(() => server.close(force: true));
-        final hits = <String>[];
-        server.listen((request) async {
-          hits.add(request.uri.path);
-          request.response.write(request.uri.path);
-          await request.response.close();
-        });
-        final url = 'http://127.0.0.1:${server.port}';
-        final original = script(1, url: '$url/old');
-        final current = original.copyWith(url: '$url/new');
         final container = scriptsContainer(
           Profile.normal(),
           _ApplyRecordingSetupAction(),
         );
         globalState.container = container;
         await container.read(scriptsProvider.future);
-        container.read(scriptsActionProvider.notifier).putScript(current);
-        await container
-            .read(resourcesActionProvider.notifier)
-            .updateScript(original);
-        expect(hits, ['/new']);
-        expect(container.read(scriptsProvider).value!.single.url, current.url);
-        expect(await File(await current.path).readAsString(), '/new');
+        final action = container.read(scriptsActionProvider.notifier);
+        final stored = script(1);
+        final snapshot = stored.copyWith(
+          lastUpdateTime: stored.lastUpdateTime.add(
+            const Duration(milliseconds: 80),
+          ),
+        );
+        action.putScript(snapshot);
+        await action.saveScript(snapshot, () async {
+          container.read(scriptsProvider.notifier).put(stored);
+          return 'after read-back';
+        }, creating: false);
+        expect(await File(await stored.path).readAsString(), 'after read-back');
+      },
+    );
+
+    test(
+      'a stale URL dialog does not displace an active editor save',
+      () async {
+        final home = Directory.systemTemp.createTempSync('script-url-save-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        await useAppPaths(home);
+        loadAppLocalizations(const Locale('en'));
+        final container = scriptsContainer(
+          Profile.normal(),
+          _ApplyRecordingSetupAction(),
+        );
+        globalState.container = container;
+        await container.read(scriptsProvider.future);
+        final action = container.read(scriptsActionProvider.notifier);
+        final current = script(1, url: 'current');
+        action.putScript(current);
+        final entered = Completer<void>();
+        final release = Completer<String>();
+        final save = action.saveScript(current, () {
+          entered.complete();
+          return release.future;
+        }, creating: false);
+        await entered.future;
+        await expectLater(
+          action.changeScriptUrl(current.copyWith(url: 'old'), 'other'),
+          throwsA(isA<MessageException>()),
+        );
+        release.complete('valid');
+        expect((await save).url, current.url);
+        expect(await File(await current.path).readAsString(), 'valid');
+      },
+    );
+
+    test(
+      'an editor read in flight cannot overwrite a later save or revive a deleted script',
+      () async {
+        final home = Directory.systemTemp.createTempSync('script-local-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        await useAppPaths(home);
+        loadAppLocalizations(const Locale('en'));
+        final container = scriptsContainer(
+          Profile.normal(),
+          _ApplyRecordingSetupAction(),
+        );
+        globalState.container = container;
+        await container.read(scriptsProvider.future);
+        final action = container.read(scriptsActionProvider.notifier);
+        final original = script(1);
+        action.putScript(original);
+        final entered = Completer<void>();
+        final release = Completer<String>();
+        final first = expectLater(
+          action.saveScript(original, () {
+            entered.complete();
+            return release.future;
+          }, creating: false),
+          throwsA(isA<MessageException>()),
+        );
+        await entered.future;
+        final current = await action.saveScript(
+          original,
+          () async => 'latest',
+          creating: false,
+        );
+        release.complete('stale');
+        await first;
+        final file = File(await original.path);
+        expect(await file.readAsString(), 'latest');
+        action.deleteScript(current.id);
+        await file.delete();
+        await expectLater(
+          action.saveScript(current, () async => 'stale', creating: false),
+          throwsA(isA<MessageException>()),
+        );
+        expect(await file.exists(), isFalse);
+        expect(container.read(scriptsProvider).value, isEmpty);
       },
     );
 
@@ -284,7 +474,7 @@ void main() {
           if (deleted) {
             action.deleteScript(1);
           } else {
-            await action.updateScript(remote.copyWith(url: '$url/new'));
+            await action.changeScriptUrl(remote, '$url/new');
           }
           release.complete();
           await pending;
@@ -368,8 +558,9 @@ void main() {
           await file.writeAsString('old');
           final action = container.read(scriptsActionProvider.notifier);
           await expectLater(
-            action.updateScript(
-              remote.copyWith(url: 'http://127.0.0.1:${server.port}/new'),
+            action.changeScriptUrl(
+              remote,
+              'http://127.0.0.1:${server.port}/new',
             ),
             throwsA(predicate((e) => e.toString().contains('refused'))),
           );
