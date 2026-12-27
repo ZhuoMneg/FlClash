@@ -24,7 +24,7 @@ class ResourcesAction extends _$ResourcesAction {
   }
 
   Future<void> updateScript(Script script) {
-    return ref.read(scriptsActionProvider.notifier).updateScript(script);
+    return ref.read(scriptsActionProvider.notifier)._refreshScript(script);
   }
 
   Future<void> _track(String key, Future<Object?> Function() task) async {

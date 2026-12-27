@@ -271,10 +271,16 @@ class SetupAction extends _$SetupAction {
     if (request.initialize) {
       var applied = false;
       try {
-        applied = await applyProfile(
-          force: !request.resume,
-          preloadInvoke: () => _startCoreRunning(request),
-        );
+        var retry = false;
+        do {
+          retry = false;
+          applied = await applyProfile(
+            force: !request.resume,
+            preloadInvoke: () async {
+              retry = !await _startCoreRunning(request);
+            },
+          );
+        } while (applied && retry && _isCurrent(request));
       } catch (error) {
         if (_isCurrent(request)) {
           dialogs.showBanner(
@@ -290,13 +296,16 @@ class SetupAction extends _$SetupAction {
     }
 
     try {
-      while (_isCurrent(request) && _tunnelChanged(_currentTunnel)) {
+      while (_isCurrent(request)) {
+        if (!_tunnelChanged(_currentTunnel)) {
+          if (await _startCoreRunning(request)) break;
+          continue;
+        }
         if (!await applyProfile(silence: true)) {
           _rollbackRunning(request);
           return false;
         }
       }
-      await _startCoreRunning(request);
     } catch (_) {
       _rollbackRunning(request);
       rethrow;
@@ -308,13 +317,14 @@ class SetupAction extends _$SetupAction {
     return true;
   }
 
-  Future<void> _startCoreRunning(_RunRequest request) async {
+  Future<bool> _startCoreRunning(_RunRequest request) async {
     try {
-      await _setCoreRunning(request);
+      return await _setCoreRunning(request);
     } catch (error) {
       if (_isCurrent(request) || !_isUnanswered(error)) {
         rethrow;
       }
+      return true;
     }
   }
 
@@ -342,30 +352,36 @@ class SetupAction extends _$SetupAction {
     return true;
   }
 
-  Future<void> _setCoreRunning(_RunRequest request) {
+  // False asks the start to apply a binding changed while the listener waited.
+  Future<bool> _setCoreRunning(_RunRequest request) {
+    final tunnel = _currentTunnel;
+    bool stale() =>
+        !_isCurrent(request) ||
+        request.running && ref.read(suspendProvider) ||
+        ref.read(safeModeProvider);
     return _listenerScheduler.run(() async {
-      if (!_isCurrent(request) ||
-          request.running && ref.read(suspendProvider) ||
-          ref.read(safeModeProvider)) {
-        return;
+      if (stale()) return true;
+      VpnOptions? options;
+      if (request.running) {
+        options = await ref.read(vpnOptionsProvider.future);
+        if (stale()) return true;
+        if (tunnel != _currentTunnel) return false;
       }
-      await _setListening(request.running);
+      await _setListening(options);
+      return true;
     });
   }
 
-  Future<void> _setListening(bool running) async {
-    final vpnOptions = await ref.read(vpnOptionsProvider.future);
+  Future<void> _setListening(VpnOptions? vpnOptions) async {
     try {
-      await setCoreRunning(running);
+      await setCoreRunning(vpnOptions != null);
     } catch (error) {
       if (_isUnanswered(error)) {
         ref.read(runningVpnOptionsProvider.notifier).value = null;
       }
       rethrow;
     }
-    ref.read(runningVpnOptionsProvider.notifier).value = running
-        ? vpnOptions
-        : null;
+    ref.read(runningVpnOptionsProvider.notifier).value = vpnOptions;
   }
 
   bool _isUnanswered(Object error) =>
@@ -380,7 +396,14 @@ class SetupAction extends _$SetupAction {
           return;
         }
         try {
-          await _setListening(!ref.read(suspendProvider));
+          final options = ref.read(suspendProvider)
+              ? null
+              : await ref.read(vpnOptionsProvider.future);
+          if (!ref.read(isStartProvider) ||
+              ref.read(suspendProvider) != (options == null)) {
+            return;
+          }
+          await _setListening(options);
         } catch (error) {
           if (!_isUnanswered(error)) {
             rethrow;
@@ -394,8 +417,10 @@ class SetupAction extends _$SetupAction {
     if (!ref.read(isStartProvider)) {
       return;
     }
-    await setRunning(false);
-    await setRunning(true);
+    final stopping = setRunning(false);
+    final request = _latestRunRequest;
+    await stopping;
+    if (identical(request, _latestRunRequest)) await setRunning(true);
   }
 
   void _rollbackRunning(_RunRequest request) {

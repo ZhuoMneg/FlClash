@@ -690,6 +690,51 @@ void main() {
   });
 
   group('latest-intent arbitration', () {
+    test(
+      'a manual stop during VPN restart cannot be undone by its delayed start',
+      () async {
+        markInitialized();
+        await action.setRunning(true);
+        action.blockCoreCalls = true;
+        final restart = action.restartVpn();
+        await pumpEventQueue();
+        final stop = action.setRunning(false);
+        action.blockCoreCalls = false;
+        action.pendingCoreCalls.single.complete();
+        await Future.wait([restart, stop]);
+        expect(action.coreRunningCalls, [true, false, false]);
+        expect(container.read(isStartProvider), isFalse);
+      },
+    );
+
+    test('a stop cancels a start still waiting for VPN options', () async {
+      final options = await container.read(vpnOptionsProvider.future);
+      final entered = Completer<void>();
+      final ready = Completer<VpnOptions>();
+      final scopedAction = TestSetupAction();
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(TestProfiles.new),
+          commonActionProvider.overrideWith(TestCommonAction.new),
+          setupActionProvider.overrideWith(() => scopedAction),
+          initProvider.overrideWithBuild((_, _) => true),
+          vpnOptionsProvider.overrideWith((_) {
+            entered.complete();
+            return ready.future;
+          }),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      final setup = scoped.read(setupActionProvider.notifier);
+      final start = setup.setRunning(true);
+      await entered.future;
+      final stop = setup.setRunning(false);
+      ready.complete(options);
+      await Future.wait([start, stop]);
+      expect(scopedAction.coreRunningCalls, [false]);
+      expect(scoped.read(isStartProvider), isFalse);
+    });
+
     test('a superseded stop does not run the post-stop cleanup', () async {
       markInitialized();
       final notifier = container.read(setupActionProvider.notifier);
@@ -721,8 +766,10 @@ void main() {
         action.blockCoreCalls = true;
         action.unansweredCoreCalls.add(true);
 
+        await container.read(vpnOptionsProvider.future);
         final starting = notifier.setRunning(true);
         await Future<void>.delayed(Duration.zero);
+        expect(action.coreRunningCalls, [true]);
         final stopping = notifier.setRunning(false);
         await Future<void>.delayed(Duration.zero);
 
@@ -1384,60 +1431,71 @@ void main() {
       skip: !Platform.isWindows,
     );
 
-    test(
-      'startup waits for a tunnel disabled while the first setup is in flight',
-      () async {
-        final profile = Profile.normal(label: 'p');
-        final core = _MockCoreHandlerInterface();
-        final entered = Completer<void>();
-        final resume = Completer<void>();
-        final action = _MessageFailureSetupAction();
-        final pushed = <SetupParams>[];
-        when(() => core.getProfileBase(any())).thenAnswer(
-          (_) async => const ProfileBase(config: {}, digest: 'unchanged'),
-        );
-        when(() => core.setupConfig(any())).thenAnswer((call) async {
-          pushed.add(call.positionalArguments.single as SetupParams);
-          if (pushed.length == 1) {
-            entered.complete();
-            await resume.future;
-          }
-          expect(action.coreRunningCalls, isEmpty);
-        });
-        final scoped = ProviderContainer(
-          overrides: [
-            profilesProvider.overrideWith(() => TestProfiles([profile])),
-            currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
-            setupStateProvider.overrideWith(
-              (_, id) => nullProfileSetupState.copyWith(profileId: id),
-            ),
-            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
-            setupActionProvider.overrideWith(() => action),
-          ],
-        );
-        addTearDown(scoped.dispose);
-        final settings = scoped.read(networkSettingProvider.notifier);
-        final tunnel = NetworkTunnelSettings(
-          host: '192.0.2.1',
-          token: 'test',
-          privateKey: 'test',
-          profileId: profile.id,
-        );
-        settings.update((s) => s.copyWith(networkTunnel: tunnel));
-        scoped.read(setupActionProvider.notifier);
-        final starting = action.setRunning(true, initialize: true);
-        await entered.future;
-        settings.update(
-          (s) => s.copyWith(networkTunnel: const NetworkTunnelSettings()),
-        );
-        resume.complete();
-        expect(await starting, isTrue);
-        expect(pushed.map((p) => p.networkTunnel), [tunnel, null]);
-        expect(action.coreRunningCalls, [true]);
-        await action.setRunning(false);
-      },
-      skip: !Platform.isWindows,
-    );
+    for (final waitingForOptions in [false, true]) {
+      test(
+        'startup waits for a tunnel disabled while ${waitingForOptions ? "VPN options load" : "the first setup is in flight"}',
+        () async {
+          final profile = Profile.normal(label: 'p');
+          final core = _MockCoreHandlerInterface();
+          final entered = Completer<void>();
+          final resume = Completer<void>();
+          final action = _MessageFailureSetupAction();
+          final pushed = <SetupParams>[];
+          when(() => core.getProfileBase(any())).thenAnswer(
+            (_) async => const ProfileBase(config: {}, digest: 'unchanged'),
+          );
+          when(() => core.setupConfig(any())).thenAnswer((call) async {
+            pushed.add(call.positionalArguments.single as SetupParams);
+            if (pushed.length == 1 && !waitingForOptions) {
+              entered.complete();
+              await resume.future;
+            }
+            expect(action.coreRunningCalls, isEmpty);
+          });
+          final options = await container.read(vpnOptionsProvider.future);
+          final scoped = ProviderContainer(
+            overrides: [
+              if (waitingForOptions)
+                vpnOptionsProvider.overrideWith((_) async {
+                  entered.complete();
+                  await resume.future;
+                  return options;
+                }),
+              profilesProvider.overrideWith(() => TestProfiles([profile])),
+              currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+              setupStateProvider.overrideWith(
+                (_, id) => nullProfileSetupState.copyWith(profileId: id),
+              ),
+              coreHandlerProvider.overrideWithValue(
+                CoreController.scoped(core),
+              ),
+              setupActionProvider.overrideWith(() => action),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          final settings = scoped.read(networkSettingProvider.notifier);
+          final tunnel = NetworkTunnelSettings(
+            host: '192.0.2.1',
+            token: 'test',
+            privateKey: 'test',
+            profileId: profile.id,
+          );
+          settings.update((s) => s.copyWith(networkTunnel: tunnel));
+          scoped.read(setupActionProvider.notifier);
+          final starting = action.setRunning(true, initialize: true);
+          await entered.future;
+          settings.update(
+            (s) => s.copyWith(networkTunnel: const NetworkTunnelSettings()),
+          );
+          resume.complete();
+          expect(await starting, isTrue);
+          expect(pushed.map((p) => p.networkTunnel), [tunnel, null]);
+          expect(action.coreRunningCalls, [true]);
+          await action.setRunning(false);
+        },
+        skip: !Platform.isWindows,
+      );
+    }
 
     for (final switchProfile in [false, true]) {
       test(

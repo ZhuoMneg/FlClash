@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/database/database.dart' as db;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -27,6 +29,8 @@ import '../helpers/test_profiles.dart';
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('ProfilesAction', () {
     test('keeps edited profile data when remote update fails', () async {
       final home = Directory.systemTemp.createTempSync('profile-no-file-');
@@ -197,6 +201,47 @@ void main() {
       expect(setupAction.applyCount, appliesBefore + 1);
     });
 
+    test(
+      'a stale resource refresh cannot revert a script URL saved in the same second',
+      () async {
+        final home = Directory.systemTemp.createTempSync('script-resource-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        await useAppPaths(home);
+        loadAppLocalizations(const Locale('en'));
+        useLoopbackDownloads();
+        globalState.packageInfo = PackageInfo(
+          appName: 'FlClash',
+          packageName: 'com.follow.clash',
+          version: '1.0.0',
+          buildNumber: '1',
+        );
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final hits = <String>[];
+        server.listen((request) async {
+          hits.add(request.uri.path);
+          request.response.write(request.uri.path);
+          await request.response.close();
+        });
+        final url = 'http://127.0.0.1:${server.port}';
+        final original = script(1, url: '$url/old');
+        final current = original.copyWith(url: '$url/new');
+        final container = scriptsContainer(
+          Profile.normal(),
+          _ApplyRecordingSetupAction(),
+        );
+        globalState.container = container;
+        await container.read(scriptsProvider.future);
+        container.read(scriptsActionProvider.notifier).putScript(current);
+        await container
+            .read(resourcesActionProvider.notifier)
+            .updateScript(original);
+        expect(hits, ['/new']);
+        expect(container.read(scriptsProvider).value!.single.url, current.url);
+        expect(await File(await current.path).readAsString(), '/new');
+      },
+    );
+
     for (final deleted in [false, true]) {
       test(
         'a late script response cannot undo a ${deleted ? "deletion" : "newer refresh"}',
@@ -258,6 +303,87 @@ void main() {
             container.read(isUpdatingProvider(remote.updatingKey)),
             isFalse,
           );
+        },
+      );
+    }
+
+    for (final reorder in [false, true]) {
+      test(
+        'a rejected script update keeps the old source and file${reorder ? " during reorder" : ""}',
+        () async {
+          final home = Directory.systemTemp.createTempSync('script-save-');
+          addTearDown(() => home.deleteSync(recursive: true));
+          await useAppPaths(home);
+          loadAppLocalizations(const Locale('en'));
+          useLoopbackDownloads();
+          globalState.packageInfo = PackageInfo(
+            appName: 'FlClash',
+            packageName: 'com.follow.clash',
+            version: '1.0.0',
+            buildNumber: '1',
+          );
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(() => server.close(force: true));
+          server.listen((request) async {
+            request.response.write('new');
+            await request.response.close();
+          });
+          final remote = script(1, url: 'http://127.0.0.1:${server.port}/old');
+          final database = db.Database(NativeDatabase.memory());
+          db.database = database;
+          addTearDown(database.close);
+          await database.scriptsDao.putAll([
+            remote.toCompanion(0),
+            if (reorder) script(2).toCompanion(1),
+          ]);
+          await database.customStatement(
+            'CREATE TRIGGER refuse_edit BEFORE INSERT ON scripts '
+            "WHEN NEW.url LIKE '%/new' AND NEW.\"order\" = 0 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+          );
+          final profile = Profile.normal().copyWith(scriptId: 1);
+          final setup = _ApplyRecordingSetupAction();
+          final container = ProviderContainer(
+            overrides: [
+              currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+              profilesProvider.overrideWith(() => TestProfiles([profile])),
+              setupActionProvider.overrideWith(() => setup),
+            ],
+          );
+          addTearDown(container.dispose);
+          globalState.container = container;
+          var moved = false;
+          container.listen(scriptsProvider, (_, next) {
+            if (!reorder ||
+                moved ||
+                next.value?.get(1)?.url?.endsWith('/new') != true) {
+              return;
+            }
+            moved = true;
+            scheduleMicrotask(
+              () => container.read(scriptsProvider.notifier).order(0, 1),
+            );
+          });
+          await container.read(scriptsProvider.future);
+          final file = File(await remote.path)..createSync(recursive: true);
+          await file.writeAsString('old');
+          final action = container.read(scriptsActionProvider.notifier);
+          await expectLater(
+            action.updateScript(
+              remote.copyWith(url: 'http://127.0.0.1:${server.port}/new'),
+            ),
+            throwsA(predicate((e) => e.toString().contains('refused'))),
+          );
+          await pumpEventQueue();
+          expect(moved, reorder);
+          for (final rows in [
+            container.read(scriptsProvider).value!,
+            await database.scriptsDao.query().get(),
+          ]) {
+            expect(rows.get(1)!.url, remote.url);
+            expect(rows.get(1)!.order, reorder ? 1 : 0);
+          }
+          expect(await file.readAsString(), 'old');
+          expect(setup.applyCount, 0);
         },
       );
     }
@@ -822,8 +948,10 @@ void main() {
             container.read(setupActionProvider.notifier) as _RaceSetupAction;
         action.startCompleter = startCompleter;
 
+        await container.read(vpnOptionsProvider.future);
         final firstStart = action.setRunning(true);
         await Future<void>.delayed(Duration.zero);
+        expect(action.transitions, [true]);
         final stop = action.setRunning(false);
         final latestStart = action.setRunning(true);
 
@@ -1117,6 +1245,9 @@ class _ApplyRecordingSetupAction extends SetupAction {
 class _MemoryScripts extends Scripts {
   @override
   Stream<List<Script>> build() => Stream.value(const []);
+
+  @override
+  Future<void> putAndWait(Script script) async => put(script);
 
   @override
   void put(Script script) {

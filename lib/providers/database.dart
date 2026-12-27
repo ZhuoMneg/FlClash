@@ -432,6 +432,10 @@ class Scripts extends _$Scripts with AsyncNotifierMixin, OptimisticMixin {
   List<Script> get value => state.value ?? [];
 
   void put(Script script) {
+    unawaited(putAndWait(script).catchError(_reportOptimisticFailure));
+  }
+
+  Future<void> putAndWait(Script script) {
     final next = List<Script>.from(value);
     final index = next.indexWhere((item) => item.id == script.id);
     if (index != -1) {
@@ -439,7 +443,10 @@ class Scripts extends _$Scripts with AsyncNotifierMixin, OptimisticMixin {
     } else {
       next.add(script);
     }
-    optimistic(next, () => database.scripts.put(script.toCompanion()));
+    return optimisticAsync(
+      next,
+      () => database.scripts.put(script.toCompanion()),
+    );
   }
 
   void del(int id) {
@@ -452,14 +459,14 @@ class Scripts extends _$Scripts with AsyncNotifierMixin, OptimisticMixin {
 
   void order(int oldIndex, int newIndex) {
     final next = value.copyAndReorder(oldIndex, newIndex);
-    final changed = <ScriptsCompanion>[];
+    final changed = <int, int>{};
     next.forEachIndexed((index, item) {
       if (item.order != index) {
         next[index] = item.copyWith(order: index);
-        changed.add(item.toCompanion(index));
+        changed[item.id] = index;
       }
     });
-    optimistic(next, () => database.scriptsDao.putAll(changed));
+    optimistic(next, () => database.scriptsDao.reorder(changed));
   }
 
   @override

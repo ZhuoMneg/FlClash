@@ -192,23 +192,14 @@ class ProfilesAction extends _$ProfilesAction {
     Profile original,
     Profile edited,
     Uint8List bytes,
-  ) {
-    return edited.saveFile(
-      bytes,
-      validate: (path, key) => _core.validateProfile(path, key),
-      commit: (updated, staged, target) async {
-        final saved = await _publish(
-          original,
-          updated,
-          staged,
-          target,
-          editing: true,
-        );
-        if (saved == null) {
-          throw MessageException(currentAppLocalizations.updateFailed);
-        }
-      },
-    );
+  ) async {
+    final saved = _sameSource(original)
+        ? await _refresh(edited, editing: original, bytes: bytes)
+        : null;
+    if (saved == null) {
+      throw MessageException(currentAppLocalizations.updateFailed);
+    }
+    return saved;
   }
 
   bool _sameSource(Profile profile, {bool persisted = false}) {
@@ -253,82 +244,73 @@ class ProfilesAction extends _$ProfilesAction {
     File staged,
     File target, {
     required bool editing,
-    bool Function()? current,
+    required bool Function() current,
   }) {
-    return _archives.run(() async {
-      bool stale() => current?.call() == false || !_sameSource(original);
-      if (stale()) return null;
-      final previous = File('${staged.path}.previous');
-      final replaced = await target.exists();
-      var restoring = false;
-      try {
-        if (replaced) await target.copy(previous.path);
-        if (stale()) return null;
-        final latest = ref.read(profilesProvider).getProfile(original.id)!;
-        final merged = editing
-            ? _mergeEdit(original, updated)
-            : latest.copyWith(
-                label: latest.label.takeFirstValid([updated.label]),
-                subscriptionInfo: updated.subscriptionInfo,
-                lastUpdateDate: updated.lastUpdateDate,
-              );
-        staged.renameSync(target.path);
-        if (current == null) _forgetDownload(original.id);
-        try {
-          await ref.read(profilesProvider.notifier).putAndWait(merged);
-        } catch (writeError) {
-          if (replaced) {
-            restoring = true;
-            try {
-              previous.renameSync(target.path);
-            } on FileSystemException catch (error) {
-              throw FileSystemException(
-                'Profile write failed (${writeError.runtimeType}). Previous file retained: ${error.message}',
-                previous.path,
-                error.osError,
-              );
-            }
-          } else {
-            await target.safeDelete();
-          }
-          rethrow;
-        }
-        return ref.read(profilesProvider).getProfile(original.id);
-      } finally {
-        if (!restoring) await previous.safeDelete();
-      }
-    });
+    return ref
+        .read(backupActionProvider.notifier)
+        ._publishFile<Profile>(
+          staged,
+          target,
+          current: () => current() && _sameSource(original, persisted: true),
+          persist: () async {
+            final latest = ref.read(profilesProvider).getProfile(original.id)!;
+            final merged = editing
+                ? _mergeEdit(original, updated)
+                : latest.copyWith(
+                    label: latest.label.takeFirstValid([updated.label]),
+                    subscriptionInfo: updated.subscriptionInfo,
+                    lastUpdateDate: updated.lastUpdateDate,
+                  );
+            await ref.read(profilesProvider.notifier).putAndWait(merged);
+            return ref.read(profilesProvider).getProfile(original.id);
+          },
+        );
   }
 
-  Future<Profile?> _refresh(Profile profile, {Profile? editing}) {
+  Future<Profile?> _refresh(
+    Profile profile, {
+    Profile? editing,
+    Uint8List? bytes,
+  }) {
     late final Future<Profile?> task;
     final original = editing ?? profile;
     bool current() => identical(_downloads[profile.id], task);
     Future<Profile?> download() async {
       Profile? committed;
       var publishing = false;
-      try {
-        await profile.update(
-          validate: (path, key) => _core.validateRemoteProfile(
-            path,
-            key,
-            hasScript: profile.scriptId != null,
-          ),
-          commit: (updated, staged, target) async {
-            publishing = true;
-            committed = await _publish(
-              original,
-              updated,
-              staged,
-              target,
-              editing: editing != null,
-              current: current,
-            );
-          },
+      Future<void> commit(Profile updated, File staged, File target) async {
+        publishing = true;
+        committed = await _publish(
+          original,
+          updated,
+          staged,
+          target,
+          editing: editing != null,
+          current: current,
         );
-        return current() ? committed : null;
+      }
+
+      try {
+        if (bytes == null) {
+          await profile.update(
+            validate: (path, key) => _core.validateRemoteProfile(
+              path,
+              key,
+              hasScript: profile.scriptId != null,
+            ),
+            commit: commit,
+          );
+        } else {
+          await profile.saveFile(
+            bytes,
+            validate: (path, key) => _core.validateProfile(path, key),
+            commit: commit,
+          );
+        }
+        return committed;
       } catch (_) {
-        if (!publishing && editing != null && current()) {
+        if (!publishing && !current()) return null;
+        if (!publishing && editing != null && bytes == null) {
           await _saveWithoutFile(original, profile, current);
         }
         rethrow;
@@ -354,7 +336,7 @@ class ProfilesAction extends _$ProfilesAction {
           !(stat.type == FileSystemEntityType.file && stat.size == 0)) {
         return;
       }
-      if (!current() || !_sameSource(original)) return;
+      if (!current() || !_sameSource(original, persisted: true)) return;
       final pending = edited.copyWith(
         lastUpdateDate: null,
         subscriptionInfo: null,

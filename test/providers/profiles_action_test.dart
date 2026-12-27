@@ -182,6 +182,163 @@ void main() {
     return server;
   }
 
+  for (final remote in [false, true]) {
+    test(
+      'a later ${remote ? "URL" : "file"} edit wins even when the earlier file validates first',
+      () async {
+        final server = await serveSubscriptions();
+        final entered = [Completer<void>(), Completer<void>()];
+        final release = [Completer<void>(), Completer<void>()];
+        var validations = 0;
+        when(() => core.validateConfig(any())).thenAnswer((_) async {
+          final index = validations++;
+          if (remote && index == 1) return null;
+          entered[index].complete();
+          await release[index].future;
+          return null;
+        });
+        server.listen((request) async {
+          entered[1].complete();
+          await release[1].future;
+          request.response.write('later');
+          await request.response.close();
+        });
+        final source = 'http://127.0.0.1:${server.port}';
+        final profile = Profile.normal(url: '$source/a').copyWith(scriptId: 5);
+        container.read(profilesProvider.notifier).put(profile);
+        container.read(currentProfileIdProvider.notifier).value = profile.id;
+        final file = await profile.file;
+        await file.writeAsString('original');
+        final action = container.read(profilesActionProvider.notifier);
+        Future<Profile> save(String text) => action.saveEditedProfile(
+          profile,
+          profile,
+          Uint8List.fromList(text.codeUnits),
+        );
+        final first = expectLater(
+          save('earlier'),
+          throwsA(isA<MessageException>()),
+        );
+        await entered[0].future;
+        final last = remote
+            ? action.updateProfile(profile.copyWith(url: '$source/b'))
+            : save('later').then((_) => true);
+        await entered[1].future;
+        release[0].complete();
+        try {
+          await first;
+          expect(await file.readAsString(), 'original');
+        } finally {
+          release[1].complete();
+          expect(await last, isTrue);
+          debouncer.cancel(FunctionTag.applyProfile);
+        }
+        expect(await file.readAsString(), 'later');
+        expect(
+          container.read(profilesProvider).single.url,
+          remote ? '$source/b' : '$source/a',
+        );
+      },
+    );
+  }
+
+  test(
+    'a queued edit survives the previous save reading back in whole seconds',
+    () async {
+      final database = db.Database(NativeDatabase.memory());
+      db.database = database;
+      addTearDown(database.close);
+      final server = await serveSubscriptions();
+      final release = Completer<void>();
+      server.listen((request) async {
+        if (request.uri.path == '/c') await release.future;
+        request.response.write(request.uri.path);
+        await request.response.close();
+      });
+      final url = 'http://127.0.0.1:${server.port}';
+      final profile = Profile.normal(url: '$url/a').copyWith(scriptId: 5);
+      await database.profilesDao.putAll([profile.toCompanion()]);
+      final file = await profile.file;
+      await file.writeAsString('/a');
+      final real = ProviderContainer(
+        overrides: [
+          coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+        ],
+      );
+      addTearDown(real.dispose);
+      globalState.container = real;
+      real.read(currentProfileIdProvider.notifier).value = profile.id;
+      final action = real.read(profilesActionProvider.notifier);
+      final nextEdit = Completer<bool>();
+      real.listen(profilesProvider, (_, next) {
+        final current = next.singleOrNull;
+        if (current?.url == '$url/b' && !nextEdit.isCompleted) {
+          nextEdit.complete(
+            action.updateProfile(current!.copyWith(url: '$url/c')),
+          );
+        }
+      });
+      await real.read(profilesStreamProvider.future);
+      final firstSaved = await action.updateProfile(
+        profile.copyWith(url: '$url/b'),
+      );
+      await pumpEventQueue();
+      expect(real.read(profilesProvider).single.lastUpdateDate!.millisecond, 0);
+      release.complete();
+      final saved = await nextEdit.future;
+      debouncer.cancel(FunctionTag.applyProfile);
+      expect(firstSaved, isTrue);
+      expect(saved, isTrue);
+      expect((await database.profilesDao.get(profile.id))!.url, '$url/c');
+      expect(await file.readAsString(), '/c');
+    },
+  );
+
+  test('a same-source restore owns the file over an earlier refresh', () async {
+    final database = db.Database(NativeDatabase.memory());
+    db.database = database;
+    addTearDown(database.close);
+    await mockPreferences({'version': 1});
+    container.listen(configProvider, (_, _) {});
+    final server = await serveSubscriptions();
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    server.listen((request) async {
+      entered.complete();
+      await release.future;
+      request.response.write('stale');
+      await request.response.close();
+    });
+    final profile = Profile.normal(
+      url: 'http://127.0.0.1:${server.port}/a',
+    ).copyWith(scriptId: 5);
+    container.read(profilesProvider.notifier).put(profile);
+    await database.profilesDao.putAll([profile.toCompanion()]);
+    container.read(currentProfileIdProvider.notifier).value = profile.id;
+    final file = await profile.file;
+    await file.writeAsString('original');
+    final staging = '${home.path}/restore-${profile.id}';
+    await File(
+      BackupEntries.resolve(staging, BackupEntries.profile(profile.id)),
+    ).safeWriteAsString('restored');
+    final pending = container
+        .read(profilesActionProvider.notifier)
+        .updateProfile(profile);
+    await entered.future;
+    await container
+        .read(backupActionProvider.notifier)
+        .applyRestore(
+          MigrationData(profiles: [profile]),
+          RestoreOption.onlyProfiles,
+          stagingDirPath: staging,
+        );
+    release.complete();
+    final updated = await pending;
+    debouncer.cancel(FunctionTag.applyProfile);
+    expect(await file.readAsString(), 'restored');
+    expect(updated, isFalse);
+  });
+
   for (final outcome in [
     'failure',
     'newer edit',

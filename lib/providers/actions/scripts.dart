@@ -30,33 +30,55 @@ class ScriptsAction extends _$ScriptsAction {
     }
   }
 
-  Future<void> updateScript(Script script) async {
+  Future<void> updateScript(Script script) =>
+      _refreshScript(script, edit: true);
+
+  Future<void> _refreshScript(Script script, {bool edit = false}) async {
+    if (!edit && _downloads.containsKey(script.id)) return;
     final updatingKeys = ref.read(updatingKeysProvider.notifier);
     final operation = updatingKeys.start(script.updatingKey);
     _downloads[script.id] = operation;
     final scripts = ref.listen(scriptsProvider, (_, _) {});
     try {
       final original = (await ref.read(scriptsProvider.future)).get(script.id);
-      if (original == null ||
-          original.lastUpdateTime != script.lastUpdateTime) {
+      if (original == null || original.url == null) {
+        if (!edit) return;
         throw MessageException(currentAppLocalizations.updateFailed);
       }
-      final content = await script.download();
+      if (edit && original.lastUpdateTime != script.lastUpdateTime) {
+        throw MessageException(currentAppLocalizations.updateFailed);
+      }
+      final source = edit ? script : original;
+      final content = await source.download();
       final path = await script.path;
       final staged = File('$path.$uniqueId.tmp');
       try {
         await staged.safeWriteAsString(content);
-        final latest = ref.read(scriptsProvider).value?.get(script.id);
-        if (_downloads[script.id] != operation ||
-            latest == null ||
-            latest.url != original.url ||
-            latest.lastUpdateTime != original.lastUpdateTime) {
-          return;
+        Script? latest() => ref.read(scriptsProvider).value?.get(script.id);
+        final saved = await ref
+            .read(backupActionProvider.notifier)
+            ._publishFile<Script>(
+              staged,
+              File(path),
+              current: () {
+                final row = latest();
+                return _downloads[script.id] == operation &&
+                    row != null &&
+                    row.url == original.url &&
+                    row.lastUpdateTime == original.lastUpdateTime;
+              },
+              persist: () async {
+                final updated = latest()!.copyWith(
+                  url: source.url,
+                  lastUpdateTime: DateTime.now(),
+                );
+                await ref.read(scriptsProvider.notifier).putAndWait(updated);
+                return updated;
+              },
+            );
+        if (saved != null && latest() != null) {
+          _applyIfInUse(script.id);
         }
-        staged.renameSync(path);
-        putScript(
-          latest.copyWith(url: script.url, lastUpdateTime: DateTime.now()),
-        );
       } finally {
         await staged.safeDelete();
       }

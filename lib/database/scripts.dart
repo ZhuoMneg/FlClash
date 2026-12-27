@@ -39,6 +39,18 @@ class ScriptsDao extends DatabaseAccessor<Database> with _$ScriptsDaoMixin {
     });
   }
 
+  Future<void> reorder(Map<int, int> positions) {
+    return batch((updates) {
+      for (final MapEntry(key: id, value: index) in positions.entries) {
+        updates.update(
+          scripts,
+          ScriptsCompanion(order: Value(index)),
+          where: (row) => row.id.equals(id),
+        );
+      }
+    });
+  }
+
   Selectable<Script> get(int scriptId) {
     return scripts.readable(
       (row) => row.toScript(),

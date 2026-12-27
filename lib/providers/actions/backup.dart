@@ -13,6 +13,46 @@ class BackupAction extends _$BackupAction {
   @override
   void build() {}
 
+  Future<T?> _publishFile<T>(
+    File staged,
+    File target, {
+    required bool Function() current,
+    required Future<T?> Function() persist,
+  }) {
+    return _archives.run(() async {
+      if (!current()) return null;
+      final previous = File('${staged.path}.previous');
+      final replaced = await target.exists();
+      var restoring = false;
+      try {
+        if (replaced) await target.copy(previous.path);
+        if (!current()) return null;
+        staged.renameSync(target.path);
+        try {
+          return await persist();
+        } catch (writeError) {
+          if (replaced) {
+            restoring = true;
+            try {
+              previous.renameSync(target.path);
+            } on FileSystemException catch (error) {
+              throw FileSystemException(
+                'Database write failed (${writeError.runtimeType}). Previous file retained: ${error.message}',
+                previous.path,
+                error.osError,
+              );
+            }
+          } else {
+            await target.safeDelete();
+          }
+          rethrow;
+        }
+      } finally {
+        if (!restoring) await previous.safeDelete();
+      }
+    });
+  }
+
   Future<bool> backup(BackupDelivery deliver) {
     return _withWorkDir((workDir) async {
       final archive = await _archives.run(() => _createArchive(workDir));
@@ -121,6 +161,12 @@ class BackupAction extends _$BackupAction {
     } catch (_) {
       await putBack?.call();
       rethrow;
+    }
+    for (final profile in data.profiles) {
+      ref.read(profilesActionProvider.notifier)._forgetDownload(profile.id);
+    }
+    for (final script in data.scripts) {
+      ref.read(scriptsActionProvider.notifier)._downloads.remove(script.id);
     }
     await _clearReplacedProviderCaches(previousProviders);
     await _clearOutdatedCompiledRuleSets(data.clashProviders);
