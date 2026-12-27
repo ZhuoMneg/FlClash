@@ -56,6 +56,7 @@ class SetupAction extends _$SetupAction {
   DateTime? _startTime;
   DateTime? _runTimeMovedAt;
   var _resumeOnRestart = false;
+  var _waitingForPreload = false;
   ({String digest, Set<String> names})? _outboundNames;
   _SetupInputs? _appliedInputs;
   var _tunnelChangePending = false;
@@ -223,6 +224,12 @@ class SetupAction extends _$SetupAction {
 
   bool get wantsRunning => ref.read(isStartProvider) || _resumeOnRestart;
 
+  void _onCoreRestart() {
+    if (_latestRunRequest?.running == true) _latestRunRequest = null;
+    _waitingForPreload = true;
+    ref.read(runningVpnOptionsProvider.notifier).value = null;
+  }
+
   /// The lost session gets no stop; work begun for the old run stops counting.
   void onCoreLost() {
     if (_startTime == null) {
@@ -361,6 +368,7 @@ class SetupAction extends _$SetupAction {
         request.running && ref.read(suspendProvider) ||
         ref.read(safeModeProvider);
     return _listenerScheduler.run(() async {
+      if (_isCurrent(request) && request.running) _waitingForPreload = false;
       if (stale()) return true;
       VpnOptions? options;
       if (request.running) {
@@ -382,7 +390,9 @@ class SetupAction extends _$SetupAction {
       }
       rethrow;
     }
-    ref.read(runningVpnOptionsProvider.notifier).value = vpnOptions;
+    if (!_waitingForPreload) {
+      ref.read(runningVpnOptionsProvider.notifier).value = vpnOptions;
+    }
   }
 
   bool _isUnanswered(Object error) =>
@@ -393,6 +403,7 @@ class SetupAction extends _$SetupAction {
   void syncSuspend() {
     final request = _latestRunRequest;
     bool current() =>
+        !_waitingForPreload &&
         ref.read(isStartProvider) &&
         !ref.read(safeModeProvider) &&
         (identical(request, _latestRunRequest) ||

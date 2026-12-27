@@ -132,11 +132,28 @@ class ClashProvidersAction extends _$ClashProvidersAction {
   }
 
   /// Backups leave remote sets out and older sets have no mrs yet.
-  Future<ClashProvider> prepare(ClashProvider provider) async {
+  Future<ClashProvider> prepare(ClashProvider provider) {
+    if (provider.isRemote) return _prepare(provider);
+    // The Core writes .mrs beside its input, including across a restore.
+    return ref
+        .read(backupActionProvider.notifier)
+        ._archives
+        .run(() => _prepare(provider));
+  }
+
+  Future<ClashProvider> _prepare(ClashProvider provider) async {
     if (await File(await provider.corePath).exists()) {
       return provider;
     }
     try {
+      if (!provider.isRemote) {
+        final stored = await database.clashProvidersDao.query().get();
+        final latest = stored.where((row) => row.id == provider.id).firstOrNull;
+        if (latest == null || latest.fileName != provider.fileName) {
+          return provider;
+        }
+        provider = latest;
+      }
       final next = await _compile(
         provider,
         download:

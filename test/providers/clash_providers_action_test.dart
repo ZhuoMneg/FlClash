@@ -55,6 +55,8 @@ void main() {
   late RuleSetInfo compiled;
   late Exception? compileError;
   late Completer<void>? compileGate;
+  late Completer<void>? sourceRead;
+  late Completer<void>? publishGate;
   late List<({String name, String url})> compiles;
   late List<String> reloads;
   late Exception? reloadError;
@@ -98,6 +100,8 @@ void main() {
     );
     compileError = null;
     compileGate = null;
+    sourceRead = null;
+    publishGate = null;
     compiles = [];
     reloads = [];
     reloadError = null;
@@ -126,9 +130,10 @@ void main() {
       }
       if (compiled.behavior != RuleProviderBehavior.classical &&
           compiled.format != RuleProviderFormat.mrs) {
-        File(
-          '${source.path}.mrs',
-        ).writeAsStringSync('mrs of ${source.readAsStringSync()}');
+        final body = source.readAsStringSync();
+        sourceRead?.complete();
+        if (publishGate case final gate?) await gate.future;
+        File('${source.path}.mrs').writeAsStringSync('mrs of $body');
       }
       return compiled;
     });
@@ -629,6 +634,101 @@ void main() {
     expect(compiles, hasLength(1));
   });
 
+  test('a local compile cannot publish old rules after a restore', () async {
+    await testDatabase.clashProvidersDao.putAll([rules.toCompanion()]);
+    final source = File(await rules.path)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('old');
+    final stage = Directory.systemTemp.createTempSync('provider-restore-');
+    addTearDown(() => stage.deleteSync(recursive: true));
+    File(BackupEntries.resolve(stage.path, BackupEntries.provider(rules)))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('new');
+    final readGate = sourceRead = Completer<void>();
+    final gate = publishGate = Completer<void>();
+    final preparation = action().prepare(rules);
+    await readGate.future;
+    sourceRead = null;
+    final restore = container
+        .read(backupActionProvider.notifier)
+        .applyRestore(
+          const MigrationData(clashProviders: [rules]),
+          RestoreOption.onlyProfiles,
+          stagingDirPath: stage.path,
+        );
+    try {
+      await Future.any([
+        restore,
+        Future<void>.delayed(const Duration(milliseconds: 400)),
+      ]);
+      expect(source.readAsStringSync(), 'old');
+    } finally {
+      gate.complete();
+    }
+    await preparation;
+    await restore;
+    expect(source.readAsStringSync(), 'new');
+    final prepared = await action().prepare(rules);
+    expect(await read(prepared.corePath), 'mrs of new');
+  });
+
+  test(
+    'a queued prepare uses the old source after a rejected restore',
+    () async {
+      await testDatabase.clashProvidersDao.putAll([rules.toCompanion()]);
+      final source = File(await rules.path)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('old');
+      final stage = Directory.systemTemp.createTempSync('rejected-rules-');
+      addTearDown(() => stage.deleteSync(recursive: true));
+      File(BackupEntries.resolve(stage.path, BackupEntries.provider(rules)))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('new');
+      await testDatabase.customStatement(
+        'CREATE TRIGGER refuse_provider BEFORE INSERT ON clash_providers '
+        "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+      final restore = container
+          .read(backupActionProvider.notifier)
+          .applyRestore(
+            const MigrationData(clashProviders: [rules]),
+            RestoreOption.onlyProfiles,
+            stagingDirPath: stage.path,
+          );
+      final preparation = action().prepare(rules);
+      await expectLater(
+        restore,
+        throwsA(predicate((error) => '$error'.contains('refused'))),
+      );
+      final prepared = await preparation;
+      expect(source.readAsStringSync(), 'old');
+      expect(await read(prepared.corePath), 'mrs of old');
+    },
+  );
+
+  test('remote prepare leaves restores free to publish local rules', () async {
+    final remote = rules.copyWith(id: 117, url: 'https://example.test/rules');
+    final readGate = sourceRead = Completer<void>();
+    final gate = publishGate = Completer<void>();
+    final preparation = action().prepare(remote);
+    await readGate.future;
+    sourceRead = null;
+    try {
+      await container
+          .read(backupActionProvider.notifier)
+          .applyRestore(
+            const MigrationData(clashProviders: [rules]),
+            RestoreOption.onlyProfiles,
+          )
+          .timeout(const Duration(seconds: 5));
+      expect(await stored(rules.id), rules);
+    } finally {
+      gate.complete();
+      await preparation;
+    }
+    expect(await read(remote.corePath), 'mrs of downloaded');
+  });
+
   test('prepare downloads a remote set whose cache is gone', () async {
     const remote = ClashProvider(
       id: 42,
@@ -646,9 +746,11 @@ void main() {
   });
 
   test('prepare leaves a set the Core cannot build to the Core', () async {
+    await testDatabase.clashProvidersDao.putAll([rules.toCompanion()]);
     compileError = const CoreMethodException(code: 'core_error', message: '');
 
     expect(await action().prepare(rules), rules);
+    expect(compiles.single.name, rules.fileName);
   });
 
   test('a remote sync reloads in place unless the set changed shape', () async {

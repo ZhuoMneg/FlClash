@@ -545,6 +545,43 @@ void main() {
     },
   );
 
+  testWidgets('retrying a missing source preserves concurrent metadata', (
+    tester,
+  ) async {
+    final profile = _urlProfile().copyWith(autoUpdate: true);
+    final action = _NoFileUpdate();
+    await pumpEditProfile(
+      tester,
+      profile: profile,
+      overrides: [
+        profilesProvider.overrideWith(() => TestProfiles([profile])),
+        profilesActionProvider.overrideWith(() => action),
+      ],
+    );
+    final latest = profile.copyWith(
+      label: 'Renamed elsewhere',
+      autoUpdate: false,
+      autoUpdateDuration: const Duration(minutes: 37),
+    );
+    globalState.container.read(profilesProvider.notifier).put(latest);
+    Finder field(String text) => find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.controller?.text == text,
+    );
+    const failed = 'https://example.com/broken';
+    await tester.enterText(field(profile.url), failed);
+    await tester.tap(find.byTooltip('Save'));
+    await settle(tester, 12);
+    expect(action.attempted.single, latest.copyWith(url: failed));
+    const fixed = 'https://example.com/fixed';
+    await tester.enterText(field(failed), fixed);
+    await tester.tap(find.byTooltip('Save'));
+    await settle(tester, 10);
+    expect(action.attempted, [
+      latest.copyWith(url: failed),
+      latest.copyWith(url: fixed),
+    ]);
+  });
+
   testWidgets('a refused metadata write leaves the unsaved name visible', (
     tester,
   ) async {

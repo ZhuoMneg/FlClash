@@ -44,6 +44,11 @@ class _LockedCache extends Fake implements File {
   final String path;
 
   @override
+  Future<File> rename(String newPath) async {
+    throw FileSystemException('in use', path);
+  }
+
+  @override
   Future<bool> exists() async => true;
 
   @override
@@ -670,6 +675,54 @@ void main() {
           (await testDatabase.clashProvidersDao.query().get()).single.label,
           'Old',
         );
+      },
+    );
+
+    test(
+      'a rejected restore returns compiled rules with their source',
+      () async {
+        const old = ClashProvider(
+          id: 84,
+          label: 'Old',
+          behavior: RuleProviderBehavior.domain,
+        );
+        final incoming = old.copyWith(label: 'New');
+        await testDatabase.clashProvidersDao.putAll([old.toCompanion()]);
+        final source = File(await old.path)
+          ..createSync(recursive: true)
+          ..writeAsStringSync('old');
+        final compiled = File(await old.corePath)
+          ..writeAsStringSync('compiled');
+        final staging = Directory.systemTemp.createTempSync('ruleset-stage-');
+        addTearDown(() => staging.deleteSync(recursive: true));
+        File(
+            BackupEntries.resolve(
+              staging.path,
+              BackupEntries.provider(incoming),
+            ),
+          )
+          ..createSync(recursive: true)
+          ..writeAsStringSync('new');
+        await testDatabase.customStatement(
+          'CREATE TRIGGER refuse_provider BEFORE INSERT ON clash_providers '
+          "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        );
+        final action = actionOf(buildContainer());
+        Future<void> restore() => action.applyRestore(
+          MigrationData(clashProviders: [incoming]),
+          RestoreOption.onlyProfiles,
+          stagingDirPath: staging.path,
+        );
+        await expectLater(
+          restore(),
+          throwsA(predicate((error) => '$error'.contains('refused'))),
+        );
+        expect(source.readAsStringSync(), 'old');
+        expect(compiled.readAsStringSync(), 'compiled');
+        await testDatabase.customStatement('DROP TRIGGER refuse_provider');
+        await restore();
+        expect(source.readAsStringSync(), 'new');
+        expect(compiled.existsSync(), isFalse);
       },
     );
 

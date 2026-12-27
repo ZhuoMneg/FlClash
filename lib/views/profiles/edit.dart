@@ -154,15 +154,15 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
       return;
     }
     final interval = int.tryParse(_autoUpdateDurationController.text);
+    final label = _labelController.text;
+    final autoUpdate = _autoUpdate;
     var profile = current.copyWith(
       url: editingSource ? _urlController.text : current.url,
       ageSecretKey: editingSource ? secret : current.ageSecretKey,
-      label: _labelController.text == original.label
-          ? current.label
-          : _labelController.text,
-      autoUpdate: _autoUpdate == original.autoUpdate
+      label: label == original.label ? current.label : label,
+      autoUpdate: autoUpdate == original.autoUpdate
           ? current.autoUpdate
-          : _autoUpdate,
+          : autoUpdate,
       autoUpdateDuration:
           interval != null &&
               interval > 0 &&
@@ -199,7 +199,15 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
       final saved = await globalState.safeRun(
         () => profilesAction.updateProfile(
           profile,
-          onEditPending: (saved) => _pendingSource = saved,
+          // A retry compares against the submitted controls. The saved row
+          // may already include changes made outside this form.
+          onEditPending: (saved) => _pendingSource = saved.copyWith(
+            label: label,
+            autoUpdate: autoUpdate,
+            autoUpdateDuration: interval != null && interval > 0
+                ? Duration(minutes: interval)
+                : saved.autoUpdateDuration,
+          ),
         ),
       );
       if (saved != true) return;

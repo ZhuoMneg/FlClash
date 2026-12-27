@@ -100,9 +100,7 @@ class BackupAction extends _$BackupAction {
             currentAppLocalizations.backupFromNewerVersion,
         });
       }
-      await _archives.run(
-        () => applyRestore(data, option, stagingDirPath: stagingDirPath),
-      );
+      await applyRestore(data, option, stagingDirPath: stagingDirPath);
       return true;
     });
   }
@@ -153,7 +151,7 @@ class BackupAction extends _$BackupAction {
     MigrationData data,
     RestoreOption option, {
     String? stagingDirPath,
-  }) async {
+  }) => _archives.run(() async {
     final configMap = data.configMap;
     final config = option == RestoreOption.onlyProfiles || configMap == null
         ? null
@@ -166,7 +164,6 @@ class BackupAction extends _$BackupAction {
     final scripts = ref.read(scriptsActionProvider.notifier);
     late final bool restored;
     Future<void> persist() async {
-      await _clearOutdatedCompiledRuleSets(data.clashProviders);
       restored = await database.restore(
         data.profiles,
         data.scripts,
@@ -193,11 +190,7 @@ class BackupAction extends _$BackupAction {
       }
     }
 
-    if (stagingDirPath == null) {
-      await persist();
-    } else {
-      await _applyStagedFiles(data, stagingDirPath, persist);
-    }
+    await _applyStagedFiles(data, stagingDirPath, persist);
     await _clearReplacedProviderCaches(previousProviders);
     final active = ref.read(currentProfileIdProvider);
     var selected = config == null ? active : config.currentProfileId;
@@ -224,7 +217,7 @@ class BackupAction extends _$BackupAction {
       ref.invalidate(setupStateProvider(active));
       ref.read(setupActionProvider.notifier).applyProfileDebounce(force: true);
     }
-  }
+  });
 
   void _restoreConfig(Config config, Map<String, Object?>? configMap) {
     // A desktop backup carries no package lists; the apps picked here stay.
@@ -261,7 +254,7 @@ class BackupAction extends _$BackupAction {
 
   Future<void> _applyStagedFiles(
     MigrationData data,
-    String stagingDirPath,
+    String? stagingDirPath,
     Future<void> Function() persist,
   ) async {
     final homeDirPath = await appPath.homeDirPath;
@@ -297,8 +290,11 @@ class BackupAction extends _$BackupAction {
 
     final failures = <FileSystemException>[];
     try {
-      for (final entry in BackupEntries.ofData(data)) {
-        final staged = File(BackupEntries.resolve(stagingDirPath, entry));
+      final entries = stagingDirPath == null
+          ? const <String>[]
+          : BackupEntries.ofData(data);
+      for (final entry in entries) {
+        final staged = File(BackupEntries.resolve(stagingDirPath!, entry));
         final present = await BackupEntries.present(staged, entry);
         if (!present) {
           if (requiredFiles.contains(entry)) {
@@ -330,6 +326,19 @@ class BackupAction extends _$BackupAction {
         } else if (replaced) {
           await target.delete();
         }
+      }
+      // The Core reads these files directly, so they must roll back with the source.
+      for (final provider in data.clashProviders) {
+        if (provider.isRemote) continue;
+        final entry = '${BackupEntries.provider(provider)}.mrs';
+        final compiled = File(await provider.compiledPath);
+        final replaced = await compiled.exists();
+        if (replaced) {
+          final backup = File(BackupEntries.resolve(originals.path, entry));
+          await backup.parent.create(recursive: true);
+          await compiled.rename(backup.path);
+        }
+        copied[entry] = replaced;
       }
       await persist();
     } catch (error) {
@@ -371,17 +380,6 @@ class BackupAction extends _$BackupAction {
       }
       await _discardTemporary(File(await provider.path));
       await _discardTemporary(File(await provider.compiledPath));
-    }
-  }
-
-  /// A restored source outdates the mrs compiled from the one it replaced.
-  Future<void> _clearOutdatedCompiledRuleSets(
-    List<ClashProvider> restored,
-  ) async {
-    for (final provider in restored) {
-      if (!provider.isRemote) {
-        await File(await provider.compiledPath).safeDelete();
-      }
     }
   }
 }

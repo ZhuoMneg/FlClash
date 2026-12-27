@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/core/spill.dart';
@@ -30,6 +31,22 @@ import '../helpers/preferences.dart';
 import '../helpers/test_profiles.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
+
+class _RestartingCore extends CoreAction {
+  Completer<void>? initGate;
+
+  @override
+  Future<void> initCore() async {
+    if (initGate case final gate?) await gate.future;
+  }
+
+  @override
+  Future<CoreLifecycleResult> restartLifecycle() async =>
+      const CoreLifecycleResult(
+        revision: 2,
+        outcome: CoreLifecycleOutcome.applied,
+      );
+}
 
 // ensureProfileFile checks the file system before it refreshes, so its
 // failure tests need appPath to resolve to a real, writable directory.
@@ -667,6 +684,73 @@ void main() {
       },
     );
 
+    for (final (whileApplying, stop) in [
+      (false, false),
+      (true, false),
+      (true, true),
+    ]) {
+      test(
+        'an SSID bounce across a Core restart respects preload and stop (during apply: $whileApplying, stop: $stop)',
+        () async {
+          final scopedAction = TestSetupAction();
+          final scoped = ProviderContainer(
+            overrides: [
+              profilesProvider.overrideWith(TestProfiles.new),
+              commonActionProvider.overrideWith(TestCommonAction.new),
+              coreActionProvider.overrideWith(_RestartingCore.new),
+              setupActionProvider.overrideWith(() => scopedAction),
+              initProvider.overrideWithBuild((_, _) => true),
+              excludeSSIDsProvider.overrideWithValue(const ['Office']),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          final setup = scoped.read(setupActionProvider.notifier);
+          final ssid = scoped.read(currentSSIDProvider.notifier);
+          await setup.setRunning(true);
+          ssid.value = 'Office';
+          setup.syncSuspend();
+          final gate = scopedAction.profileGate = Completer<void>();
+          final before = scopedAction.applyProfileCalls;
+          final restart = scoped
+              .read(coreActionProvider.notifier)
+              .restartCore();
+          await pumpEventQueue();
+          expect(scopedAction.applyProfileCalls, before + 1);
+          if (!whileApplying) {
+            gate.complete();
+            expect(await restart, isTrue);
+          }
+          expect(scopedAction.coreRunningCalls, [true]);
+          ssid.value = 'Home';
+          setup.syncSuspend();
+          debouncer.flush(FunctionTag.suspend);
+          await pumpEventQueue();
+          if (whileApplying) {
+            final early = scopedAction.coreRunningCalls.length;
+            if (stop) await setup.setRunning(false);
+            gate.complete();
+            expect(await restart, isTrue);
+            expect(
+              early,
+              1,
+              reason:
+                  'listener started before preload: ${scopedAction.coreRunningCalls}',
+            );
+          }
+          if (stop) {
+            expect(scopedAction.coreRunningCalls, [true, false]);
+            expect(scoped.read(runningVpnOptionsProvider), isNull);
+            expect(setup.wantsRunning, isFalse);
+            await setup.setRunning(true);
+            expect(scopedAction.coreRunningCalls, [true, false, true]);
+            return;
+          }
+          expect(scopedAction.coreRunningCalls, [true, true]);
+          expect(scoped.read(runningVpnOptionsProvider), isNotNull);
+        },
+      );
+    }
+
     test('an SSID change leaves a stopped run alone', () async {
       markInitialized();
       container.read(setupActionProvider.notifier).syncSuspend();
@@ -754,6 +838,95 @@ void main() {
   });
 
   group('latest-intent arbitration', () {
+    test('a delayed listener reply belongs only to the old Core', () async {
+      final scopedAction = TestSetupAction()..blockCoreCalls = true;
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(TestProfiles.new),
+          commonActionProvider.overrideWith(TestCommonAction.new),
+          coreActionProvider.overrideWith(_RestartingCore.new),
+          setupActionProvider.overrideWith(() => scopedAction),
+          initProvider.overrideWithBuild((_, _) => true),
+          excludeSSIDsProvider.overrideWithValue(const ['Office']),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      final setup = scoped.read(setupActionProvider.notifier);
+      final ssid = scoped.read(currentSSIDProvider.notifier);
+      final starting = setup.setRunning(true);
+      while (scopedAction.pendingCoreCalls.isEmpty) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(scopedAction.pendingCoreCalls, hasLength(1));
+      ssid.value = 'Office';
+      final restarting = scoped.read(coreActionProvider.notifier).restartCore();
+      await pumpEventQueue();
+      expect(scopedAction.applyProfileCalls, 1);
+      scopedAction.blockCoreCalls = false;
+      scopedAction.pendingCoreCalls.single.complete();
+      await Future.wait([starting, restarting]);
+      expect(scoped.read(runningVpnOptionsProvider), isNull);
+      ssid.value = 'Home';
+      setup.syncSuspend();
+      debouncer.flush(FunctionTag.suspend);
+      await pumpEventQueue();
+      expect(scopedAction.coreRunningCalls, [true, true]);
+    });
+
+    for (final resume in [true, false]) {
+      test(
+        'delayed VPN options cannot start a replacement Core (SSID: $resume)',
+        () async {
+          final options = await container.read(vpnOptionsProvider.future);
+          final entered = Completer<void>();
+          final ready = Completer<VpnOptions>();
+          final scopedAction = TestSetupAction();
+          final gate = Completer<void>();
+          final scoped = ProviderContainer(
+            overrides: [
+              profilesProvider.overrideWith(TestProfiles.new),
+              commonActionProvider.overrideWith(TestCommonAction.new),
+              coreActionProvider.overrideWith(
+                () => _RestartingCore()..initGate = gate,
+              ),
+              setupActionProvider.overrideWith(() => scopedAction),
+              initProvider.overrideWithBuild((_, _) => true),
+              excludeSSIDsProvider.overrideWithValue(const ['Office']),
+              vpnOptionsProvider.overrideWith((_) {
+                if (!entered.isCompleted) entered.complete();
+                return ready.future;
+              }),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          final setup = scoped.read(setupActionProvider.notifier);
+          final ssid = scoped.read(currentSSIDProvider.notifier);
+          if (resume) ssid.value = 'Office';
+          final starting = setup.setRunning(true);
+          if (resume) {
+            await starting;
+            ssid.value = 'Home';
+            setup.syncSuspend();
+            debouncer.flush(FunctionTag.suspend);
+          }
+          await entered.future;
+          final restarting = scoped
+              .read(coreActionProvider.notifier)
+              .restartCore();
+          await pumpEventQueue();
+          expect(scopedAction.applyProfileCalls, 0);
+          ready.complete(options);
+          await starting;
+          await pumpEventQueue();
+          final early = scopedAction.coreRunningCalls.length;
+          gate.complete();
+          expect(await restarting, isTrue);
+          expect(early, 0, reason: 'calls: ${scopedAction.coreRunningCalls}');
+          expect(scopedAction.coreRunningCalls, [true]);
+        },
+      );
+    }
+
     test('a delayed SSID resume cannot start a replacement run', () async {
       final options = await container.read(vpnOptionsProvider.future);
       final entered = Completer<void>();
