@@ -164,8 +164,10 @@ class BackupAction extends _$BackupAction {
     final previousProviders = await database.clashProvidersDao.query().get();
     final profiles = ref.read(profilesActionProvider.notifier);
     final scripts = ref.read(scriptsActionProvider.notifier);
+    late final bool restored;
     Future<void> persist() async {
-      final restored = await database.restore(
+      await _clearOutdatedCompiledRuleSets(data.clashProviders);
+      restored = await database.restore(
         data.profiles,
         data.scripts,
         data.rules,
@@ -197,11 +199,34 @@ class BackupAction extends _$BackupAction {
       await _applyStagedFiles(data, stagingDirPath, persist);
     }
     await _clearReplacedProviderCaches(previousProviders);
-    await _clearOutdatedCompiledRuleSets(data.clashProviders);
-    if (config == null) {
-      await _restoreMitmModules();
-      return;
+    final active = ref.read(currentProfileIdProvider);
+    var selected = config == null ? active : config.currentProfileId;
+    if (isOverride &&
+        restored &&
+        selected != null &&
+        data.profiles.getProfile(selected) == null) {
+      selected = data.profiles.firstOrNull?.id;
     }
+    if (config == null) {
+      if (selected != active) {
+        ref.read(currentProfileIdProvider.notifier).value = selected;
+      }
+    } else {
+      _restoreConfig(config.copyWith(currentProfileId: selected), configMap);
+    }
+    await _restoreMitmModules();
+    // A changed ID already triggers fullSetup in CoreManager.
+    if (restored &&
+        active != null &&
+        selected == active &&
+        ref.read(initProvider) &&
+        ref.read(currentProfileIdProvider) == active) {
+      ref.invalidate(setupStateProvider(active));
+      ref.read(setupActionProvider.notifier).applyProfileDebounce(force: true);
+    }
+  }
+
+  void _restoreConfig(Config config, Map<String, Object?>? configMap) {
     // A desktop backup carries no package lists; the apps picked here stay.
     final accessControlProps = config.vpnProps.accessControlProps.hasPackages
         ? config.vpnProps.accessControlProps
@@ -223,7 +248,6 @@ class BackupAction extends _$BackupAction {
     if (unusableMixedPort(configMap?['patchClashConfig']) case final value?) {
       dialogs.showMixedPortReset(value, config.patchClashConfig.mixedPort);
     }
-    await _restoreMitmModules();
   }
 
   Future<void> _restoreMitmModules() async {
@@ -345,8 +369,8 @@ class BackupAction extends _$BackupAction {
       if (kept.contains(provider.fileName)) {
         continue;
       }
-      await File(await provider.path).safeDelete();
-      await File(await provider.compiledPath).safeDelete();
+      await _discardTemporary(File(await provider.path));
+      await _discardTemporary(File(await provider.compiledPath));
     }
   }
 

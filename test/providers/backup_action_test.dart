@@ -8,6 +8,7 @@ import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
+import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show Locale;
@@ -33,6 +34,30 @@ class _LockedOriginals extends Fake implements Directory {
   @override
   Future<FileSystemEntity> delete({bool recursive = false}) async {
     throw FileSystemException('in use', path);
+  }
+}
+
+class _LockedCache extends Fake implements File {
+  _LockedCache(this.path);
+
+  @override
+  final String path;
+
+  @override
+  Future<bool> exists() async => true;
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async {
+    throw FileSystemException('in use', path);
+  }
+}
+
+class _RestoreSetup extends SetupAction {
+  final applies = <bool>[];
+
+  @override
+  void applyProfileDebounce({bool silence = false, bool force = false}) {
+    applies.add(force);
   }
 }
 
@@ -441,6 +466,72 @@ void main() {
   });
 
   group('applyRestore writes the database', () {
+    test(
+      'replacing the active profile reapplies the new file even with the same ID',
+      () async {
+        final setup = _RestoreSetup();
+        final target = ProviderContainer(
+          overrides: [
+            initProvider.overrideWithBuild((_, _) => true),
+            setupActionProvider.overrideWith(() => setup),
+          ],
+        )..listen(configProvider, (_, _) {});
+        addTearDown(target.dispose);
+        const id = 57;
+        final profile = _profile(id, 'Active');
+        await testDatabase.profilesDao.putAll([profile.toCompanion()]);
+        target.read(currentProfileIdProvider.notifier).value = id;
+        final file = await profile.file;
+        await file.writeAsString('old');
+        final staged = Directory.systemTemp.createTempSync('restored-profile-');
+        addTearDown(() => staged.deleteSync(recursive: true));
+        File(BackupEntries.resolve(staged.path, BackupEntries.profile(id)))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('new');
+        await actionOf(target).applyRestore(
+          MigrationData(profiles: [profile]),
+          RestoreOption.onlyProfiles,
+          stagingDirPath: staged.path,
+        );
+        expect(await file.readAsString(), 'new');
+        expect(setup.applies, [true]);
+        expect(target.read(currentProfileIdProvider), id);
+      },
+    );
+
+    for (final replace in [true, false]) {
+      test(
+        'restoring only profiles keeps a valid selection (override: $replace)',
+        () async {
+          final target = buildContainer();
+          await testDatabase.profilesDao.putAll([
+            _profile(91, 'Selected').toCompanion(),
+          ]);
+          target.read(currentProfileIdProvider.notifier).value = 91;
+          target
+              .read(appSettingProvider.notifier)
+              .update(
+                (state) => state.copyWith(
+                  restoreStrategy: replace
+                      ? RestoreStrategy.override
+                      : RestoreStrategy.compatible,
+                ),
+              );
+          await actionOf(
+            target,
+          ).applyRestore(const MigrationData(), RestoreOption.onlyProfiles);
+          expect(target.read(currentProfileIdProvider), 91);
+          await actionOf(target).applyRestore(
+            MigrationData(
+              profiles: [_profile(95, 'First'), _profile(94, 'Second')],
+            ),
+            RestoreOption.onlyProfiles,
+          );
+          expect(target.read(currentProfileIdProvider), replace ? 95 : 91);
+        },
+      );
+    }
+
     test('inserts the profiles the backup carries', () async {
       final container = buildContainer();
 
@@ -497,6 +588,90 @@ void main() {
         'From backup',
       });
     });
+
+    test(
+      'an obsolete locked cache does not skip settings or other caches',
+      () async {
+        const dropped = ClashProvider(
+          id: 81,
+          label: 'Old',
+          url: 'https://example.test/old',
+        );
+        const incoming = ClashProvider(id: 82, label: 'New');
+        await testDatabase.clashProvidersDao.putAll([dropped.toCompanion()]);
+        final locked = await dropped.path;
+        final compiled = File(await dropped.compiledPath)
+          ..createSync(recursive: true);
+        final source = buildContainer();
+        source.read(excludeSSIDsProvider.notifier).value = ['restored'];
+        final target = buildContainer();
+        target
+            .read(appSettingProvider.notifier)
+            .update(
+              (state) =>
+                  state.copyWith(restoreStrategy: RestoreStrategy.override),
+            );
+        final parent = Zone.current;
+        await IOOverrides.runZoned(
+          () => actionOf(target).applyRestore(
+            MigrationData(
+              clashProviders: [incoming],
+              configMap: configMapOf(source),
+            ),
+            RestoreOption.all,
+          ),
+          createFile: (path) => path == locked
+              ? _LockedCache(path)
+              : parent.run(() => File(path)),
+        );
+        expect(compiled.existsSync(), isFalse);
+        expect(target.read(excludeSSIDsProvider), ['restored']);
+      },
+    );
+
+    test(
+      'a locked compiled rule set cannot leave a new source paired with old rules',
+      () async {
+        const old = ClashProvider(
+          id: 83,
+          label: 'Old',
+          behavior: RuleProviderBehavior.domain,
+        );
+        final incoming = old.copyWith(label: 'New');
+        await testDatabase.clashProvidersDao.putAll([old.toCompanion()]);
+        final source = File(await old.path)
+          ..createSync(recursive: true)
+          ..writeAsStringSync('old');
+        final compiled = File(await old.compiledPath)
+          ..writeAsStringSync('compiled');
+        final kept = Directory.systemTemp.createTempSync('ruleset-stage-');
+        addTearDown(() => kept.deleteSync(recursive: true));
+        File(BackupEntries.resolve(kept.path, BackupEntries.provider(incoming)))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('new');
+        final parent = Zone.current;
+        final target = buildContainer();
+        await expectLater(
+          IOOverrides.runZoned(
+            () => actionOf(target).applyRestore(
+              MigrationData(clashProviders: [incoming]),
+              RestoreOption.onlyProfiles,
+              stagingDirPath: kept.path,
+            ),
+            createFile: (path) => path == compiled.path
+                ? _LockedCache(path)
+                : parent.run(() => File(path)),
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(source.readAsStringSync(), 'old');
+        expect(compiled.readAsStringSync(), 'compiled');
+        expect(
+          (await testDatabase.clashProvidersDao.query().get()).single.label,
+          'Old',
+        );
+      },
+    );
 
     test('a restore drops the cache of a provider it replaced', () async {
       const dropped = ClashProvider(

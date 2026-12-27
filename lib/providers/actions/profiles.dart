@@ -111,6 +111,12 @@ class ProfilesAction extends _$ProfilesAction {
     _selectFirst(profile);
   }
 
+  Future<void> saveMetadata(Profile profile) async {
+    if (_sourceEdits.contains(profile.id)) _forgetDownload(profile.id);
+    await ref.read(profilesProvider.notifier).putAndWait(profile);
+    _selectFirst(profile);
+  }
+
   void _selectFirst(Profile profile) {
     if (ref.read(currentProfileIdProvider) != null) return;
     ref.read(currentProfileIdProvider.notifier).value = profile.id;
@@ -210,7 +216,7 @@ class ProfilesAction extends _$ProfilesAction {
     final file = File(await appPath.getProfilePath(profile.id.toString()));
     final stat = await file.stat();
     if (stat.type == FileSystemEntityType.file && stat.size > 0 ||
-        !_sameSource(profile)) {
+        !isCurrentSource(profile)) {
       return;
     }
     var active = _downloads[profile.id] ?? _refresh(profile);
@@ -233,7 +239,7 @@ class ProfilesAction extends _$ProfilesAction {
     Profile edited,
     Uint8List bytes,
   ) async {
-    final saved = _sameSource(original)
+    final saved = isCurrentSource(original)
         ? await _refresh(edited, editing: original, bytes: bytes)
         : null;
     if (saved == null) {
@@ -242,7 +248,7 @@ class ProfilesAction extends _$ProfilesAction {
     return saved;
   }
 
-  bool _sameSource(Profile profile) {
+  bool isCurrentSource(Profile profile) {
     final latest = ref.read(profilesProvider).getProfile(profile.id);
     final updated = profile.lastUpdateDate;
     return latest != null &&
@@ -284,7 +290,7 @@ class ProfilesAction extends _$ProfilesAction {
         ._publishFile<Profile>(
           staged,
           target,
-          current: () => current() && _sameSource(original),
+          current: () => current() && isCurrentSource(original),
           persist: () async {
             final latest = ref.read(profilesProvider).getProfile(original.id)!;
             final merged = editing
@@ -304,6 +310,7 @@ class ProfilesAction extends _$ProfilesAction {
     Profile profile, {
     Profile? editing,
     Uint8List? bytes,
+    ValueChanged<Profile>? onEditPending,
   }) {
     late final Future<Profile?> task;
     final original = editing ?? profile;
@@ -344,7 +351,8 @@ class ProfilesAction extends _$ProfilesAction {
       } catch (_) {
         if (!publishing && !current()) return null;
         if (!publishing && editing != null && bytes == null) {
-          await _saveWithoutFile(original, profile, current);
+          final pending = await _saveWithoutFile(original, profile, current);
+          if (pending != null) onEditPending?.call(pending);
         }
         rethrow;
       } finally {
@@ -357,7 +365,7 @@ class ProfilesAction extends _$ProfilesAction {
     return _downloads[profile.id] = task;
   }
 
-  Future<void> _saveWithoutFile(
+  Future<Profile?> _saveWithoutFile(
     Profile original,
     Profile edited,
     bool Function() current,
@@ -367,22 +375,23 @@ class ProfilesAction extends _$ProfilesAction {
       final stat = await file.stat();
       if (stat.type != FileSystemEntityType.notFound &&
           !(stat.type == FileSystemEntityType.file && stat.size == 0)) {
-        return;
+        return null;
       }
-      if (!current() || !_sameSource(original)) return;
+      if (!current() || !isCurrentSource(original)) return null;
       final pending = edited.copyWith(
         lastUpdateDate: null,
         subscriptionInfo: null,
       );
-      await ref
-          .read(profilesProvider.notifier)
-          .putAndWait(_mergeEdit(original, pending));
+      final saved = _mergeEdit(original, pending);
+      await ref.read(profilesProvider.notifier).putAndWait(saved);
+      return saved;
     });
   }
 
   Future<bool> updateProfile(
     Profile profile, {
     bool showLoading = false,
+    ValueChanged<Profile>? onEditPending,
   }) async {
     final operation = showLoading
         ? ref.read(updatingKeysProvider.notifier).start(profile.updatingKey)
@@ -391,14 +400,16 @@ class ProfilesAction extends _$ProfilesAction {
       final previous = ref.read(profilesProvider).getProfile(profile.id);
       if (previous == null) return false;
       final editing =
+          onEditPending != null ||
           previous.url != profile.url ||
           previous.ageSecretKey != profile.ageSecretKey;
       if (!editing && _sourceEdits.contains(profile.id)) return false;
       final newProfile = await _refresh(
         editing ? profile : previous,
         editing: editing ? previous : null,
+        onEditPending: onEditPending,
       );
-      if (newProfile == null || !_sameSource(newProfile)) {
+      if (newProfile == null || !isCurrentSource(newProfile)) {
         return false;
       }
       if (profile.id == ref.read(currentProfileIdProvider)) {

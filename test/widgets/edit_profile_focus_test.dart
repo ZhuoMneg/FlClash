@@ -52,12 +52,63 @@ class _TestPicker extends fp.FilePickerPlatform {
 
 class _DelayedValidation extends ProfilesAction {
   final validation = Completer<String?>();
+  late final Future<Profile> published;
   int calls = 0;
 
   @override
   Future<String?> validateConfigWithData(List<int> data) {
     calls++;
     return validation.future;
+  }
+
+  @override
+  Future<Profile> saveEditedProfile(
+    Profile original,
+    Profile edited,
+    Uint8List bytes,
+  ) => published = super.saveEditedProfile(original, edited, bytes);
+}
+
+class _RejectRename extends TestProfiles {
+  _RejectRename(super.initial);
+
+  @override
+  Future<void> putAndWait(Profile profile) async {
+    throw const MessageException('Rename refused');
+  }
+}
+
+class _PendingUpdate extends ProfilesAction {
+  final finish = Completer<bool>();
+  final attempted = <Profile>[];
+
+  @override
+  Future<bool> updateProfile(
+    Profile profile, {
+    bool showLoading = false,
+    ValueChanged<Profile>? onEditPending,
+  }) async {
+    attempted.add(profile);
+    return finish.future;
+  }
+}
+
+class _NoFileUpdate extends ProfilesAction {
+  final attempted = <Profile>[];
+
+  @override
+  Future<bool> updateProfile(
+    Profile profile, {
+    bool showLoading = false,
+    ValueChanged<Profile>? onEditPending,
+  }) async {
+    attempted.add(profile);
+    if (attempted.length == 1) {
+      await ref.read(profilesProvider.notifier).putAndWait(profile);
+      onEditPending?.call(profile);
+      throw const MessageException('Missing source');
+    }
+    return true;
   }
 }
 
@@ -78,6 +129,7 @@ class _FailedUpdate extends ProfilesAction {
   Future<bool> updateProfile(
     Profile profile, {
     bool showLoading = false,
+    ValueChanged<Profile>? onEditPending,
   }) async {
     throw const MessageException('Rejected subscription');
   }
@@ -284,6 +336,46 @@ void main() {
     expect(find.text(currentAppLocalizations.updateFailed), findsOneWidget);
   });
 
+  testWidgets(
+    'a file upload preserves explicit edits made over newer metadata',
+    (tester) async {
+      final action = _DelayedValidation();
+      await openDraft(tester, action, edit: false);
+      final container = globalState.container;
+      final profile = container.read(profilesProvider).single;
+      container
+          .read(profilesProvider.notifier)
+          .put(
+            profile.copyWith(
+              label: 'Other title',
+              autoUpdateDuration: const Duration(hours: 12),
+            ),
+          );
+      final label = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField && widget.controller?.text == profile.label,
+      );
+      await tester.enterText(label, 'My title');
+      final save = tester
+          .widget<Scaffold>(
+            find
+                .descendant(
+                  of: find.byType(EditProfileView),
+                  matching: find.byType(Scaffold),
+                )
+                .first,
+          )
+          .confirmationAction!;
+      final result = await tester.runAsync(() {
+        save.onPressed!();
+        return action.published;
+      });
+      await settle(tester, 10);
+      expect(result!.label, 'My title');
+      expect(result.autoUpdateDuration, const Duration(hours: 12));
+    },
+  );
+
   testWidgets('dismissing the upload discard dialog keeps the pending draft', (
     tester,
   ) async {
@@ -389,6 +481,93 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'a pending subscription save keeps the form and submits only once',
+    (tester) async {
+      final profile = _urlProfile();
+      final action = _PendingUpdate();
+      await pumpEditProfile(
+        tester,
+        profile: profile,
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([profile])),
+          profilesActionProvider.overrideWith(() => action),
+        ],
+      );
+      final url = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField && widget.controller?.text == profile.url,
+      );
+      await tester.enterText(url, 'https://example.com/sub2');
+      await tester.tap(find.byTooltip('Save'));
+      await tester.tap(find.byTooltip('Save'));
+      await settle(tester, 6);
+      final route = Navigator.of(tester.element(find.byType(EditProfileView)));
+      unawaited(route.maybePop());
+      await settle(tester, 16);
+      expect(action.attempted, hasLength(1));
+      expect(find.byType(EditProfileView), findsOneWidget);
+      expect(_isTextFieldFocused(), isFalse);
+      action.finish.complete(false);
+      await settle(tester, 8);
+      await tester.tap(find.byTooltip('Save'));
+      await settle(tester, 6);
+      expect(action.attempted, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'a form can correct its own failed edit of a missing subscription',
+    (tester) async {
+      final profile = _urlProfile();
+      final action = _NoFileUpdate();
+      await pumpEditProfile(
+        tester,
+        profile: profile,
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([profile])),
+          profilesActionProvider.overrideWith(() => action),
+        ],
+      );
+      Finder url(String text) => find.byWidgetPredicate(
+        (widget) => widget is TextField && widget.controller?.text == text,
+      );
+      const failed = 'https://example.com/broken';
+      await tester.enterText(url(profile.url), failed);
+      await tester.tap(find.byTooltip('Save'));
+      await settle(tester, 12);
+      expect(globalState.container.read(profilesProvider).single.url, failed);
+      await tester.enterText(url(failed), profile.url);
+      await tester.tap(find.byTooltip('Save'));
+      await settle(tester, 10);
+      expect(action.attempted.map((e) => e.url), [failed, profile.url]);
+    },
+  );
+
+  testWidgets('a refused metadata write leaves the unsaved name visible', (
+    tester,
+  ) async {
+    final profile = _urlProfile();
+    await pumpEditProfile(
+      tester,
+      profile: profile,
+      overrides: [
+        profilesProvider.overrideWith(() => _RejectRename([profile])),
+      ],
+    );
+    final label = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.controller?.text == profile.label,
+    );
+    await tester.enterText(label, 'Keep this name');
+    await tester.tap(find.byTooltip('Save'));
+    await settle(tester, 12);
+    expect(find.byType(EditProfileView), findsOneWidget);
+    expect(find.text('Rename refused'), findsOneWidget);
+    expect(find.text('Keep this name'), findsOneWidget);
+    expect(globalState.container.read(profilesProvider).single, profile);
+  });
 
   testWidgets('a failed subscription edit stays open and reports why', (
     tester,

@@ -634,6 +634,39 @@ void main() {
       },
     );
 
+    test(
+      'an SSID bounce keeps the running options until a real stop',
+      () async {
+        final scopedAction = TestSetupAction();
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(TestProfiles.new),
+            commonActionProvider.overrideWith(TestCommonAction.new),
+            setupActionProvider.overrideWith(() => scopedAction),
+            initProvider.overrideWithBuild((_, _) => true),
+            excludeSSIDsProvider.overrideWithValue(const ['Office']),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        final setup = scoped.read(setupActionProvider.notifier);
+        await setup.setRunning(true);
+        final started = scoped.read(runningVpnOptionsProvider);
+        scoped
+            .read(vpnSettingProvider.notifier)
+            .update((state) => state.copyWith(ipv6: !state.ipv6));
+        expect(await scoped.read(vpnOptionsProvider.future), isNot(started));
+        final ssid = scoped.read(currentSSIDProvider.notifier);
+        ssid.value = 'Office';
+        setup.syncSuspend();
+        ssid.value = 'Home';
+        setup.syncSuspend();
+        debouncer.flush(FunctionTag.suspend);
+        await pumpEventQueue();
+        expect(scopedAction.coreRunningCalls, [true]);
+        expect(scoped.read(runningVpnOptionsProvider), started);
+      },
+    );
+
     test('an SSID change leaves a stopped run alone', () async {
       markInitialized();
       container.read(setupActionProvider.notifier).syncSuspend();

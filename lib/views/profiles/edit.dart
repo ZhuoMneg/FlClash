@@ -33,6 +33,8 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   late final TextEditingController _autoUpdateDurationController;
   late bool _autoUpdate;
   bool _attempted = false;
+  bool _busy = false;
+  Profile? _pendingSource;
   final _fileInfoNotifier = ValueNotifier<FileInfo?>(null);
   late SetupAction _setupAction;
   Uint8List? _fileData;
@@ -114,6 +116,16 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
     }
   }
 
+  Future<void> _runExclusive(Future<void> Function() task) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await task();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _handleConfirm() async {
     if (_issue(context.appLocalizations) != null) {
       setState(() {
@@ -122,12 +134,16 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
       return;
     }
     final current = ref.read(profilesProvider).getProfile(widget.profile.id);
-    final original = widget.profile;
+    final original = _pendingSource ?? widget.profile;
+    final profilesAction = ref.read(profilesActionProvider.notifier);
     final secret = _ageSecretKeyController.text.trim();
     final editingSource =
-        _urlController.text != original.url || secret != original.ageSecretKey;
+        _pendingSource != null ||
+        _urlController.text != original.url ||
+        secret != original.ageSecretKey;
     if (current == null ||
         current.type != original.type ||
+        _fileData != null && !profilesAction.isCurrentSource(original) ||
         editingSource &&
             (current.url != original.url ||
                 current.ageSecretKey != original.ageSecretKey)) {
@@ -154,7 +170,6 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
           ? Duration(minutes: interval)
           : current.autoUpdateDuration,
     );
-    final profilesAction = ref.read(profilesActionProvider.notifier);
     final appLocalizations = context.appLocalizations;
     final fileData = _fileData;
     if (fileData != null) {
@@ -169,16 +184,23 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
         }
       }
       final savedProfile = await globalState.safeRun(
-        () => profilesAction.saveEditedProfile(original, profile, fileData),
+        () => profilesAction.saveEditedProfile(current, profile, fileData),
       );
       if (savedProfile == null) {
         return;
       }
     } else if (!editingSource) {
-      profilesAction.putProfile(profile);
+      final saved = await globalState.safeRun(() async {
+        await profilesAction.saveMetadata(profile);
+        return true;
+      });
+      if (saved != true) return;
     } else {
       final saved = await globalState.safeRun(
-        () => profilesAction.updateProfile(profile),
+        () => profilesAction.updateProfile(
+          profile,
+          onEditPending: (saved) => _pendingSource = saved,
+        ),
       );
       if (saved != true) return;
     }
@@ -275,7 +297,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
     );
     if (!mounted || res == null) return;
     if (res) {
-      await _handleConfirm();
+      await _runExclusive(_handleConfirm);
     } else {
       Navigator.of(context).pop();
     }
@@ -335,7 +357,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
           _ProfileFileItem(
             fileInfoNotifier: _fileInfoNotifier,
             onEdit: _editProfileFile,
-            onUpload: _uploadProfileFile,
+            onUpload: () => _runExclusive(_uploadProfileFile),
           ),
         ],
       ),
@@ -344,29 +366,35 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
       policy: PageTraversalPolicy(),
       child: PageFocusScope(
         child: PopGuard(
-          onPop: _fileData == null
+          onPop: _fileData == null && !_busy
               ? null
               : (_) {
-                  _handleBack();
+                  if (!_busy) unawaited(_handleBack());
                   return false;
                 },
           child: Scaffold(
             title: appLocalizations.edit,
             confirmationAction: IconButtonData(
               glyph: AppGlyphs.check,
-              onPressed: _handleConfirm,
+              onPressed: _busy ? null : () => _runExclusive(_handleConfirm),
               tooltip: appLocalizations.save,
             ),
-            body: Builder(
-              builder: (context) => ListView(
-                padding: context.listInsets.page().copyWith(
-                  top: context.sectionsTopPadding,
-                  bottom: context.bottomInset + 16,
+            body: ExcludeFocus(
+              excluding: _busy,
+              child: AbsorbPointer(
+                absorbing: _busy,
+                child: Builder(
+                  builder: (context) => ListView(
+                    padding: context.listInsets.page().copyWith(
+                      top: context.sectionsTopPadding,
+                      bottom: context.bottomInset + 16,
+                    ),
+                    children: [
+                      ErrorBanner(message: issue?.message),
+                      ...sections,
+                    ],
+                  ),
                 ),
-                children: [
-                  ErrorBanner(message: issue?.message),
-                  ...sections,
-                ],
               ),
             ),
           ),

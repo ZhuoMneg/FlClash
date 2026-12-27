@@ -192,6 +192,32 @@ void main() {
     return server;
   }
 
+  test('only a saved source without a file may rebase an open form', () async {
+    final server = await serveSubscriptions();
+    server.listen((request) async => request.response.close());
+    final url = 'http://127.0.0.1:${server.port}';
+    final profile = Profile.normal(url: '$url/before');
+    final action = container.read(profilesActionProvider.notifier);
+    action.putProfile(profile);
+    final file = await profile.file;
+    final accepted = <Profile>[];
+    Future<void> fail(String path) => expectLater(
+      action.updateProfile(
+        profile.copyWith(url: '$url/$path'),
+        onEditPending: accepted.add,
+      ),
+      throwsA(isA<MessageException>()),
+    );
+    await fail('empty');
+    expect(accepted.single.url, '$url/empty');
+    expect(container.read(profilesProvider).single, accepted.single);
+    await file.writeAsString('cached');
+    await fail('other');
+    expect(accepted, hasLength(1));
+    expect(container.read(profilesProvider).single, accepted.single);
+    expect(await file.readAsString(), 'cached');
+  });
+
   test('a locked YAML cannot leave a deleted profile active', () async {
     final first = Profile.normal(label: 'removed');
     final second = Profile.normal(label: 'remaining');

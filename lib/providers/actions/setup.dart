@@ -403,7 +403,9 @@ class SetupAction extends _$SetupAction {
       return _listenerScheduler.run(() async {
         if (!current()) return;
         try {
-          final options = ref.read(suspendProvider)
+          final suspend = ref.read(suspendProvider);
+          if (!suspend && ref.read(runningVpnOptionsProvider) != null) return;
+          final options = suspend
               ? null
               : await ref.read(vpnOptionsProvider.future);
           if (!current() || ref.read(suspendProvider) != (options == null)) {
