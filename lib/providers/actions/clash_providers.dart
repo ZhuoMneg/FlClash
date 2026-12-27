@@ -120,20 +120,26 @@ class ClashProvidersAction extends _$ClashProvidersAction {
     return null;
   }
 
-  /// Returns false when the set changed shape, which only a reapply loads.
+  /// Only the same source under the same name and shape can reload in place.
   Future<bool> syncRemote(ClashProvider provider) async {
     final next = await _compile(provider, download: true);
-    if (next == provider) {
+    final current = await database.clashProvidersDao.updateRuleInfo(next);
+    if (current == null || current.url != provider.url) return false;
+    if (next == provider && current.label == provider.label) {
       return true;
     }
-    await database.clashProviders.put(next.toCompanion());
-    unawaited(applyIfReferenced(ProviderKind.rule, {next.label}, force: true));
+    unawaited(
+      applyIfReferenced(ProviderKind.rule, {current.label}, force: true),
+    );
     return false;
   }
 
   /// Backups leave remote sets out and older sets have no mrs yet.
-  Future<ClashProvider> prepare(ClashProvider provider) {
-    if (provider.isRemote) return _prepare(provider);
+  Future<ClashProvider> prepare(ClashProvider provider) async {
+    if (provider.isRemote) {
+      provider = await _prepare(provider);
+      if (provider.isRemote) return provider;
+    }
     // The Core writes .mrs beside its input, including across a restore.
     return ref
         .read(backupActionProvider.notifier)
@@ -147,11 +153,9 @@ class ClashProvidersAction extends _$ClashProvidersAction {
     }
     try {
       if (!provider.isRemote) {
-        final stored = await database.clashProvidersDao.query().get();
-        final latest = stored.where((row) => row.id == provider.id).firstOrNull;
-        if (latest == null || latest.fileName != provider.fileName) {
-          return provider;
-        }
+        final latest = await database.clashProvidersDao.get(provider.id);
+        if (latest == null) return provider;
+        if (latest.isRemote) return latest;
         provider = latest;
       }
       final next = await _compile(
@@ -159,10 +163,7 @@ class ClashProvidersAction extends _$ClashProvidersAction {
         download:
             provider.isRemote && !await File(await provider.path).exists(),
       );
-      if (next != provider) {
-        await database.clashProviders.put(next.toCompanion());
-      }
-      return next;
+      return await database.clashProvidersDao.updateRuleInfo(next) ?? next;
     } catch (e) {
       commonPrint.log(
         'prepare rule set ${provider.label}: $e',

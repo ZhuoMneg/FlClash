@@ -215,7 +215,9 @@ class BackupAction extends _$BackupAction {
         ref.read(initProvider) &&
         ref.read(currentProfileIdProvider) == active) {
       ref.invalidate(setupStateProvider(active));
-      ref.read(setupActionProvider.notifier).applyProfileDebounce(force: true);
+      final setup = ref.read(setupActionProvider.notifier);
+      setup._inputRevision++;
+      setup.applyProfileDebounce(force: true);
     }
   });
 

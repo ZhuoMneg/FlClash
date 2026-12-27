@@ -66,7 +66,12 @@ class CoreAction extends _$CoreAction {
     }
     if (statusFirst) {
       ref.read(coreStatusProvider.notifier).value = CoreStatus.connected;
-      await initCore();
+      try {
+        await initCore();
+      } catch (_) {
+        ref.read(setupActionProvider.notifier).onCoreLost();
+        rethrow;
+      }
     } else {
       await initCore();
       ref.read(coreStatusProvider.notifier).value = CoreStatus.connected;

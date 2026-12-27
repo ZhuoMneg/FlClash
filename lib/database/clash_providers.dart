@@ -64,6 +64,35 @@ class ClashProvidersDao extends DatabaseAccessor<Database>
     });
   }
 
+  Future<ClashProvider?> get(int id) => clashProviders
+      .readable(
+        (row) => row.toClashProvider(),
+        where: (t) => _isRuleProvider(t) & t.id.equals(id),
+      )
+      .getSingleOrNull();
+
+  Future<ClashProvider?> updateRuleInfo(ClashProvider compiled) {
+    return transaction(() async {
+      final current = await get(compiled.id);
+      if (current == null || current.url != compiled.url) return current;
+      final next = current.copyWith(
+        behavior: compiled.behavior,
+        format: compiled.format,
+      );
+      if (next != current) {
+        final stmt = clashProviders.update();
+        stmt.where((t) => t.id.equals(current.id));
+        await stmt.write(
+          ClashProvidersCompanion(
+            behavior: Value(next.behavior),
+            format: Value(next.format),
+          ),
+        );
+      }
+      return next;
+    });
+  }
+
   void putAllWithBatch(Batch batch, Iterable<ClashProvider> providers) {
     batch.insertAllOnConflictUpdate(
       clashProviders,

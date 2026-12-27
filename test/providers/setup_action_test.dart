@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/core/spill.dart';
+import 'package:fl_clash/database/database.dart' as db;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -838,6 +840,46 @@ void main() {
   });
 
   group('latest-intent arbitration', () {
+    for (final stopped in [false, true]) {
+      test(
+        'a failed replacement init leaves only the latest restart intent (stop: $stopped)',
+        () async {
+          final gate = Completer<void>();
+          final core = _RestartingCore()..initGate = gate;
+          final scopedAction = TestSetupAction();
+          final scoped = ProviderContainer(
+            overrides: [
+              profilesProvider.overrideWith(TestProfiles.new),
+              commonActionProvider.overrideWith(TestCommonAction.new),
+              coreActionProvider.overrideWith(() => core),
+              setupActionProvider.overrideWith(() => scopedAction),
+              initProvider.overrideWithBuild((_, _) => true),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          final setup = scoped.read(setupActionProvider.notifier);
+          await setup.setRunning(true);
+          final restart = scoped
+              .read(coreActionProvider.notifier)
+              .restartCore();
+          await pumpEventQueue();
+          expect(scoped.read(runningVpnOptionsProvider), isNull);
+          if (stopped) await setup.setRunning(false);
+          final failed = expectLater(restart, throwsStateError);
+          gate.completeError(StateError('new session did not initialize'));
+          await failed;
+          expect(scoped.read(coreStatusProvider), CoreStatus.disconnected);
+          expect(scoped.read(isStartProvider), isFalse);
+          expect(setup.wantsRunning, !stopped);
+          core.initGate = null;
+          expect(await core.restartCore(), isTrue);
+          expect(scopedAction.coreRunningCalls, [true, !stopped]);
+          expect(scoped.read(isStartProvider), !stopped);
+          expect(scoped.read(runningVpnOptionsProvider) != null, !stopped);
+        },
+      );
+    }
+
     test('a delayed listener reply belongs only to the old Core', () async {
       final scopedAction = TestSetupAction()..blockCoreCalls = true;
       final scoped = ProviderContainer(
@@ -1779,6 +1821,100 @@ void main() {
         skip: !Platform.isWindows,
       );
     }
+
+    test(
+      'a same-profile restore replaces the rule source before Core submission',
+      () async {
+        final prior = db.database;
+        final memory = db.Database(NativeDatabase.memory());
+        db.database = memory;
+        addTearDown(() async {
+          db.database = prior;
+          await memory.close();
+        });
+        final profile = Profile.custom(label: 'Custom');
+        const old = ClashProvider(
+          id: 708,
+          label: 'Rules',
+          url: 'https://example.test/old',
+        );
+        final restored = old.copyWith(url: 'https://example.test/new');
+        await memory.profiles.put(profile.toCompanion());
+        await memory.clashProvidersDao.putAll([old.toCompanion()]);
+        await memory.rulesDao.putRule(
+          const Rule(
+            id: 21,
+            ruleAction: RuleAction.RULE_SET,
+            ruleProvider: 'Rules',
+            ruleTarget: 'DIRECT',
+            order: 'a',
+          ),
+          profileId: profile.id,
+        );
+        final core = _MockCoreHandlerInterface();
+        final entered = Completer<void>();
+        final gate = Completer<void>();
+        final downloads = <String>[];
+        final pushed = <String>[];
+        when(() => core.getExternalProviders()).thenAnswer((_) async => []);
+        when(
+          () => core.getProxies(),
+        ).thenAnswer((_) async => const ProxiesData(proxies: {}, all: []));
+        when(
+          () => core.compileRuleSet(any(), url: any(named: 'url')),
+        ).thenAnswer((call) async {
+          final url = call.namedArguments[#url] as String;
+          downloads.add(url);
+          if (url == old.url) {
+            entered.complete();
+            await gate.future;
+          }
+          final path = await appPath.getProviderCachePath(
+            call.positionalArguments.single as String,
+          );
+          File(path).writeAsStringSync('payload: []');
+          return (
+            behavior: RuleProviderBehavior.classical,
+            format: RuleProviderFormat.yaml,
+          );
+        });
+        when(() => core.setupConfig(any())).thenAnswer((_) async {
+          final yaml = loadYaml(
+            await File(await appPath.configFilePath).readAsString(),
+          );
+          pushed.add(yaml['rule-providers']['Rules']['path'] as String);
+        });
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([profile])),
+            currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+            initProvider.overrideWithBuild((_, _) => true),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        addTearDown(() => debouncer.cancel(FunctionTag.applyProfile));
+        final pending = scoped
+            .read(setupActionProvider.notifier)
+            .applyProfile(force: true);
+        await entered.future;
+        try {
+          await scoped
+              .read(backupActionProvider.notifier)
+              .applyRestore(
+                MigrationData(clashProviders: [restored]),
+                RestoreOption.onlyProfiles,
+              )
+              .timeout(const Duration(seconds: 5));
+        } finally {
+          gate.complete();
+        }
+        expect(await pending, isTrue);
+        expect(pushed, [await restored.corePath]);
+        expect(File(pushed.single).existsSync(), isTrue);
+        expect(downloads, [old.url, restored.url]);
+      },
+    );
 
     for (final switchProfile in [false, true]) {
       test(
