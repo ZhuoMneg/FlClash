@@ -119,7 +119,7 @@ final class ProfilesProvider
   }
 }
 
-String _$profilesHash() => r'5f29525604aa290a853bba573450c31327343fb4';
+String _$profilesHash() => r'ca834217db94812b881d3992c9a42be4655b3ea8';
 
 abstract class _$Profiles extends $Notifier<List<Profile>> {
   List<Profile> build();
@@ -163,7 +163,7 @@ final class ScriptsProvider
   Scripts create() => Scripts();
 }
 
-String _$scriptsHash() => r'4a695ce4bcfc7e57eae758dc763c0fecf22e32be';
+String _$scriptsHash() => r'8faeef072579fc42a2a7682c8a1b6bd26223a1ac';
 
 abstract class _$Scripts extends $StreamNotifier<List<Script>> {
   Stream<List<Script>> build();

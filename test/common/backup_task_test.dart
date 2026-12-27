@@ -48,8 +48,15 @@ void main() {
       final scripts = makeDir('scripts');
       final providers = makeDir('providers');
       writeFile(join(profiles.path, '1.yaml'), 'keep');
+      writeFile(join(profiles.path, '1.yaml.$uniqueId.tmp'), 'validating');
+      writeFile(
+        join(profiles.path, '1.yaml.$uniqueId.tmp.previous'),
+        'recover',
+      );
       writeFile(join(profiles.path, '2.yaml'), 'drop');
       writeFile(join(scripts.path, '10.js'), 'keep');
+      writeFile(join(scripts.path, '10.js.$uniqueId.tmp'), 'publishing');
+      writeFile(join(scripts.path, '10.js.$uniqueId.tmp.previous'), 'recover');
       writeFile(join(scripts.path, '20.js'), 'drop');
       writeFile(join(providers.path, '1', 'proxies', 'abc'), 'keep');
       writeFile(join(providers.path, '2', 'proxies', 'abc'), 'drop');

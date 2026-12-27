@@ -182,6 +182,30 @@ void main() {
     return server;
   }
 
+  test('a profile save can start after a whole-second read-back', () async {
+    final stored = Profile.normal().copyWith(lastUpdateDate: DateTime(2026));
+    final original = stored.copyWith(
+      lastUpdateDate: DateTime(2026, 1, 1, 0, 0, 0, 69),
+    );
+    container.read(profilesProvider.notifier).put(stored);
+    final action = container.read(profilesActionProvider.notifier);
+    await action.saveEditedProfile(
+      original,
+      original,
+      Uint8List.fromList('valid'.codeUnits),
+    );
+    expect(await (await stored.file).readAsString(), 'valid');
+    await expectLater(
+      action.saveEditedProfile(
+        original,
+        original,
+        Uint8List.fromList('stale'.codeUnits),
+      ),
+      throwsA(isA<MessageException>()),
+    );
+    expect(await (await stored.file).readAsString(), 'valid');
+  });
+
   for (final remote in [false, true]) {
     test(
       'a later ${remote ? "URL" : "file"} edit wins even when the earlier file validates first',
@@ -573,6 +597,53 @@ void main() {
   }
 
   group('addProfileFromLink with a share link', () {
+    testWidgets('a rejected import leaves no selected id or orphaned YAML', (
+      tester,
+    ) async {
+      await pumpHost(tester);
+      await tester.runAsync(() async {
+        const link = 'vless://id@hk.example.com:443#HK';
+        decodesTo(link, [
+          {'name': 'HK', 'type': 'vless', 'server': 'hk.example.com'},
+        ]);
+        final database = db.Database(NativeDatabase.memory());
+        db.database = database;
+        addTearDown(database.close);
+        await database.customStatement(
+          'CREATE TRIGGER refuse_import BEFORE INSERT ON profiles '
+          "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        );
+        final real = ProviderContainer(
+          overrides: [
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+          ],
+        );
+        addTearDown(real.dispose);
+        globalState.container = real;
+        real.listen(currentProfileIdProvider, (_, _) {});
+        real.read(currentProfileIdProvider.notifier).value = null;
+        real.listen(profilesProvider, (_, _) {});
+        await real.read(profilesStreamProvider.future);
+        final dir = Directory(await appPath.profilesPath);
+        await dir.create(recursive: true);
+        Set<String> files() => dir.listSync().map((file) => file.path).toSet();
+        final before = files();
+        final action = real.read(profilesActionProvider.notifier);
+        await action.addProfileFromLink(link);
+        await pumpEventQueue();
+        expect(real.read(profilesProvider), isEmpty);
+        expect(files(), before);
+        expect(real.read(currentProfileIdProvider), isNull);
+        await database.customStatement('DROP TRIGGER refuse_import');
+        await action.addProfileFromLink(link);
+        final saved = (await database.profilesDao.query().get()).single;
+        expect(real.read(currentProfileIdProvider), saved.id);
+        expect((await savedProxies(saved)).single['name'], 'HK');
+      });
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
     test('saves a file profile named after the proxy it holds', () async {
       const link = 'vless://id@hk.example.com:443#HK';
       decodesTo(link, [

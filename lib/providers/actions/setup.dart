@@ -282,6 +282,7 @@ class SetupAction extends _$SetupAction {
           );
         } while (applied && retry && _isCurrent(request));
       } catch (error) {
+        applied = false;
         if (_isCurrent(request)) {
           dialogs.showBanner(
             userFacingErrorMessage(error, currentAppLocalizations),
@@ -390,17 +391,19 @@ class SetupAction extends _$SetupAction {
 
   /// An excluded SSID parks the listener without ending the run.
   void syncSuspend() {
+    final request = _latestRunRequest;
+    bool current() =>
+        identical(request, _latestRunRequest) &&
+        ref.read(isStartProvider) &&
+        !ref.read(safeModeProvider);
     debouncer.call(FunctionTag.suspend, () {
       return _listenerScheduler.run(() async {
-        if (!ref.read(isStartProvider) || ref.read(safeModeProvider)) {
-          return;
-        }
+        if (!current()) return;
         try {
           final options = ref.read(suspendProvider)
               ? null
               : await ref.read(vpnOptionsProvider.future);
-          if (!ref.read(isStartProvider) ||
-              ref.read(suspendProvider) != (options == null)) {
+          if (!current() || ref.read(suspendProvider) != (options == null)) {
             return;
           }
           await _setListening(options);

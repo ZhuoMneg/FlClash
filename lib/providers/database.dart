@@ -240,7 +240,9 @@ class Profiles extends _$Profiles {
           try {
             await write();
           } catch (_) {
-            if (file && previous != null) {
+            if (file && previous == null) {
+              state = state.where((item) => item.id != newProfile.id).toList();
+            } else if (file && previous != null) {
               // The next queued selection reads its source from state.
               state = identical(state, next)
                   ? before
@@ -370,6 +372,18 @@ class Profiles extends _$Profiles {
     );
   }
 
+  Future<void> deleteScript(int id) {
+    return _writes.track(
+      () => _serial(() async {
+        await database.deleteScript(id);
+        state = [
+          for (final profile in state)
+            profile.scriptId == id ? profile.copyWith(scriptId: null) : profile,
+        ];
+      }),
+    );
+  }
+
   void updateProfile(int profileId, Profile Function(Profile profile) builder) {
     final index = state.indexWhere((element) => element.id == profileId);
     if (index == -1) return;
@@ -450,11 +464,18 @@ class Scripts extends _$Scripts with AsyncNotifierMixin, OptimisticMixin {
   }
 
   void del(int id) {
+    unawaited(delAndWait(id).catchError(_reportOptimisticFailure));
+  }
+
+  Future<void> delAndWait(int id) async {
     final next = List<Script>.from(value);
     final index = next.indexWhere((item) => item.id == id);
     if (index == -1) return;
     next.removeAt(index);
-    optimistic(next, () => database.scripts.remove((t) => t.id.equals(id)));
+    await optimisticAsync(
+      next,
+      () => ref.read(profilesProvider.notifier).deleteScript(id),
+    );
   }
 
   void order(int oldIndex, int newIndex) {

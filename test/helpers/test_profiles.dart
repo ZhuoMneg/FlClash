@@ -30,6 +30,11 @@ class TestProfiles extends Profiles {
   }
 
   @override
+  Future<void> deleteScript(int id) async {
+    updateWhere((p) => p.scriptId == id, (p) => p.copyWith(scriptId: null));
+  }
+
+  @override
   void reorder(List<Profile> profiles) {
     state = List.of(profiles);
   }

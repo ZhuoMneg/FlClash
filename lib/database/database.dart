@@ -658,6 +658,18 @@ class Database extends _$Database {
     return profiles.remove((t) => t.id.equals(profileId));
   }
 
+  Future<void> deleteScript(int id) {
+    return transaction(() async {
+      await scripts.remove((t) => t.id.equals(id));
+      await (profiles.update()..where((t) => t.scriptId.equals(id))).write(
+        const ProfilesCompanion(
+          scriptId: Value(null),
+          extendType: Value('standard'),
+        ),
+      );
+    });
+  }
+
   Future<void> _purgeOrphans() async {
     final profileIds = selectOnly(profiles)..addColumns([profiles.id]);
     final ruleIds = selectOnly(rules)..addColumns([rules.id]);

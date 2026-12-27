@@ -472,6 +472,9 @@ List<String> shakeOrphanFiles({
   required String scriptsDirPath,
 }) {
   final List<String> targets = [];
+  final publicationFile = RegExp(
+    r'^-?\d+\.(yaml|js)\.\d+[a-z]{8}\.tmp(\.previous)?$',
+  );
   void scanDirectory(
     Directory dir,
     bool Function(String baseName) isLive, {
@@ -486,7 +489,8 @@ List<String> shakeOrphanFiles({
       if (!selected) {
         continue;
       }
-      if (!isLive(basenameWithoutExtension(entity.path))) {
+      if (!isLive(basenameWithoutExtension(entity.path)) &&
+          !publicationFile.hasMatch(basename(entity.path))) {
         targets.add(entity.path);
       }
     }

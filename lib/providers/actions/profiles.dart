@@ -49,8 +49,18 @@ class ProfilesAction extends _$ProfilesAction {
 
   Future<void> deleteProfile(int id) async {
     _forgetDownload(id);
-    await ref.read(profilesProvider.notifier).del(id);
-    await clearEffect(id);
+    await _archives.run(() async {
+      await ref.read(profilesProvider.notifier).del(id);
+      await File(await appPath.getProfilePath(id.toString())).safeDelete();
+    });
+    try {
+      await _core.clearEffect(id);
+    } catch (error) {
+      commonPrint.log(
+        'clearEffect($id) failed: $error',
+        logLevel: coreFailureLogLevel(error),
+      );
+    }
     final currentProfileId = ref.read(currentProfileIdProvider);
     if (currentProfileId == id) {
       final profiles = ref.read(profilesProvider);
@@ -91,8 +101,31 @@ class ProfilesAction extends _$ProfilesAction {
   void putProfile(Profile profile) {
     if (_sourceEdits.contains(profile.id)) _forgetDownload(profile.id);
     ref.read(profilesProvider.notifier).put(profile);
+    _selectFirst(profile);
+  }
+
+  void _selectFirst(Profile profile) {
     if (ref.read(currentProfileIdProvider) != null) return;
     ref.read(currentProfileIdProvider.notifier).value = profile.id;
+  }
+
+  Future<void> _addFile(Profile profile, File staged, File target) async {
+    final saved = await ref
+        .read(backupActionProvider.notifier)
+        ._publishFile<Profile>(
+          staged,
+          target,
+          current: () =>
+              ref.read(profilesProvider).getProfile(profile.id) == null,
+          persist: () async {
+            await ref.read(profilesProvider.notifier).putAndWait(profile);
+            return profile;
+          },
+        );
+    if (saved == null) {
+      throw MessageException(currentAppLocalizations.updateFailed);
+    }
+    _selectFirst(saved);
   }
 
   Future<List<Profile>> providerUsers(Profile profile) async {
@@ -202,7 +235,7 @@ class ProfilesAction extends _$ProfilesAction {
     return saved;
   }
 
-  bool _sameSource(Profile profile, {bool persisted = false}) {
+  bool _sameSource(Profile profile) {
     final latest = ref.read(profilesProvider).getProfile(profile.id);
     final updated = profile.lastUpdateDate;
     return latest != null &&
@@ -210,9 +243,7 @@ class ProfilesAction extends _$ProfilesAction {
         latest.url == profile.url &&
         latest.ageSecretKey == profile.ageSecretKey &&
         latest.scriptId == profile.scriptId &&
-        (persisted
-            ? _samePersistedTime(latest.lastUpdateDate, updated)
-            : latest.lastUpdateDate == updated);
+        _samePersistedTime(latest.lastUpdateDate, updated);
   }
 
   Profile _mergeEdit(Profile original, Profile updated) {
@@ -246,7 +277,7 @@ class ProfilesAction extends _$ProfilesAction {
         ._publishFile<Profile>(
           staged,
           target,
-          current: () => current() && _sameSource(original, persisted: true),
+          current: () => current() && _sameSource(original),
           persist: () async {
             final latest = ref.read(profilesProvider).getProfile(original.id)!;
             final merged = editing
@@ -331,7 +362,7 @@ class ProfilesAction extends _$ProfilesAction {
           !(stat.type == FileSystemEntityType.file && stat.size == 0)) {
         return;
       }
-      if (!current() || !_sameSource(original, persisted: true)) return;
+      if (!current() || !_sameSource(original)) return;
       final pending = edited.copyWith(
         lastUpdateDate: null,
         subscriptionInfo: null,
@@ -360,7 +391,7 @@ class ProfilesAction extends _$ProfilesAction {
         editing ? profile : previous,
         editing: editing ? previous : null,
       );
-      if (newProfile == null || !_sameSource(newProfile, persisted: true)) {
+      if (newProfile == null || !_sameSource(newProfile)) {
         return false;
       }
       if (profile.id == ref.read(currentProfileIdProvider)) {
@@ -396,20 +427,18 @@ class ProfilesAction extends _$ProfilesAction {
     final bytes = await platformFile.readBytes();
     globalState.navigatorKey.currentState?.popUntil((route) => route.isFirst);
     ref.read(currentPageLabelProvider.notifier).toProfiles();
-    final profile = await globalState.loadingRun(
+    await globalState.loadingRun(
       tag: LoadingTag.profiles,
       () => _withAgeSecretKey(
         Profile.normal(label: platformFile.name),
         (profile) => profile.saveFile(
           bytes,
           validate: (path, key) => _core.validateProfile(path, key),
+          commit: _addFile,
         ),
       ),
       title: currentAppLocalizations.addProfile,
     );
-    if (profile != null) {
-      putProfile(profile);
-    }
   }
 
   int addCustomProfile(String label) {
@@ -557,7 +586,7 @@ class ProfilesAction extends _$ProfilesAction {
     String ageSecretKey = '',
   }) async {
     _showProfiles();
-    final profile = await globalState.loadingRun(
+    await globalState.loadingRun(
       tag: LoadingTag.profiles,
       () => link.isShareLink
           ? _fromShareLinks(Profile.normal(label: label), [link])
@@ -570,9 +599,6 @@ class ProfilesAction extends _$ProfilesAction {
             ),
       title: currentAppLocalizations.addProfile,
     );
-    if (profile != null) {
-      putProfile(profile);
-    }
   }
 
   /// Ids are taken up front so the list keeps the order of [links]; the share
@@ -591,11 +617,9 @@ class ProfilesAction extends _$ProfilesAction {
           else if (link == shareLinks.first)
             (profile: Profile.normal(), shareLinks: shareLinks),
       ],
-      (item) async => putProfile(
-        await (item.shareLinks.isEmpty
-            ? _download(item.profile)
-            : _fromShareLinks(item.profile, item.shareLinks)),
-      ),
+      (item) => item.shareLinks.isEmpty
+          ? _download(item.profile)
+          : _fromShareLinks(item.profile, item.shareLinks),
       label: (item) => item.shareLinks.firstOrNull ?? item.profile.url,
       concurrency: maxConcurrentImports,
       tag: LoadingTag.profiles,
@@ -604,6 +628,7 @@ class ProfilesAction extends _$ProfilesAction {
 
   Future<Profile> _download(Profile profile) {
     return profile.update(
+      commit: _addFile,
       validate: (path, key) => _core.validateRemoteProfile(
         path,
         key,
@@ -655,6 +680,7 @@ class ProfilesAction extends _$ProfilesAction {
         .saveFile(
           utf8.encode(config),
           validate: (path, _) => _core.validateConfig(path),
+          commit: _addFile,
         );
   }
 
@@ -662,22 +688,5 @@ class ProfilesAction extends _$ProfilesAction {
     final url = await globalState.safeRun(picker.pickerConfigQRCode);
     if (url == null) return;
     unawaited(addProfileFromLink(url));
-  }
-
-  Future<void> clearEffect(int profileId) async {
-    final profilePath = await appPath.getProfilePath(profileId.toString());
-    final profileFile = File(profilePath);
-    final isExists = await profileFile.exists();
-    if (isExists) {
-      await profileFile.safeDelete(recursive: true);
-    }
-    try {
-      await _core.clearEffect(profileId);
-    } catch (error) {
-      commonPrint.log(
-        'clearEffect($profileId) failed: $error',
-        logLevel: coreFailureLogLevel(error),
-      );
-    }
   }
 }

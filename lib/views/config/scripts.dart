@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:collection/collection.dart';
 import 'package:fl_clash/common/common.dart';
@@ -45,13 +44,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     if (res != true || !mounted) {
       return;
     }
-    ref.read(scriptsActionProvider.notifier).deleteScript(script.id);
-    unawaited(_clearEffect(script.id));
-  }
-
-  Future<void> _clearEffect(int id) async {
-    final path = await appPath.getScriptPath(id.toString());
-    await File(path).safeDelete();
+    await globalState.safeRun(() => _scriptsAction.deleteScript(script.id));
   }
 
   Widget _buildContent(List<Script> scripts, {required bool isLoading}) {

@@ -169,38 +169,106 @@ void main() {
       expect(setupAction.applyCount, 1);
     });
 
-    test('deleteScript takes the script off every profile running it', () {
-      final current = Profile.normal(label: 'current').copyWith(scriptId: 1);
-      final other = Profile.normal(label: 'other').copyWith(scriptId: 1);
-      final unrelated = Profile.normal(
-        label: 'unrelated',
-      ).copyWith(scriptId: 2);
-      final setupAction = _ApplyRecordingSetupAction();
-      final container = scriptsContainer(current, setupAction);
-      container.read(profilesProvider.notifier).put(other);
-      container.read(profilesProvider.notifier).put(unrelated);
-      final action = container.read(scriptsActionProvider.notifier);
-      action.putScript(script(1));
-      action.putScript(script(2));
-      final appliesBefore = setupAction.applyCount;
+    test(
+      'deleteScript takes the script off every profile running it',
+      () async {
+        final home = Directory.systemTemp.createTempSync('script-delete-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        await useAppPaths(home);
+        final current = Profile.normal(label: 'current').copyWith(scriptId: 1);
+        final other = Profile.normal(label: 'other').copyWith(scriptId: 1);
+        final unrelated = Profile.normal(
+          label: 'unrelated',
+        ).copyWith(scriptId: 2);
+        final setupAction = _ApplyRecordingSetupAction();
+        final container = scriptsContainer(current, setupAction);
+        await container.read(scriptsProvider.future);
+        container.read(profilesProvider.notifier).put(other);
+        container.read(profilesProvider.notifier).put(unrelated);
+        final action = container.read(scriptsActionProvider.notifier);
+        action.putScript(script(1));
+        action.putScript(script(2));
+        final appliesBefore = setupAction.applyCount;
 
-      action.deleteScript(1);
+        await action.deleteScript(1);
 
-      expect(container.read(scriptsProvider).value?.map((item) => item.id), [
-        2,
-      ]);
-      expect(
-        {
-          for (final profile in container.read(profilesProvider))
-            profile.label: profile.scriptId,
+        expect(container.read(scriptsProvider).value?.map((item) => item.id), [
+          2,
+        ]);
+        expect(
+          {
+            for (final profile in container.read(profilesProvider))
+              profile.label: profile.scriptId,
+          },
+          {'current': null, 'other': null, 'unrelated': 2},
+        );
+        expect(setupAction.applyCount, appliesBefore + 1);
+
+        await action.deleteScript(2);
+        expect(setupAction.applyCount, appliesBefore + 1);
+      },
+    );
+
+    for (final rejectDelete in [false, true]) {
+      test(
+        'script deletion rolls back a refused ${rejectDelete ? "delete" : "profile detach"}',
+        () async {
+          final home = Directory.systemTemp.createTempSync('script-delete-');
+          addTearDown(() => home.deleteSync(recursive: true));
+          await useAppPaths(home);
+          loadAppLocalizations(const Locale('en'));
+          final database = db.Database(NativeDatabase.memory());
+          db.database = database;
+          addTearDown(database.close);
+          final local = script(1);
+          final file = File(await local.path)..createSync(recursive: true);
+          await file.writeAsString('important');
+          final profile = Profile.normal().copyWith(scriptId: 1);
+          await database.scriptsDao.putAll([local.toCompanion()]);
+          await database.profilesDao.putAll([profile.toCompanion()]);
+          final trigger = rejectDelete
+              ? 'DELETE ON scripts'
+              : 'UPDATE ON profiles';
+          await database.customStatement(
+            'CREATE TRIGGER refuse_delete BEFORE $trigger '
+            "BEGIN SELECT RAISE(ABORT, 'refused'); END",
+          );
+          final setup = _ApplyRecordingSetupAction();
+          final container = ProviderContainer(
+            overrides: [
+              currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+              setupActionProvider.overrideWith(() => setup),
+            ],
+          );
+          addTearDown(container.dispose);
+          globalState.container = container;
+          container.listen(scriptsProvider, (_, _) {});
+          container.listen(profilesProvider, (_, _) {});
+          await container.read(profilesStreamProvider.future);
+          await container.read(scriptsProvider.future);
+          final action = container.read(scriptsActionProvider.notifier);
+          await expectLater(
+            action.deleteScript(1),
+            throwsA(predicate((error) => error.toString().contains('refused'))),
+          );
+          expect(container.read(scriptsProvider).value!.single.id, 1);
+          expect(container.read(profilesProvider).single.scriptId, 1);
+          expect((await database.scriptsDao.query().get()).single.id, 1);
+          expect((await database.profilesDao.get(profile.id))!.scriptId, 1);
+          expect(await file.readAsString(), 'important');
+          expect(setup.applyCount, 0);
+          await database.customStatement('DROP TRIGGER refuse_delete');
+          await action.deleteScript(1);
+          expect(await database.scriptsDao.query().get(), isEmpty);
+          expect(
+            (await database.profilesDao.get(profile.id))!.scriptId,
+            isNull,
+          );
+          expect(await file.exists(), isFalse);
+          expect(setup.applyCount, 1);
         },
-        {'current': null, 'other': null, 'unrelated': 2},
       );
-      expect(setupAction.applyCount, appliesBefore + 1);
-
-      action.deleteScript(2);
-      expect(setupAction.applyCount, appliesBefore + 1);
-    });
+    }
 
     for (final fromResources in [false, true]) {
       test(
@@ -421,8 +489,8 @@ void main() {
         await first;
         final file = File(await original.path);
         expect(await file.readAsString(), 'latest');
-        action.deleteScript(current.id);
-        await file.delete();
+        await action.deleteScript(current.id);
+        expect(await file.exists(), isFalse);
         await expectLater(
           action.saveScript(current, () async => 'stale', creating: false),
           throwsA(isA<MessageException>()),
@@ -472,7 +540,7 @@ void main() {
           final pending = action.updateScript(remote);
           await entered.future;
           if (deleted) {
-            action.deleteScript(1);
+            await action.deleteScript(1);
           } else {
             await action.changeScriptUrl(remote, '$url/new');
           }
@@ -1443,11 +1511,6 @@ class _MemoryScripts extends Scripts {
   @override
   void put(Script script) {
     state = AsyncData([...value.where((item) => item.id != script.id), script]);
-  }
-
-  @override
-  void del(int id) {
-    state = AsyncData([...value.where((item) => item.id != id)]);
   }
 }
 

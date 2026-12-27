@@ -518,6 +518,10 @@ void main() {
     await tester.pump();
     expect(action.attempts.single.label, 'Keep my draft');
     expect(editor, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester, 12);
+    expect(find.text('Save the changes?'), findsNothing);
+    expect(editor, findsOneWidget);
     action.save.completeError(const MessageException('Rejected script'));
     await settle(tester, 12);
     expect(find.text('Rejected script'), findsOneWidget);

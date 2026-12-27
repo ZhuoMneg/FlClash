@@ -7,7 +7,11 @@ class StoreAction extends _$StoreAction {
   @override
   void build() {}
 
-  Future<void> shakingStore() async {
+  Future<void> shakingStore() {
+    return ref.read(backupActionProvider.notifier)._archives.run(_pruneFiles);
+  }
+
+  Future<void> _pruneFiles() async {
     // The lists leave out rows they cannot read, whose files must survive, and
     // the tables may not hold an optimistic write yet.
     final profileIds = {

@@ -20,6 +20,30 @@ import '../helpers/preferences.dart';
 Profile _profile(int id, String label) =>
     Profile(id: id, label: label, autoUpdateDuration: Duration.zero);
 
+class _BlockedRollback extends Database {
+  _BlockedRollback(this.file) : super(NativeDatabase.memory());
+
+  final File file;
+
+  @override
+  Future<void> restore(
+    List<Profile> profiles,
+    List<Script> scripts,
+    List<Rule> rules,
+    List<DisabledRule> disabledRules,
+    List<ProxyGroup> proxyGroups, {
+    List<ClashProvider> clashProviders = const [],
+    List<CustomProxy> customProxies = const [],
+    List<ProxyDialer> proxyDialers = const [],
+    List<MitmModule> mitmModules = const [],
+    bool isOverride = false,
+  }) async {
+    await file.delete();
+    await Directory(file.path).create();
+    throw StateError('refused');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -260,6 +284,45 @@ void main() {
       expect(own.readAsStringSync(), '{}');
       expect(stale.existsSync(), isFalse);
     });
+
+    test(
+      'a blocked rollback retains the originals and restores other entries',
+      () async {
+        final first = _profile(61, 'First');
+        final second = _profile(62, 'Second');
+        await testDatabase.profilesDao.putAll([
+          first.toCompanion(0),
+          second.toCompanion(1),
+        ]);
+        final blocked = await first.file;
+        final other = await second.file;
+        await blocked.writeAsString('backup first');
+        await other.writeAsString('backup second');
+        final action = actionOf(buildContainer());
+        final archive = await backupToKept(action);
+        await blocked.writeAsString('current first');
+        await other.writeAsString('current second');
+        final failing = _BlockedRollback(blocked);
+        database = failing;
+        addTearDown(failing.close);
+        await expectLater(
+          action.restore(RestoreOption.onlyProfiles, (_) async => archive),
+          throwsA(
+            isA<FileSystemException>().having(
+              (error) => File(
+                BackupEntries.resolve(
+                  error.path!,
+                  BackupEntries.profile(first.id),
+                ),
+              ).readAsStringSync(),
+              'retained original',
+              'current first',
+            ),
+          ),
+        );
+        expect(await other.readAsString(), 'current second');
+      },
+    );
 
     test('removes the work directory when delivery fails', () async {
       final container = buildContainer();

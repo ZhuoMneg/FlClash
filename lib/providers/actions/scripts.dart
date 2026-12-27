@@ -13,20 +13,25 @@ class ScriptsAction extends _$ScriptsAction {
     _applyIfInUse(script.id);
   }
 
-  void deleteScript(int scriptId) {
+  Future<void> deleteScript(int scriptId) async {
     _downloads.remove(scriptId);
-    final inUse = ref.read(currentProfileProvider)?.scriptId == scriptId;
-    ref.read(scriptsProvider.notifier).del(scriptId);
-    ref
-        .read(profilesProvider.notifier)
-        .updateWhere(
-          (profile) => profile.scriptId == scriptId,
-          (profile) => profile.copyWith(scriptId: null),
-        );
-    if (inUse) {
-      ref
-          .read(setupActionProvider.notifier)
-          .applyProfileDebounce(silence: true);
+    final scripts = ref.listen(scriptsProvider, (_, _) {});
+    try {
+      await ref.read(backupActionProvider.notifier)._archives.run(() async {
+        final rows = await ref.read(scriptsProvider.future);
+        final script = rows.get(scriptId);
+        if (script == null) return;
+        final inUse = ref.read(currentProfileProvider)?.scriptId == scriptId;
+        await ref.read(scriptsProvider.notifier).delAndWait(scriptId);
+        if (inUse) {
+          ref
+              .read(setupActionProvider.notifier)
+              .applyProfileDebounce(silence: true);
+        }
+        await File(await script.path).safeDelete();
+      });
+    } finally {
+      scripts.close();
     }
   }
 

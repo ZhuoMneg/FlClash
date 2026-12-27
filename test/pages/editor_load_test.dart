@@ -536,6 +536,7 @@ void main() {
     await tester.tap(find.widgetWithGlyph(IconButton, AppGlyphs.check));
     await tester.pump();
     expect(saveButton(tester), isNull);
+    expect(tester.widget<CodeForge>(find.byType(CodeForge)).readOnly, isTrue);
     await pressSaveShortcut(tester);
     await tester.tapAt(
       tester.getCenter(find.byType(CodeForge)),
@@ -548,6 +549,7 @@ void main() {
     saving.complete();
     await settle(tester, 2);
     expect(saveButton(tester), isNotNull);
+    expect(tester.widget<CodeForge>(find.byType(CodeForge)).readOnly, isFalse);
   });
 
   testWidgets('a name changed while the content loads can be saved', (

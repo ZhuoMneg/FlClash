@@ -586,7 +586,8 @@ void main() {
 
       container.read(currentSSIDProvider.notifier).value = 'Office Wi-Fi';
       setup.syncSuspend();
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      debouncer.flush(FunctionTag.suspend);
+      await pumpEventQueue();
 
       expect(action.coreRunningCalls, [false]);
       expect(container.read(isStartProvider), isTrue);
@@ -594,7 +595,8 @@ void main() {
 
       container.read(currentSSIDProvider.notifier).value = 'Home';
       setup.syncSuspend();
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      debouncer.flush(FunctionTag.suspend);
+      await pumpEventQueue();
 
       expect(action.coreRunningCalls, [false, true]);
       expect(
@@ -690,6 +692,41 @@ void main() {
   });
 
   group('latest-intent arbitration', () {
+    test('a delayed SSID resume cannot start a replacement run', () async {
+      final options = await container.read(vpnOptionsProvider.future);
+      final entered = Completer<void>();
+      final ready = Completer<VpnOptions>();
+      final scopedAction = TestSetupAction();
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(TestProfiles.new),
+          commonActionProvider.overrideWith(TestCommonAction.new),
+          setupActionProvider.overrideWith(() => scopedAction),
+          initProvider.overrideWithBuild((_, _) => true),
+          excludeSSIDsProvider.overrideWithValue(const ['Office']),
+          vpnOptionsProvider.overrideWith((_) {
+            if (!entered.isCompleted) entered.complete();
+            return ready.future;
+          }),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      final setup = scoped.read(setupActionProvider.notifier);
+      final ssid = scoped.read(currentSSIDProvider.notifier);
+      ssid.value = 'Office';
+      await setup.setRunning(true);
+      ssid.value = 'Home';
+      setup.syncSuspend();
+      debouncer.flush(FunctionTag.suspend);
+      await entered.future;
+      final stop = setup.setRunning(false);
+      final start = setup.setRunning(true);
+      ready.complete(options);
+      await Future.wait([stop, start]);
+      expect(scopedAction.coreRunningCalls, [true]);
+      expect(scoped.read(isStartProvider), isTrue);
+    });
+
     test(
       'a manual stop during VPN restart cannot be undone by its delayed start',
       () async {
@@ -1431,9 +1468,13 @@ void main() {
       skip: !Platform.isWindows,
     );
 
-    for (final waitingForOptions in [false, true]) {
+    for (final (waitingForOptions, rejectRebind) in [
+      (false, false),
+      (true, false),
+      (true, true),
+    ]) {
       test(
-        'startup waits for a tunnel disabled while ${waitingForOptions ? "VPN options load" : "the first setup is in flight"}',
+        'startup ${rejectRebind ? "rolls back after rejection of" : "waits for"} a tunnel disabled while ${waitingForOptions ? "VPN options load" : "the first setup is in flight"}',
         () async {
           final profile = Profile.normal(label: 'p');
           final core = _MockCoreHandlerInterface();
@@ -1451,6 +1492,12 @@ void main() {
               await resume.future;
             }
             expect(action.coreRunningCalls, isEmpty);
+            if (rejectRebind && pushed.length == 2) {
+              throw const CoreMethodException(
+                code: 'config_rejected',
+                message: 'rejected second configuration',
+              );
+            }
           });
           final options = await container.read(vpnOptionsProvider.future);
           final scoped = ProviderContainer(
@@ -1488,9 +1535,10 @@ void main() {
             (s) => s.copyWith(networkTunnel: const NetworkTunnelSettings()),
           );
           resume.complete();
-          expect(await starting, isTrue);
+          expect(await starting, !rejectRebind);
           expect(pushed.map((p) => p.networkTunnel), [tunnel, null]);
-          expect(action.coreRunningCalls, [true]);
+          expect(action.coreRunningCalls, [!rejectRebind]);
+          expect(scoped.read(isStartProvider), !rejectRebind);
           await action.setRunning(false);
         },
         skip: !Platform.isWindows,

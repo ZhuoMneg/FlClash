@@ -151,10 +151,9 @@ class BackupAction extends _$BackupAction {
         ref.read(appSettingProvider).restoreStrategy ==
         RestoreStrategy.override;
     final previousProviders = await database.clashProvidersDao.query().get();
-    final putBack = stagingDirPath == null
-        ? null
-        : await _copyStagedFiles(data, stagingDirPath);
-    try {
+    final profiles = ref.read(profilesActionProvider.notifier);
+    final scripts = ref.read(scriptsActionProvider.notifier);
+    Future<void> persist() async {
       await database.restore(
         data.profiles,
         data.scripts,
@@ -167,15 +166,18 @@ class BackupAction extends _$BackupAction {
         mitmModules: data.mitmModules,
         isOverride: isOverride,
       );
-    } catch (_) {
-      await putBack?.call();
-      rethrow;
+      for (final profile in data.profiles) {
+        profiles._forgetDownload(profile.id);
+      }
+      for (final script in data.scripts) {
+        scripts._downloads.remove(script.id);
+      }
     }
-    for (final profile in data.profiles) {
-      ref.read(profilesActionProvider.notifier)._forgetDownload(profile.id);
-    }
-    for (final script in data.scripts) {
-      ref.read(scriptsActionProvider.notifier)._downloads.remove(script.id);
+
+    if (stagingDirPath == null) {
+      await persist();
+    } else {
+      await _applyStagedFiles(data, stagingDirPath, persist);
     }
     await _clearReplacedProviderCaches(previousProviders);
     await _clearOutdatedCompiledRuleSets(data.clashProviders);
@@ -216,14 +218,13 @@ class BackupAction extends _$BackupAction {
     }
   }
 
-  /// The files go in before the rows that name them, so the returned callback
-  /// is how a restore whose rows fail takes them back out.
-  Future<Future<void> Function()> _copyStagedFiles(
+  Future<void> _applyStagedFiles(
     MigrationData data,
     String stagingDirPath,
+    Future<void> Function() persist,
   ) async {
     final homeDirPath = await appPath.homeDirPath;
-    final replacedDirPath = join(stagingDirPath, 'replaced');
+    final originals = Directory(join(homeDirPath, 'restore-$uniqueId'));
     final copied = <String, bool>{};
     final requiredFiles = BackupEntries.requiredFiles(data);
     final previousProfiles = {
@@ -248,19 +249,12 @@ class BackupAction extends _$BackupAction {
       for (final s in previousScripts.values)
         if (s.url?.isNotEmpty == true) BackupEntries.script(s.id),
     };
-    Future<void> putBack() async {
-      for (final MapEntry(key: entry, value: replaced) in copied.entries) {
-        final target = BackupEntries.resolve(homeDirPath, entry);
-        if (replaced) {
-          await File(
-            BackupEntries.resolve(replacedDirPath, entry),
-          ).safeCopy(target);
-        } else {
-          await File(target).safeDelete();
-        }
-      }
+    Future<void> copy(File source, File target) async {
+      await target.parent.create(recursive: true);
+      await source.copy(target.path);
     }
 
+    final failures = <FileSystemException>[];
     try {
       for (final entry in BackupEntries.ofData(data)) {
         final staged = File(BackupEntries.resolve(stagingDirPath, entry));
@@ -284,20 +278,46 @@ class BackupAction extends _$BackupAction {
           );
         }
         if (replaced) {
-          await target.safeCopy(BackupEntries.resolve(replacedDirPath, entry));
+          await copy(
+            target,
+            File(BackupEntries.resolve(originals.path, entry)),
+          );
         }
         copied[entry] = replaced;
         if (present) {
-          await staged.safeCopy(target.path);
+          await copy(staged, target);
         } else if (replaced) {
           await target.delete();
         }
       }
-    } catch (_) {
-      await putBack();
+      await persist();
+    } catch (error) {
+      for (final MapEntry(key: entry, value: replaced) in copied.entries) {
+        final target = File(BackupEntries.resolve(homeDirPath, entry));
+        try {
+          if (replaced) {
+            await copy(
+              File(BackupEntries.resolve(originals.path, entry)),
+              target,
+            );
+          } else {
+            await target.safeDelete();
+          }
+        } on FileSystemException catch (failure) {
+          failures.add(failure);
+        }
+      }
+      if (failures.isNotEmpty) {
+        throw FileSystemException(
+          'Restore failed (${error.runtimeType}). Incomplete rollback: ${failures.join(", ")}',
+          originals.path,
+          failures.first.osError,
+        );
+      }
       rethrow;
+    } finally {
+      if (failures.isEmpty) await originals.safeDelete(recursive: true);
     }
-    return putBack;
   }
 
   Future<void> _clearReplacedProviderCaches(
